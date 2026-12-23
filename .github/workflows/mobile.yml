@@ -42,13 +42,14 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          # Máy ảo đòi hơn 7 GB trống; bỏ các bộ công cụ cài sẵn mà việc này không dùng.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift; df -h / | tail -1
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           # avdmanager và emulator trên máy của GitHub mặc định tìm ở hai thư mục khác nhau.
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME" shots
           img='system-images;android-36;google_apis;x86_64'
           (yes || true) | sdkmanager --install emulator platform-tools "$img" > /dev/null
           echo no | avdmanager create avd -n thu -k "$img" -d pixel_7
-          sed -i '/disk.dataPartition.size/d' "$ANDROID_AVD_HOME/thu.avd/config.ini"; echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/thu.avd/config.ini"
           emulator -avd thu -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > shots/emu.log 2>&1 &
           emu=$!
           for i in $(seq 100); do
