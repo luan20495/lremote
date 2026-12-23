@@ -1,14 +1,14 @@
-/** Phần nhìn thấy của màn hình máy kia: phóng to, kéo và đổi toạ độ. Không đụng DOM nên kiểm thử được. */
+/** The visible part of the remote screen: zoom, pan and coordinate mapping. Free of DOM access, so it can be unit tested. */
 export interface Size { w: number; h: number }
 
 const limit = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export class View {
   box: Size = { w: 1, h: 1 };
-  /** Cỡ khung hình đang nhận. {0,0} là chưa có hình. */
+  /** Size of the incoming picture. {0,0} means no picture yet. */
   video: Size = { w: 0, h: 0 };
   scale = 1;
-  /** Góc trên trái của hình, tính theo px trong khung. */
+  /** Top-left corner of the picture, in px within the stage. */
   x = 0;
   y = 0;
 
@@ -26,16 +26,16 @@ export class View {
     if (!w || !h || (w === this.video.w && h === this.video.h)) return;
     const old = this.video;
     this.video = { w, h };
-    // Máy kia đổi độ nét giữa chừng: giữ nguyên chỗ đang nhìn. Đổi sang màn hình khác tỉ lệ thì vừa khung lại.
+    // The remote changed resolution mid-session: keep looking at the same spot. A display with another aspect ratio is fitted again.
     if (old.w && Math.abs(old.w / old.h - w / h) < 0.02) this.scale *= old.w / w;
     else this.scale = this.fit;
     this.clamp();
   }
 
-  /** `keep`: giữ cỡ chữ đang thấy, dùng khi bàn phím ảo che bớt màn hình. */
+  /** `keep`: preserve the current text size, for when the on-screen keyboard covers part of the screen. */
   resize(w: number, h: number, keep = false): void {
     const wasFit = this.zoom < 1.01;
-    // Giữ điểm giữa khung ở nguyên chỗ khi xoay máy.
+    // Keep the centre of the stage in place when the device rotates.
     const cx = (this.box.w / 2 - this.x) / this.scale;
     const cy = (this.box.h / 2 - this.y) / this.scale;
     this.box = { w, h };
@@ -72,7 +72,7 @@ export class View {
     this.y = h <= this.box.h ? (this.box.h - h) / 2 : limit(this.y, this.box.h - h, 0);
   }
 
-  /** Điểm trên khung -> 0..1 trên hình, kẹp vào mép. */
+  /** Point in the stage -> 0..1 in the picture, clamped to the edges. */
   toVideo(px: number, py: number): { x: number; y: number } {
     return {
       x: limit((px - this.x) / (this.video.w * this.scale || 1), 0, 1),
@@ -83,7 +83,7 @@ export class View {
     return { x: this.x + x * this.video.w * this.scale, y: this.y + y * this.video.h * this.scale };
   }
 
-  /** Kéo hình để điểm x, y (0..1) nằm trong khung, cách mép một khoảng. */
+  /** Pan so that point x, y (0..1) is inside the stage, away from the edges. */
   reveal(x: number, y: number): void {
     const p = this.toBox(x, y);
     const mx = this.box.w * 0.15;

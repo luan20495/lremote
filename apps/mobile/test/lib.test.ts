@@ -5,9 +5,9 @@ import { charToKey, extraKeys, MOD_CODE, modOrder, shortcuts, systemFirst } from
 import { PAD, TypeBuffer, type Typed } from '../src/lib/typing.ts';
 import { View } from '../src/lib/view.ts';
 
-// --- Bộ gõ ---
+// --- Typing ---
 const show = (t: Typed[]) => t.map((x) => ('text' in x ? x.text : x.key === 'Backspace' ? '⌫'.repeat(x.times) : '⏎')).join('');
-/** Áp các phím lên một dòng chữ, như máy kia sẽ làm. */
+/** Applies the keys to a line of text, as the remote computer would. */
 function host() {
   let s = '';
   return { apply: (t: Typed[]) => t.forEach((x) => {
@@ -17,18 +17,18 @@ function host() {
   }), get text() { return s; } };
 }
 
-test('Telex sửa chữ giữa chừng thì máy kia ra đúng chữ có dấu', () => {
+test('Telex rewrites mid-word still give correct accented text on the remote', () => {
   const b = new TypeBuffer();
   const h = host();
   for (const v of ['t', 'ti', 'tie', 'tiê', 'tiên', 'tiêng', 'tiếng', 'tiếng ', 'tiếng V', 'tiếng Vi', 'tiếng Vie', 'tiếng Viê', 'tiếng Viêt', 'tiếng Việt']) h.apply(b.input(PAD + v));
   assert.equal(h.text, 'tiếng Việt');
 });
-test('chữ dạng tổ hợp rời (NFD) được gộp lại', () => {
+test('decomposed (NFD) characters are recomposed', () => {
   const b = new TypeBuffer();
   assert.equal(show(b.input(PAD + 'ế'.normalize('NFD'))), 'ế');
   assert.equal(show(b.input(PAD)), '⌫');
 });
-test('xoá khi ô trống vẫn gửi phím xoá, và chỉ một lần', () => {
+test('deleting in an empty field still sends exactly one backspace', () => {
   const b = new TypeBuffer();
   const one = PAD.slice(1);
   assert.equal(show(b.input(one)), '⌫');
@@ -36,7 +36,7 @@ test('xoá khi ô trống vẫn gửi phím xoá, và chỉ một lần', () => 
   b.reset();
   assert.equal(show(b.input('')), '⌫');
 });
-test('xoá cả từ, thay từ gợi ý, xuống dòng, emoji', () => {
+test('word deletion, suggestions, line breaks and emoji', () => {
   const b = new TypeBuffer();
   assert.equal(show(b.input(PAD + 'chao')), 'chao');
   assert.equal(show(b.input(PAD + 'chào bạn ')), '⌫⌫ào bạn ');
@@ -47,7 +47,7 @@ test('xoá cả từ, thay từ gợi ý, xuống dòng, emoji', () => {
   assert.ok(b.shouldReset(PAD + 'chào \n'));
 });
 
-// --- Cử chỉ ---
+// --- Gestures ---
 function rig(mode: Mode) {
   const log: string[] = [];
   let t = 1000;
@@ -80,7 +80,7 @@ function rig(mode: Mode) {
 }
 const tap = (x: ReturnType<typeof rig>, px: number, py: number, id = 1) => { x.g.down(id, px, py); x.wait(60); x.g.up(id); };
 
-test('di chuột: chạm là bấm trái tại con trỏ, chạm hai lần là bấm đúp', () => {
+test('pointer mode: tap clicks at the cursor, two taps double-click', () => {
   const x = rig('pointer');
   tap(x, 50, 50);
   assert.equal(x.take(), '+0 -0');
@@ -88,12 +88,12 @@ test('di chuột: chạm là bấm trái tại con trỏ, chạm hai lần là b
   tap(x, 52, 51);
   assert.equal(x.take(), '+0 -0');
 });
-test('di chuột: vuốt chỉ dời con trỏ, không bấm', () => {
+test('pointer mode: a swipe only moves the cursor', () => {
   const x = rig('pointer');
   x.g.down(1, 50, 50); x.wait(100); x.g.move(1, 70, 50); x.wait(100); x.g.move(1, 80, 50); x.g.up(1);
   assert.equal(x.take(), 'by 20,0 by 10,0');
 });
-test('di chuột: giữ rồi vuốt, hoặc chạm rồi giữ vuốt, là kéo', () => {
+test('pointer mode: hold and swipe, or tap then swipe, drags', () => {
   const x = rig('pointer');
   x.g.down(1, 50, 50); x.wait(500); x.g.move(1, 60, 50); x.g.up(1);
   assert.match(x.take(), /^buzz \+0 by \d+,0 -0$/);
@@ -101,7 +101,7 @@ test('di chuột: giữ rồi vuốt, hoặc chạm rồi giữ vuốt, là kéo
   tap(x, 50, 50); x.wait(100); x.g.down(1, 50, 50); x.wait(100); x.g.move(1, 80, 50); x.g.up(1);
   assert.match(x.take(), /^\+0 -0 \+0 by \d+,0 -0$/);
 });
-test('hai ngón: chạm là bấm phải, vuốt là cuộn, mở ra là phóng; ba ngón là dời hình', () => {
+test('two fingers: tap right-clicks, swipe scrolls, pinch zooms; three fingers pan', () => {
   const x = rig('pointer');
   x.g.down(1, 50, 50); x.wait(20); x.g.down(2, 100, 50); x.wait(60); x.g.up(1); x.g.up(2);
   assert.equal(x.take(), '+2 -2');
@@ -119,7 +119,7 @@ test('hai ngón: chạm là bấm phải, vuốt là cuộn, mở ra là phóng;
   x.g.up(1); x.g.up(2); x.g.up(3);
   assert.match(x.take(), /^(pan 0,\d+ ?)+$/);
 });
-test('cuộn có quán tính và dừng khi chạm lại', () => {
+test('scrolling has inertia and stops on touch', () => {
   const x = rig('pointer');
   x.g.down(1, 50, 50); x.g.down(2, 100, 50);
   for (let y = 60; y <= 200; y += 10) { x.wait(8); x.g.move(1, 50, y); x.g.move(2, 100, y); }
@@ -129,7 +129,7 @@ test('cuộn có quán tính và dừng khi chạm lại', () => {
   x.g.down(1, 0, 0); x.wait(100);
   assert.equal(x.take(), '');
 });
-test('chạm thẳng: chạm bấm đúng chỗ, bấm đúp không lệch, giữ là chuột phải, vuốt là kéo', () => {
+test('touch mode: tap clicks in place, double click does not drift, hold right-clicks, swipe drags', () => {
   const x = rig('touch');
   tap(x, 50, 60); x.wait(100); tap(x, 58, 66);
   assert.equal(x.take(), 'to 50,60 +0 -0 to 50,60 +0 -0');
@@ -139,7 +139,7 @@ test('chạm thẳng: chạm bấm đúng chỗ, bấm đúp không lệch, gi�
   x.g.down(1, 20, 20); x.wait(100); x.g.move(1, 60, 20); x.g.move(1, 80, 30); x.g.up(1);
   assert.equal(x.take(), 'to 20,20 +0 to 60,20 to 80,30 -0');
 });
-test('không bao giờ bỏ quên nút đang nhấn', () => {
+test('never leaves a button pressed', () => {
   for (const mode of ['pointer', 'touch'] as const) {
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
@@ -157,15 +157,15 @@ test('không bao giờ bỏ quên nút đang nhấn', () => {
     x.g.cancel();
     const held = [0, 0, 0];
     for (const e of x.log) {
-      if (e[0] === '+') assert.equal(++held[Number(e[1])]!, 1, 'nhấn hai lần liền');
-      if (e[0] === '-') assert.equal(--held[Number(e[1])]!, 0, 'nhả khi chưa nhấn');
+      if (e[0] === '+') assert.equal(++held[Number(e[1])]!, 1, 'pressed twice in a row');
+      if (e[0] === '-') assert.equal(--held[Number(e[1])]!, 0, 'released without a press');
     }
     assert.deepEqual(held, [0, 0, 0]);
   }
 });
 
-// --- Khung nhìn ---
-test('phóng quanh ngón tay, không để hở mép, đổi độ nét không nhảy hình', () => {
+// --- View ---
+test('zooms around the fingers, leaves no gap at the edges, survives a resolution change', () => {
   const v = new View();
   v.resize(390, 700);
   v.setVideo(1920, 1080);
@@ -185,7 +185,7 @@ test('phóng quanh ngón tay, không để hở mép, đổi độ nét không n
   v.setVideo(1080, 1920);
   assert.ok(v.zoom < 1.001);
 });
-test('mở bàn phím giữ cỡ chữ, xoay máy thì vừa khung lại', () => {
+test('keeps the text size when the keyboard opens and refits on rotation', () => {
   const v = new View();
   v.resize(844, 390);
   v.setVideo(1920, 1080);
@@ -201,15 +201,15 @@ test('mở bàn phím giữ cỡ chữ, xoay máy thì vừa khung lại', () =>
   assert.ok(Math.abs(w.scale - 390 / 1920) < 1e-9);
 });
 
-// --- Phím ---
-test('mọi phím trong bảng phím tắt đều có trong giao thức', async () => {
+// --- Keys ---
+test('every shortcut key exists in the protocol', async () => {
   const { KEYS } = await import('@noidesk/protocol');
   const codes = [...shortcuts(true), ...shortcuts(false)].flatMap((s) => s.codes).concat([true, false].flatMap((m) => extraKeys(m).map((k) => k.code)), Object.values(MOD_CODE));
   for (const ch of 'aZđỆ09-=[]\\;\'`,./_+{}|:"~<>?!@#$%^&*() ') codes.push(charToKey(ch)!.code);
   for (const c of codes) assert.ok(Object.hasOwn(KEYS, c), c);
 });
 
-test('hàng phím đúng theo từng hệ', () => {
+test('the key row matches each OS', () => {
   assert.deepEqual(modOrder(false), ['ctrl', 'meta', 'alt', 'shift']);
   assert.deepEqual(modOrder(true), ['ctrl', 'alt', 'meta', 'shift']);
   const win = systemFirst(false).map((s) => s.hint);

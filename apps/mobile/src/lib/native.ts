@@ -6,7 +6,7 @@ import { Keyboard } from '@capacitor/keyboard';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import type { Platform } from '@noidesk/core';
 
-/** Mọi chỗ gọi phần gốc của iOS và Android. Chạy trong trình duyệt để phát triển thì các hàm này tự bỏ qua. */
+/** Every call into native iOS and Android code. In a browser, during development, these are no-ops. */
 const native = Capacitor.isNativePlatform();
 const quiet = (p: Promise<unknown>) => void p.catch(() => undefined);
 
@@ -30,14 +30,14 @@ export async function readClipboard(): Promise<string> {
 export const writeClipboard = (text: string): Promise<void> =>
   native ? Clipboard.write({ string: text }) : navigator.clipboard.writeText(text);
 
-/** Người dùng cất bàn phím ảo bằng nút của hệ điều hành. */
+/** The user dismissed the on-screen keyboard with the OS's own button. */
 export function onKeyboardHidden(fn: () => void): () => void {
   if (!native) return () => {};
   const h = Keyboard.addListener('keyboardDidHide', fn);
   return () => void h.then((x) => x.remove());
 }
 
-// --- Nút lùi của Android: việc mở sau cùng được đóng trước. ---
+// --- Android back button: whatever opened last closes first. ---
 const backStack: (() => void)[] = [];
 export function onBack(fn: () => void): () => void {
   backStack.push(fn);
@@ -57,6 +57,6 @@ export function setup(): void {
   quiet(App.addListener('backButton', () => {
     if (!goBack()) quiet(App.minimizeApp());
   }));
-  // Thanh "Xong" phía trên bàn phím iOS chiếm chỗ của hàng phím.
+  // The "Done" bar above the iOS keyboard takes the space of the key row.
   if (platform === 'ios') quiet(Keyboard.setAccessoryBarVisible({ isVisible: false }));
 }

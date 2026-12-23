@@ -1,4 +1,4 @@
-/** Lựa chọn không nhạy cảm, giữ trên máy. Khoá thiết bị nằm riêng trong IndexedDB và không xuất ra được. */
+/** Non-sensitive choices kept on the device. The device key lives in IndexedDB and cannot be exported. */
 import { useState } from 'preact/hooks';
 import type { Mode } from './gestures.ts';
 import type { QualityMode } from '@noidesk/core';

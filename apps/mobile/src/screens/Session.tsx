@@ -10,7 +10,7 @@ import { View } from '../lib/view.ts';
 import { Button, Icon, Sheet, type IconName } from '../ui.tsx';
 
 type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | null;
-/** Chỉ những lý do do app xuống nền hoặc mạng chập chờn mới tự nối lại. */
+/** Reconnect automatically only for reasons caused by backgrounding or a flaky network. */
 const RETRY = new Set(['link-failed', 'disconnected']);
 
 export function Session({ client, device, onExit }: { client: NoiDeskClient; device: DeviceView; onExit: () => void }) {
@@ -26,7 +26,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
   const [hasPicture, setHasPicture] = useState(false);
   const [panel, setPanel] = useState<Panel>(prefs.hintSeen ? null : 'gestures');
   const [typing, setTyping] = useState(false);
-  // once: dính tới phím kế tiếp. hold: đang nhấn giữ thật trên máy kia, tới khi chạm lần nữa.
+  // once: applies to the next key. hold: really held down on the remote until tapped again.
   const [mods, setMods] = useState<ReadonlyMap<Mod, 'once' | 'hold'>>(new Map());
   const [combos, setCombos] = useState(false);
   const [toast, setToast] = useState('');
@@ -45,7 +45,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
   const view = useRef(new View()).current;
   const buffer = useRef(new TypeBuffer()).current;
   const cursor = useRef({ x: 0.5, y: 0.5 }).current;
-  // Các hàm dưới đây chạy từ sự kiện của DOM, nên đọc giá trị mới nhất qua live thay vì bản chụp lúc render.
+  // The functions below run from DOM events, so they read current values through `live` instead of render-time snapshots.
   const live = useRef({ session, mode, mods, typing });
   live.current = { session, mode, mods, typing };
   const mac = info ? info.platform === 'mac' : device.platform === 'mac';
@@ -67,7 +67,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     if (arrow.current) arrow.current.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }, []);
 
-  // --- Phiên ---
+  // --- Session ---
   useEffect(() => {
     setState({ state: 'waiting' });
     setInfo(null);
@@ -84,7 +84,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
       }),
       session.on('info', (i) => {
         setInfo(i);
-        // Kênh điều khiển mở sau khi nối được, nên báo lại độ nét ở đây cho chắc.
+        // The control channel opens after the connection, so send the quality again here.
         session.setQuality(prefs.quality);
       }),
       session.on('stats', setStats),
@@ -112,7 +112,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     return () => keepAwake(false);
   }, [ended]);
 
-  // --- App xuống nền ---
+  // --- App in background ---
   useEffect(() => {
     let slept = false;
     const onChange = () => {
@@ -124,7 +124,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         field.current?.blur();
       } else if (slept) {
         void video.current?.play().catch(() => undefined);
-        // Cho WebRTC một nhịp để nhận ra kết nối đã đứt trong lúc ngủ.
+        // Give WebRTC a moment to notice that the connection died during sleep.
         setTimeout(() => {
           if (live.current.session.state === 'ended' && wake.current) setAttempt((n) => n + 1);
         }, 800);
@@ -136,10 +136,10 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
   const wake = useRef(false);
   wake.current = state.state === 'ended' && RETRY.has(state.reason ?? '');
 
-  // --- Phím bổ trợ một lần: bật Ctrl, Alt... rồi gõ, bấm phím hoặc bấm chuột ---
+  // --- One-shot modifiers: turn on Ctrl, Alt..., then type, press a key or click ---
   const raw = useCallback((fn: (s: ViewerSession) => void) => {
     const s = live.current.session;
-    // Phím trên màn hình đã ghi đúng tên phím của máy kia, nên không đổi Cmd và Ctrl nữa.
+    // On-screen keys already carry the remote's key names, so Cmd and Ctrl are not swapped again.
     const swap = s.swapModifiers;
     s.swapModifiers = false;
     fn(s);
@@ -151,7 +151,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     const left = new Map([...live.current.mods].filter(([, v]) => v === 'hold'));
     if (left.size !== live.current.mods.size) setMods((live.current.mods = left));
   };
-  /** Chạm một lần: dính cho phím kế tiếp. Chạm lần hai: giữ luôn. Chạm lần ba: nhả. */
+  /** First tap: applies to the next key. Second tap: keep holding. Third tap: release. */
   const tapMod = (m: Mod) => {
     const next = new Map(live.current.mods);
     const now = next.get(m);
@@ -165,7 +165,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     }
     setMods((live.current.mods = next));
   };
-  /** Mọi phím đã được nhả trên máy kia. */
+  /** Every key has been released on the remote. */
   const clearMods = () => {
     if (live.current.mods.size) setMods((live.current.mods = new Map()));
   };
@@ -176,7 +176,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     dropMods();
   }, []);
 
-  // --- Cảm ứng ---
+  // --- Touch ---
   const gestures = useMemo(() => {
     let modsDown: string[] = [];
     const place = (x: number, y: number) => {
@@ -215,7 +215,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         dropMods();
       },
       scroll(dx, dy) {
-        // Nội dung đi theo ngón tay: vuốt lên là cuộn xuống. Hình càng thu nhỏ thì cuộn càng nhiều.
+        // Content follows the finger: swiping up scrolls down. The smaller the picture, the larger the scroll.
         const k = Math.max(1, Math.min(3, 1 / view.scale));
         live.current.session.wheel(-dx * k, -dy * k);
       },
@@ -251,11 +251,11 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     on('pointermove', (e) => gestures.move(...at(e)));
     on('pointerup', (e) => gestures.up(e.pointerId));
     on('pointercancel', () => gestures.cancel());
-    // Chạm vào hình không được làm bàn phím ảo tụt xuống.
+    // Touching the picture must not dismiss the on-screen keyboard.
     el.addEventListener('mousedown', (e) => e.preventDefault(), { signal: abort.signal });
-    // iOS: chặn cuộn, phóng to và menu của hệ thống trên hình.
+    // iOS: block system scrolling, zooming and callouts on the picture.
     el.addEventListener('touchstart', (e) => e.preventDefault(), { signal: abort.signal, passive: false });
-    // Con trỏ vẽ tại chỗ đi theo chuột thật cắm vào iPad.
+    // The locally drawn cursor follows a real mouse connected to an iPad.
     el.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
       const p = toVideoPoint(video.current!, e.clientX, e.clientY);
@@ -288,7 +288,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     paint();
   };
 
-  // --- Bàn phím ảo ---
+  // --- On-screen keyboard ---
   const wasFit = useRef(true);
   const refill = () => {
     const f = field.current;
@@ -298,7 +298,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
   };
   const openKeyboard = () => {
     refill();
-    // iOS chỉ mở bàn phím khi focus() nằm ngay trong cú chạm của người dùng.
+    // iOS opens the keyboard only when focus() runs inside the user's tap.
     field.current?.focus({ preventScroll: true });
   };
   const closeKeyboard = () => field.current?.blur();
@@ -319,7 +319,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     }
     if (armed || (!e.isComposing && buffer.shouldReset(f.value))) refill();
   };
-  // Phím vật lý khi ô nhập đang mở: chữ đi qua onInput để bộ gõ vẫn chạy, còn phím chức năng và tổ hợp đi thẳng.
+  // Physical keys while the field is focused: text goes through onInput so input methods work; function keys and combinations go straight through.
   const down = useRef(new Set<string>()).current;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || !e.code || !Object.hasOwn(KEYS, e.code)) return;
@@ -410,13 +410,13 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
           clearMods();
           setCombos(false);
           session.releaseAll();
-          // Trước khi mở bàn phím đang vừa khung thì cất bàn phím xong cũng về vừa khung.
+          // If the picture was fitted before the keyboard opened, fit it again after the keyboard closes.
           if (wasFit.current) view.reset();
           paint();
         }} />
 
       {typing ? (
-        // Chặn mousedown để chạm vào hàng phím không làm mất tiêu điểm của ô nhập.
+        // Block mousedown so that tapping the key row does not take focus from the field.
         <div class="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
           <button type="button" class="hide" aria-label="Cất bàn phím" onClick={closeKeyboard}><Icon name="down" size={20} /></button>
           <button type="button" class="hide" aria-label="Tổ hợp phím" aria-pressed={combos} onClick={() => setCombos(!combos)}><Icon name="command" size={20} /></button>
@@ -538,7 +538,7 @@ function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => voi
   );
 }
 
-/** Ô soạn đầy đủ: thấy chữ trước khi gửi, hợp với đoạn dài và những app tự điền làm lệch phím xoá. */
+/** Full composer: see the text before sending. Suits long text and apps whose autocomplete interferes with backspaces. */
 function Compose({ onClose, onSend }: { onClose: () => void; onSend: (text: string, enter: boolean) => void }) {
   const [text, setText] = useState('');
   return (

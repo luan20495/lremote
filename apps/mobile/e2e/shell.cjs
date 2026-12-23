@@ -1,4 +1,4 @@
-/** Vỏ thử nghiệm: mở bản đã build ở đúng nguồn của app, capacitor://localhost (iOS) hoặc https://localhost (Android), để CORS và CSP được kiểm thật. */
+/** Test shell: opens the built app at its real origin, capacitor://localhost (iOS) or https://localhost (Android), so CORS and CSP are really exercised. */
 const { app, BrowserWindow, net, protocol } = require('electron');
 const { join, normalize } = require('node:path');
 const { pathToFileURL } = require('node:url');

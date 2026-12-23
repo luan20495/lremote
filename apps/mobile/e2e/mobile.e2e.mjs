@@ -1,8 +1,8 @@
 /**
- * Kiểm thử đầu cuối bản điện thoại: máy chủ thật, máy giả lập thật, WebRTC thật, cảm ứng giả qua CDP.
- * Chạy sau `npm run build` ở gốc:  npm run e2e -w @noidesk/mobile
- * ORIGIN=https://localhost để thử với nguồn của app Android; mặc định là nguồn của app iOS.
- * SHOTS=<thư mục> để lưu ảnh từng màn hình.
+ * End-to-end test of the mobile app: real server, real simulated host, real WebRTC; touch input is synthesised through CDP.
+ * Run after `npm run build` at the root:  npm run e2e -w @noidesk/mobile
+ * ORIGIN=https://localhost uses the Android app's origin; the default is the iOS app's origin.
+ * SHOTS=<directory> saves a screenshot of every screen.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -49,7 +49,7 @@ const until = async (what, fn, ms = 15_000) => {
     } catch (e) { last = e; }
     await new Promise((r) => setTimeout(r, 40));
   }
-  throw new Error(`Chờ quá lâu: ${what}${last ? ` (${last.message})` : ''}`);
+  throw new Error(`Timed out waiting for: ${what}${last ? ` (${last.message})` : ''}`);
 };
 let failed = 0;
 const step = async (name, fn) => {
@@ -64,7 +64,7 @@ const step = async (name, fn) => {
 
 try {
   const sim = (await launch(join(root, 'tools/simulator'), `--data=${join(tmp, 'sim')}`, `--server=${server.url}`, '--platform=windows', '--approve=off'))[0];
-  await until('máy giả lập', () => sim.evaluate(() => window.sim?.client.link === 'online'));
+  await until('simulated host', () => sim.evaluate(() => window.sim?.client.link === 'online'));
   const st = () => sim.evaluate(() => window.sim.state());
 
   const [page, shell] = await launch(join(here, 'shell.cjs'), `--data=${join(tmp, 'phone')}`, `--dist=${dist}`, `--origin=${origin}`);
@@ -96,17 +96,17 @@ try {
     await touch('touchEnd', []);
   };
   const tap = async (...pts) => { await touch('touchStart', pts); await page.waitForTimeout(40); await touch('touchEnd', []); };
-  /** Chạm vào một nút như ngón tay thật, để kiểm cả việc giữ tiêu điểm. */
+  /** Taps a button like a real finger, so that focus handling is tested too. */
   const press = async (name, scope = page) => {
     const el = scope.getByRole('button', { name, exact: true }).first();
     await el.scrollIntoViewIfNeeded();
     const b = await el.boundingBox();
-    assert.ok(b, `không thấy nút ${name}`);
+    assert.ok(b, `button not found: ${name}`);
     await tap([b.x + b.width / 2, b.y + b.height / 2]);
     await page.waitForTimeout(80);
   };
   const stage = () => page.locator('.surface').boundingBox();
-  /** Điểm trên màn hình điện thoại ứng với x, y (0..1) của máy kia. */
+  /** Point on the phone's screen for x, y (0..1) on the remote. */
   const on = async (x, y) => {
     const s = await stage();
     const p = await page.evaluate(([x, y]) => view.toBox(x, y), [x, y]);
@@ -116,10 +116,10 @@ try {
   const near = (a, b, d = 0.02) => Math.abs(a.x - b[0]) < d && Math.abs(a.y - b[1]) < d;
 
   await size(390, 844);
-  await until('màn hình đăng nhập', () => page.getByRole('button', { name: 'Đăng nhập' }).isVisible());
-  await shot('01-dang-nhap');
+  await until('sign-in screen', () => page.getByRole('button', { name: 'Đăng nhập' }).isVisible());
+  await shot('01-sign-in');
 
-  await step('đăng nhập sai báo rõ lý do', async () => {
+  await step('a failed sign-in explains why', async () => {
     await page.getByLabel('Máy chủ').fill(server.url);
     await page.getByLabel('Email').fill('sim@noidesk.local');
     const pass = page.locator('input[name=password]');
@@ -127,7 +127,7 @@ try {
     await page.getByText('Mật khẩu đang có chữ có dấu').waitFor({ timeout: 2000 });
     await press('Hiện mật khẩu');
     assert.equal(await pass.getAttribute('type'), 'text');
-    await shot('01b-hien-mat-khau');
+    await shot('01b-show-password');
     await press('Hiện mật khẩu');
     assert.equal(await pass.getAttribute('type'), 'password');
     await press('Đăng nhập');
@@ -137,12 +137,12 @@ try {
     await page.getByText('Chỉ dùng https').waitFor({ timeout: 5000 });
     await page.getByLabel('Máy chủ').fill(server.url);
   });
-  await step('đăng nhập đúng thì hiện mã chờ duyệt, trùng mã bên máy tính', async () => {
+  await step('signing in shows the approval code, matching the one on the computer', async () => {
     await page.locator('input[name=password]').fill('noidesk-sim-2026');
     await press('Đăng nhập');
     await page.getByText('Duyệt thiết bị này').waitFor({ timeout: 8000 });
-    const code = await until('mã', async () => { const t = (await page.locator('.code').innerText()).replace(/\s+/g, ''); return t.length === 12 && t; });
-    await shot('02-cho-duyet');
+    const code = await until('code', async () => { const t = (await page.locator('.code').innerText()).replace(/\s+/g, ''); return t.length === 12 && t; });
+    await shot('02-pending');
     const seen = await sim.evaluate(async () => {
       const c = window.sim.client;
       const d = (await c.devices()).find((x) => x.status === 'pending');
@@ -157,12 +157,12 @@ try {
     await sim.evaluate(async () => { const c = window.sim.client; await c.approve((await c.devices()).find((x) => x.status === 'pending')); });
     await page.getByText('Máy của bạn').waitFor({ timeout: 5000 });
   });
-  await step('danh sách thấy máy đang trực tuyến', async () => {
+  await step('the list shows the online computer', async () => {
     await page.getByText('Máy giả lập').waitFor({ timeout: 5000 });
     await page.getByText('Sẵn sàng').waitFor({ timeout: 5000 });
-    await shot('03-danh-sach');
+    await shot('03-devices');
   });
-  await step('mở lại app vẫn đăng nhập', async () => {
+  await step('reopening the app stays signed in', async () => {
     await page.reload();
     await page.getByText('Sẵn sàng').waitFor({ timeout: 8000 });
   });
@@ -170,212 +170,212 @@ try {
   const connect = async () => {
     const h = await page.locator('.host').first().boundingBox();
     await tap([h.x + 60, h.y + 30]);
-    await until('có hình', () => page.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0));
+    await until('picture', () => page.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0));
     await until('info', () => page.evaluate(() => session.info?.displays.length === 2));
   };
-  await step('mở phiên, xem hướng dẫn cử chỉ một lần', async () => {
+  await step('opens a session and shows the gesture guide once', async () => {
     await connect();
-    await shot('04-cu-chi');
+    await shot('04-gestures');
     await press('Bắt đầu');
     await page.waitForTimeout(400);
-    await shot('05-dieu-khien-dien-thoai');
+    await shot('05-phone-session');
   });
 
-  await step('di chuột: vuốt đưa con trỏ, chạm bấm trái', async () => {
+  await step('pointer mode: swipe moves the cursor, tap clicks', async () => {
     const [x, y] = await centre();
     await swipe([[x, y]], [[x + 60, y + 30]]);
-    const s = await until('con trỏ', async () => { const v = await st(); return v.cursor.x > 0.6 && v.cursor.y > 0.55 && v; });
+    const s = await until('cursor', async () => { const v = await st(); return v.cursor.x > 0.6 && v.cursor.y > 0.55 && v; });
     assert.equal(s.clicks, 0);
     await page.waitForTimeout(400);
     await tap([x, y]);
-    await until('bấm', async () => (await st()).clicks === 1);
-    assert.ok(near((await st()).cursor, [s.cursor.x, s.cursor.y]), 'bấm phải ở chỗ con trỏ, không phải chỗ ngón tay');
+    await until('click', async () => (await st()).clicks === 1);
+    assert.ok(near((await st()).cursor, [s.cursor.x, s.cursor.y]), 'the click must land at the cursor, not under the finger');
   });
-  await step('hai ngón: bấm phải, cuộn', async () => {
+  await step('two fingers: right click and scroll', async () => {
     await page.waitForTimeout(500);
     const [x, y] = await centre();
     await tap([x - 30, y], [x + 30, y]);
-    await until('bấm phải', async () => (await st()).clicks === 2);
+    await until('right click', async () => (await st()).clicks === 2);
     const before = (await st()).scroll;
     await swipe([[x - 30, y + 80], [x + 30, y + 80]], [[x - 30, y - 40], [x + 30, y - 40]]);
-    await until('cuộn xuống', async () => (await st()).scroll - before > 100);
+    await until('scroll down', async () => (await st()).scroll - before > 100);
   });
-  await step('giữ rồi vuốt là kéo', async () => {
+  await step('hold and swipe drags', async () => {
     await page.waitForTimeout(500);
     const [x, y] = await centre();
     await touch('touchStart', [[x, y]]);
-    await until('nhấn giữ', async () => (await st()).buttons.includes(0));
+    await until('button held', async () => (await st()).buttons.includes(0));
     const a = (await st()).cursor;
     for (let i = 1; i <= 5; i++) { await touch('touchMove', [[x - i * 8, y]]); await page.waitForTimeout(12); }
-    await until('đang kéo', async () => { const v = await st(); return v.buttons.includes(0) && v.cursor.x < a.x - 0.08; });
+    await until('dragging', async () => { const v = await st(); return v.buttons.includes(0) && v.cursor.x < a.x - 0.08; });
     await touch('touchEnd', []);
-    await until('thả', async () => (await st()).buttons.length === 0);
+    await until('release', async () => (await st()).buttons.length === 0);
   });
-  await step('phóng to bằng hai ngón, con trỏ vẫn đúng chỗ', async () => {
+  await step('pinch zoom keeps the cursor in place', async () => {
     const [x, y] = await centre();
     await swipe([[x - 20, y], [x + 20, y]], [[x - 120, y], [x + 120, y]], { steps: 14 });
     const z = await page.evaluate(() => view.zoom);
     assert.ok(z > 2.5, `zoom ${z}`);
-    await shot('06-phong-to');
+    await shot('06-zoom');
     await page.waitForTimeout(400);
     const n = (await st()).clicks;
     await tap([x, y]);
-    await until('bấm khi phóng', async () => (await st()).clicks === n + 1);
+    await until('click while zoomed', async () => (await st()).clicks === n + 1);
     const arrow = await page.locator('.arrow').boundingBox();
     const c = (await st()).cursor;
     const [ax, ay] = await on(c.x, c.y);
-    assert.ok(Math.abs(arrow.x - ax) < 3 && Math.abs(arrow.y - ay) < 3, 'mũi tên tại chỗ trùng con trỏ máy kia');
+    assert.ok(Math.abs(arrow.x - ax) < 3 && Math.abs(arrow.y - ay) < 3, 'the local arrow must match the remote cursor');
   });
 
-  await step('bàn phím ảo: Telex sửa chữ, xoá, Enter', async () => {
+  await step('on-screen keyboard: Telex rewrites, delete, Enter', async () => {
     await press('Bàn phím');
-    await until('ô nhập có tiêu điểm', () => page.evaluate(() => document.activeElement?.className === 'field'));
-    await size(390, 510); // bàn phím ảo che phần dưới
-    await shot('07-ban-phim');
-    // Bộ gõ thật thay cả từ trong lúc soạn; imeSetComposition làm đúng như vậy.
+    await until('field focused', () => page.evaluate(() => document.activeElement?.className === 'field'));
+    await size(390, 510); // the on-screen keyboard covers the bottom
+    await shot('07-keyboard');
+    // A real input method replaces the whole word while composing; imeSetComposition does exactly that.
     for (const w of ['t', 'ti', 'tie', 'tiê', 'tiên', 'tiêng', 'tiếng']) await cdp.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
     await cdp.send('Input.insertText', { text: 'tiếng' });
     await cdp.send('Input.insertText', { text: ' ' });
     for (const w of ['V', 'Vi', 'Vie', 'Viê', 'Viêt', 'Việt']) await cdp.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
     await cdp.send('Input.insertText', { text: 'Việt' });
-    await until('chữ tới máy', async () => (await st()).text === 'tiếng Việt');
+    await until('text on the host', async () => (await st()).text === 'tiếng Việt');
     await page.keyboard.press('Backspace');
-    await until('xoá', async () => (await st()).text === 'tiếng Việ');
+    await until('deleted', async () => (await st()).text === 'tiếng Việ');
     await cdp.send('Input.insertText', { text: 't' });
     for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
-    await until('chữ', async () => (await st()).text === 'tiếng Việt');
+    await until('text', async () => (await st()).text === 'tiếng Việt');
     assert.equal((await st()).keys.length, 0);
     for (let i = 0; i < 12; i++) await page.keyboard.press('Backspace');
-    await until('xoá hết dù ô đã đặt lại', async () => (await st()).text === '');
+    await until('all deleted after a field reset', async () => (await st()).text === '');
   });
   const logged = [];
   sim.on('console', (m) => { const k = /^SIM input (.*)$/.exec(m.text()); if (k) logged.push(JSON.parse(k[1])); });
   const keysSent = () => logged.filter((e) => e.t === 'k').map((e) => (e.d ? '+' : '-') + e.c).join(' ');
-  await step('Ctrl rồi gõ C thành Ctrl C, bàn phím không tụt', async () => {
+  await step('Ctrl then C sends Ctrl+C and the keyboard stays open', async () => {
     logged.length = 0;
     await press('Ctrl');
     assert.equal(await page.getByRole('button', { name: 'Ctrl', exact: true }).getAttribute('aria-pressed'), 'true');
     await cdp.send('Input.insertText', { text: 'c' });
-    await until('tổ hợp', () => keysSent() === '+ControlLeft +KeyC -KeyC -ControlLeft');
+    await until('combination', () => keysSent() === '+ControlLeft +KeyC -KeyC -ControlLeft');
     assert.equal(await page.getByRole('button', { name: 'Ctrl', exact: true }).getAttribute('aria-pressed'), 'false');
     logged.length = 0;
     await press('Mũi tên lên');
-    await until('mũi tên', () => keysSent() === '+ArrowUp -ArrowUp');
+    await until('arrow key', () => keysSent() === '+ArrowUp -ArrowUp');
     assert.equal(await page.evaluate(() => document.activeElement?.className), 'field');
-    // Chạm Alt hai lần là giữ: Tab nhiều lần để chọn cửa sổ, chạm lần nữa mới nhả.
+    // Tapping Alt twice holds it: press Tab repeatedly to pick a window, tap once more to release.
     logged.length = 0;
     for (const k of ['Alt', 'Alt', 'Tab', 'Tab']) await press(k);
-    await until('Alt đang giữ', async () => (await st()).keys.includes('AltLeft'));
+    await until('Alt held', async () => (await st()).keys.includes('AltLeft'));
     await press('Alt');
-    await until('giữ Alt, Tab hai lần', () => keysSent() === '+AltLeft +Tab -Tab +Tab -Tab -AltLeft');
+    await until('Alt held, Tab twice', () => keysSent() === '+AltLeft +Tab -Tab +Tab -Tab -AltLeft');
     logged.length = 0;
     await press('Tổ hợp phím');
-    await shot('07b-to-hop');
+    await shot('07b-combinations');
     await press('Ra màn hình nền');
     await until('Win D', () => keysSent() === '+MetaLeft +KeyD -KeyD -MetaLeft');
     await press('Tổ hợp phím');
     logged.length = 0;
     await page.keyboard.press('Control+KeyV');
     await page.keyboard.press('ArrowLeft');
-    await until('bàn phím cắm ngoài', () => keysSent() === '+ControlLeft +KeyV -KeyV -ControlLeft +ArrowLeft -ArrowLeft');
+    await until('physical keyboard', () => keysSent() === '+ControlLeft +KeyV -KeyV -ControlLeft +ArrowLeft -ArrowLeft');
     await press('Cất bàn phím');
     await size(390, 844);
-    await until('thanh công cụ trở lại', () => page.getByRole('button', { name: 'Ngắt' }).isVisible());
+    await until('toolbar back', () => page.getByRole('button', { name: 'Ngắt' }).isVisible());
   });
-  await step('bảng phím tắt', async () => {
+  await step('shortcut panel', async () => {
     logged.length = 0;
     await press('Phím tắt');
-    await shot('08-phim-tat');
+    await shot('08-shortcuts');
     await page.getByRole('button', { name: /^Đổi cửa sổ/ }).click();
     await until('Alt Tab', () => keysSent() === '+AltLeft +Tab -Tab -AltLeft');
   });
-  await step('soạn cả đoạn rồi gửi', async () => {
+  await step('compose, then send', async () => {
     await press('Thêm');
-    await shot('09-them');
+    await shot('09-more');
     await press('Soạn cả đoạn rồi gửi');
     await page.getByLabel('Nội dung gửi').fill('Xin chào, đây là đoạn dài');
     await press('Gửi');
-    await until('chữ', async () => (await st()).text.endsWith('Xin chào, đây là đoạn dài'));
+    await until('text', async () => (await st()).text.endsWith('Xin chào, đây là đoạn dài'));
   });
-  await step('clipboard từ máy kia về', async () => {
+  await step('receives the remote clipboard', async () => {
     await sim.evaluate(() => window.sim.agent.pushClipboard('chữ từ máy tính'));
     await page.getByText('Máy kia vừa chép chữ').waitFor({ timeout: 4000 });
   });
-  await step('đổi màn hình', async () => {
+  await step('switches displays', async () => {
     await press('Màn hình');
-    await shot('10-man-hinh');
+    await shot('10-displays');
     await page.getByRole('button', { name: /^Màn hình 2/ }).click();
-    await until('màn hình 2', async () => (await st()).shown === 'sim-2');
+    await until('display 2', async () => (await st()).shown === 'sim-2');
     await until('info', () => page.evaluate(() => session.info.active === 'sim-2'));
   });
 
-  await step('xoay ngang và máy tính bảng', async () => {
+  await step('landscape and tablet layouts', async () => {
     await size(844, 390);
-    await shot('11-xoay-ngang');
+    await shot('11-landscape');
     const bar = await page.locator('.bar').boundingBox();
-    assert.ok(bar.x > 700 && bar.height > 300, 'thanh công cụ nằm bên phải');
-    for (const b of await page.locator('.bar button').all()) { const r = await b.boundingBox(); assert.ok(r.y >= 0 && r.y + r.height <= 390, 'nút bị tràn'); }
+    assert.ok(bar.x > 700 && bar.height > 300, 'the toolbar must sit on the right');
+    for (const b of await page.locator('.bar button').all()) { const r = await b.boundingBox(); assert.ok(r.y >= 0 && r.y + r.height <= 390, 'a button overflows'); }
     await size(1180, 820);
-    await shot('12-may-tinh-bang');
+    await shot('12-tablet');
     const s = await stage();
     assert.ok(s.width > 1100 && s.height > 700);
   });
-  await step('chạm thẳng: bấm đúng chỗ chạm, giữ là bấm phải, vuốt là kéo', async () => {
+  await step('touch mode: tap clicks in place, hold right-clicks, swipe drags', async () => {
     await press('Chuột');
     await page.waitForTimeout(500);
     await tap(await on(0.2, 0.3));
-    await until('bấm đúng chỗ', async () => near((await st()).cursor, [0.2, 0.3]));
+    await until('click in place', async () => near((await st()).cursor, [0.2, 0.3]));
     await page.waitForTimeout(800);
     logged.length = 0;
     await touch('touchStart', [await on(0.7, 0.6)]);
-    await until('chuột phải', () => logged.some((e) => e.t === 'b' && e.b === 2 && e.d));
+    await until('right button', () => logged.some((e) => e.t === 'b' && e.b === 2 && e.d));
     await touch('touchEnd', []);
     await page.waitForTimeout(400);
     logged.length = 0;
     await swipe([await on(0.3, 0.3)], [await on(0.6, 0.5)], { hold: 90 });
-    await until('kéo', () => logged.filter((e) => e.t === 'b').length === 2);
+    await until('drag', () => logged.filter((e) => e.t === 'b').length === 2);
     const [a, b] = logged.filter((e) => e.t === 'b');
     assert.ok(a.d && near(a, [0.3, 0.3]) && !b.d && near(b, [0.6, 0.5]), JSON.stringify([a, b]));
   });
 
-  await step('nút lùi hỏi trước khi ngắt; nút Ngắt về danh sách', async () => {
+  await step('back asks before disconnecting; Disconnect returns to the list', async () => {
     await page.evaluate(() => goBack());
     await page.getByText('Ngắt điều khiển?').waitFor({ timeout: 2000 });
     await page.evaluate(() => goBack());
-    await until('đóng hộp hỏi, phiên còn chạy', async () => !(await page.getByText('Ngắt điều khiển?').isVisible()) && page.evaluate(() => session.state === 'connected'));
+    await until('dialog closed, session alive', async () => !(await page.getByText('Ngắt điều khiển?').isVisible()) && page.evaluate(() => session.state === 'connected'));
     await press('Ngắt');
     await page.getByText('Máy của bạn').waitFor({ timeout: 4000 });
-    await until('máy kia rảnh', async () => !(await st()).controlled);
-    await shot('13-danh-sach-may-tinh-bang');
+    await until('host idle', async () => !(await st()).controlled);
+    await shot('13-tablet-devices');
   });
-  await step('máy kia ngắt thì báo lý do và nối lại được', async () => {
+  await step('explains a disconnect by the host and can reconnect', async () => {
     await size(390, 844);
     await page.waitForTimeout(300);
     await connect();
     await sim.evaluate(() => window.sim.agent.stop());
     await page.getByText('Người ở máy kia đã ngắt phiên.').waitFor({ timeout: 4000 });
-    await shot('14-ket-thuc');
+    await shot('14-ended');
     await press('Kết nối lại');
-    await until('nối lại', () => page.evaluate(() => session.state === 'connected'));
+    await until('reconnected', () => page.evaluate(() => session.state === 'connected'));
   });
-  await step('app xuống nền thì nhả hết phím, mở lại thì tự nối', async () => {
+  await step('backgrounding releases all keys; reopening reconnects', async () => {
     await page.evaluate(() => session.key('ShiftLeft', true));
-    await until('giữ', async () => (await st()).keys.includes('ShiftLeft'));
+    await until('key held', async () => (await st()).keys.includes('ShiftLeft'));
     await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
-    await until('nhả', async () => (await st()).keys.length === 0);
-    // Phiên đứt trong lúc ngủ thì mở lại app là tự nối.
+    await until('keys released', async () => (await st()).keys.length === 0);
+    // If the session drops during sleep, reopening the app reconnects.
     const old = await page.evaluate(() => { session.finish('link-failed'); return session.id; });
     await sim.evaluate(() => window.sim.agent.stop());
     await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
-    await until('tự nối lại', () => page.evaluate((o) => session.id !== o && session.state === 'connected', old));
+    await until('automatic reconnect', () => page.evaluate((o) => session.id !== o && session.state === 'connected', old));
   });
-  await step('giao diện tối', async () => {
+  await step('dark theme', async () => {
     await press('Ngắt');
     await dark(true);
-    await shot('15-toi');
+    await shot('15-dark');
     await dark(false);
   });
-  await step('duyệt thiết bị khác ngay trên điện thoại', async () => {
+  await step('approves another device from the phone', async () => {
     await sim.evaluate(async (serverUrl) => {
       const C = window.sim.client.constructor;
       const mem = { v: null, load: async () => mem.v, save: async (x) => void (mem.v = x), clear: async () => void (mem.v = null) };
@@ -383,21 +383,21 @@ try {
       await extra.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Laptop mới', platform: 'mac', canHost: true });
     }, server.url);
     await page.getByText('Laptop mới xin vào tài khoản').waitFor({ timeout: 5000 });
-    await shot('16-duyet-thiet-bi');
+    await shot('16-approve-device');
     await press('Duyệt');
-    await until('được duyệt', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));
+    await until('approved', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));
     await page.getByText('Laptop mới').waitFor({ timeout: 4000 });
   });
-  await step('bị thu hồi thì tự về màn hình đăng nhập', async () => {
+  await step('a revoked device returns to the sign-in screen', async () => {
     await sim.evaluate(async () => { const c = window.sim.client; await c.revoke((await c.devices()).find((d) => !d.canHost && d.status === 'approved').id); });
     await page.getByRole('button', { name: 'Đăng nhập' }).waitFor({ timeout: 5000 });
   });
-  await step('không có lỗi nào trong console', () => assert.deepEqual(problems.filter((p) => !/401|403|status of/.test(p)), []));
+  await step('no console errors', () => assert.deepEqual(problems.filter((p) => !/401|403|status of/.test(p)), []));
 } finally {
   await Promise.all(apps.map((a) => a.close().catch(() => undefined)));
   await server.close();
   xvfb?.kill();
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(failed ? `\n${failed} bước chưa đạt` : '\nTất cả các bước đều đạt');
+console.log(failed ? `\n${failed} steps failed` : '\nAll steps passed');
 process.exit(failed ? 1 : 0);

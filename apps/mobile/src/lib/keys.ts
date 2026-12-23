@@ -1,7 +1,7 @@
-/** Phím tắt theo hệ điều hành của máy bị điều khiển, và đổi ký tự thành phím vật lý. */
+/** Shortcuts for the remote computer's OS, and mapping from characters to physical keys. */
 export type Mod = 'ctrl' | 'alt' | 'shift' | 'meta';
 export const MOD_CODE: Record<Mod, string> = { ctrl: 'ControlLeft', alt: 'AltLeft', shift: 'ShiftLeft', meta: 'MetaLeft' };
-/** Thứ tự như trên bàn phím thật của từng hệ. */
+/** Same order as on a real keyboard for each OS. */
 export const modOrder = (mac: boolean): Mod[] => (mac ? ['ctrl', 'alt', 'meta', 'shift'] : ['ctrl', 'meta', 'alt', 'shift']);
 
 export const modLabel = (m: Mod, mac: boolean): string =>
@@ -45,7 +45,7 @@ const MAC: Shortcut[] = [
   { label: 'Thoát app', hint: '⌘ Q', codes: [M, 'KeyQ'] },
 ];
 export const shortcuts = (mac: boolean) => (mac ? MAC : WINDOWS);
-/** Tổ hợp của riêng hệ điều hành, đứng đầu hàng phím khi đang gõ. Chép, dán... theo sau. */
+/** OS-specific combinations come first in the key row while typing; copy, paste and the rest follow. */
 export const systemFirst = (mac: boolean): Shortcut[] => {
   const all = shortcuts(mac);
   return [...all.slice(7), ...all.slice(0, 7)];
@@ -69,7 +69,7 @@ const SHIFTED: Record<string, string> = {
   '<': 'Comma', '>': 'Period', '?': 'Slash', '!': 'Digit1', '@': 'Digit2', '#': 'Digit3', $: 'Digit4', '%': 'Digit5', '^': 'Digit6',
   '&': 'Digit7', '*': 'Digit8', '(': 'Digit9', ')': 'Digit0',
 };
-/** Ký tự gõ khi đang bật Ctrl, Alt... -> phím. Chữ hoa không tự thêm Shift vì bàn phím ảo hay viết hoa đầu câu. */
+/** Character typed while Ctrl, Alt... is active -> key. Capitals do not imply Shift, because on-screen keyboards capitalise sentences. */
 export function charToKey(ch: string): { code: string; shift: boolean } | null {
   const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/, 'd').toUpperCase();
   if (/^[A-Z]$/.test(base)) return { code: `Key${base}`, shift: false };

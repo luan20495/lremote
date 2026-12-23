@@ -8,7 +8,7 @@ import { Pending } from './screens/Pending.tsx';
 import { Session } from './screens/Session.tsx';
 
 const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-mobile') });
-// Kiểm thử đầu cuối đọc trạng thái qua đây; không chứa khoá hay mật khẩu.
+// End-to-end tests read state through this; it holds no key or password.
 if (import.meta.env.MODE === 'e2e') Object.assign(window, { client, goBack });
 
 export function App() {
@@ -30,7 +30,7 @@ export function App() {
       setPhase(m ? 'in' : 'login');
       if (m) client.connect();
     } catch (e) {
-      // Bị thu hồi thì client đã tự xoá khoá; còn lại là chưa tới được máy chủ.
+      // When revoked, the client has already erased the key; anything else means the server is out of reach.
       if (!client.identity) return setPhase('login');
       setProblem(errorText(e));
       setPhase('stuck');
@@ -44,7 +44,7 @@ export function App() {
       setTarget(null);
       setPhase('login');
     });
-    // Hệ điều hành đóng băng app khi xuống nền, nên kênh tin cũ có thể đã chết mà không báo.
+    // The OS freezes backgrounded apps, so the old message channel may be dead without saying so.
     const onVisible = () => {
       if (!document.hidden && client.identity) client.probe();
     };

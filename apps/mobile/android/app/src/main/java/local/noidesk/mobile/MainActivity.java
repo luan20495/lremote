@@ -8,7 +8,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
-    /** Có từ Android 17 (API 37). Capacitor chưa có plugin xin quyền này. */
+    /** Exists since Android 17 (API 37). Capacitor has no plugin to request it yet. */
     private static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
 
     @Override

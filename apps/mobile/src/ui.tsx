@@ -33,12 +33,12 @@ export function Button({ busy, kind = 'main', ...p }: JSX.IntrinsicElements['but
   return <button type="button" {...p} class={`btn ${kind}`} disabled={busy || p.disabled} aria-busy={busy} />;
 }
 
-/** Tấm trượt từ dưới lên ở điện thoại, hộp giữa màn hình ở máy tính bảng. */
+/** Slides up from the bottom on phones; a centred dialog on tablets. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  // Trước khi vẽ, để nút lùi bấm nhanh vẫn đóng đúng tấm này.
+  // Runs before paint, so a quick press of the back button still closes this sheet.
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
     return onBack(() => close.current());
@@ -53,7 +53,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-/** Mã so mắt 12 ký tự của một thiết bị. */
+/** A device's 12-character code, compared by eye. */
 export function Code({ publicKey }: { publicKey: string }) {
   const [code, setCode] = useState('');
   useEffect(() => void deviceCode(publicKey).then(setCode), [publicKey]);

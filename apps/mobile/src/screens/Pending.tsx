@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Me, NoiDeskClient } from '@noidesk/core';
 import { Button, Code, errorText } from '../ui.tsx';
 
-/** Thiết bị mới hiện mã của chính nó và chờ một thiết bị cũ duyệt. */
+/** A new device shows its own code and waits for an existing device to approve it. */
 export function Pending({ client, me, onChange, onCancel }: { client: NoiDeskClient; me: Me; onChange: (m: Me) => void; onCancel: () => void }) {
   const [recover, setRecover] = useState(false);
   const [code, setCode] = useState('');

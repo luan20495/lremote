@@ -117,7 +117,7 @@ main.devices { max-width: 980px; }
 .guide dt { color: var(--ink); font-weight: 600; }
 .guide dd { text-align: right; color: var(--soft); }
 
-/* Màn hình điều khiển luôn tối để không lấn hình máy kia. */
+/* The control screen is always dark so it does not compete with the remote picture. */
 .session { position: fixed; inset: 0; display: flex; flex-direction: column; background: #0b100e; color: #e8eeea; }
 .stage { position: relative; flex: 1; min-width: 0; min-height: 0; margin: var(--t) var(--r) 0 var(--l); overflow: hidden; }
 .surface { position: absolute; inset: 0; overflow: hidden; touch-action: none; outline: 0; -webkit-touch-callout: none; }
@@ -149,7 +149,7 @@ main.devices { max-width: 980px; }
 .keys .mod[data-hold=true] { box-shadow: inset 0 -4px 0 #06281c; }
 .keys .mod[aria-pressed=true] { background: #4fc79d; color: #06281c; font-weight: 600; }
 
-/* Điện thoại xoay ngang: chiều cao quý hơn, nên thanh công cụ sang bên phải. */
+/* Phone in landscape: height is scarce, so the toolbar moves to the right. */
 @media (orientation: landscape) and (max-height: 500px) {
   .session:not(.typing) { flex-direction: row; }
   .session:not(.typing) .stage { margin-right: 0; margin-bottom: 0; }

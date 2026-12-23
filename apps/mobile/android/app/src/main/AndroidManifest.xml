@@ -40,6 +40,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Android 17: nối thẳng tới máy tính trong cùng mạng. Từ chối thì vẫn chạy được qua máy chuyển tiếp (TURN). -->
+    <!-- Android 17: connect directly to computers on the same network. If denied, sessions still work through a relay (TURN). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 </manifest>

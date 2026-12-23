@@ -1,25 +1,25 @@
 /**
- * Đổi cử chỉ nhiều ngón thành thao tác chuột. Không đụng DOM hay mạng nên kiểm thử được.
+ * Turns multi-finger gestures into mouse actions. Free of DOM and network access, so it can be unit tested.
  *
- * pointer (di chuột): khung hình là bàn di, con trỏ đi theo vuốt, chạm là bấm tại con trỏ.
- * touch (chạm thẳng): chạm đâu bấm đó.
+ * pointer: the picture acts as a trackpad; the cursor follows the swipe and a tap clicks at the cursor.
+ * touch: a tap clicks where the finger lands.
  */
 export type Mode = 'pointer' | 'touch';
 export type Button = 0 | 1 | 2;
 
 export interface Actions {
   mode(): Mode;
-  /** Dời con trỏ một đoạn, theo px trên màn hình cảm ứng. */
+  /** Move the cursor by a distance in touch-screen px. */
   moveBy(dx: number, dy: number): void;
-  /** Đặt con trỏ tại điểm trên khung. */
+  /** Put the cursor at a point in the stage. */
   moveTo(x: number, y: number): void;
   press(b: Button): void;
   release(b: Button): void;
-  /** Theo px ngón tay đã đi; dương là ngón đi xuống hoặc sang phải. */
+  /** Finger travel in px; positive means the finger moved down or right. */
   scroll(dx: number, dy: number): void;
   zoom(x: number, y: number, factor: number): void;
   pan(dx: number, dy: number): void;
-  /** Rung nhẹ báo đã giữ đủ lâu. */
+  /** Light vibration: held for long enough. */
   held(): void;
 }
 
@@ -50,7 +50,7 @@ export class Gestures {
   private readonly fingers = new Map<number, P>();
   private start: P = { x: 0, y: 0 };
   private startedAt = 0;
-  /** Số ngón nhiều nhất trong cử chỉ này. */
+  /** Most fingers seen in this gesture. */
   private most = 0;
   private spread = 0;
   private center: P = { x: 0, y: 0 };
@@ -70,7 +70,7 @@ export class Gestures {
   }
 
   down(id: number, x: number, y: number): void {
-    // Hệ điều hành bỏ sót lần nhấc ngón trước: coi như đã nhấc.
+    // The OS missed the previous lift of this finger: treat it as lifted.
     if (this.fingers.has(id)) this.up(id);
     const now = this.clock.now();
     this.stopGlide();
@@ -83,7 +83,7 @@ export class Gestures {
       this.most = 1;
       const second = this.lastTap && now - this.lastTap.at < DOUBLE_MS && dist(this.lastTap, this.start) < DOUBLE_DIST;
       if (second && this.out.mode() === 'pointer') {
-        // Chạm lần hai: nhấn ngay. Nhả nhanh thành bấm đúp, giữ rồi vuốt thành kéo.
+        // Second tap: press at once. A quick release makes a double click; hold and swipe makes a drag.
         this.state = 'drag';
         this.out.press(0);
         return;
@@ -92,7 +92,7 @@ export class Gestures {
       this.hold = this.clock.after(HOLD_MS, () => this.onHold());
       return;
     }
-    // Thêm ngón: chỉ nhận khi cử chỉ còn mới, để không nhảy giữa chừng.
+    // More fingers joined: only while the gesture is still new, to avoid jumps half-way.
     if (this.state === 'drag') this.out.release(0);
     this.most = Math.max(this.most, this.fingers.size);
     this.measure();
@@ -126,7 +126,7 @@ export class Gestures {
       if (dist(this.start, { x, y }) < SLOP) return;
       if (this.out.mode() === 'pointer') this.state = 'move';
       else {
-        // Đợi một nhịp: hai ngón đặt xuống lệch nhau không được tính là kéo.
+        // Wait a beat: two fingers landing slightly apart must not count as a drag.
         if (now - this.startedAt < 70) return;
         this.state = 'drag';
         this.out.moveTo(this.start.x, this.start.y);
@@ -164,7 +164,7 @@ export class Gestures {
     const dy = this.center.y - before.c.y;
     if (this.state === 'scroll') {
       this.out.scroll(dx, dy);
-      // Mỗi ngón báo riêng, nên gộp trong khoảng 20 ms rồi mới tính tốc độ.
+      // Each finger reports separately, so smooth over a short window before deriving the speed.
       const dt = Math.max(8, now - this.lastAt);
       this.speed = { x: this.speed.x * 0.7 + (dx / dt) * 0.3, y: this.speed.y * 0.7 + (dy / dt) * 0.3 };
       this.lastAt = now;
@@ -193,14 +193,14 @@ export class Gestures {
       this.out.release(b);
       this.lastTap = null;
     } else if (this.state === 'scroll' && now - this.lastAt < 60) this.startGlide();
-    // Các ngón còn lại không được bắt đầu cử chỉ mới.
+    // The remaining fingers must not start a new gesture.
     this.state = this.fingers.size ? 'done' : 'idle';
   }
 
   private tap(p: P, now: number): void {
     const near = this.lastTap && now - this.lastTap.at < DOUBLE_MS + TAP_MS && dist(this.lastTap, p) < DOUBLE_DIST;
     if (this.out.mode() === 'touch') {
-      // Bấm đúp cần hai lần cùng chỗ, mà ngón tay thì lệch vài px.
+      // A double click needs the same spot twice, while fingers drift by a few px.
       const at = near ? this.lastTap! : p;
       this.out.moveTo(at.x, at.y);
       this.lastTap = { x: at.x, y: at.y, at: now };
@@ -209,7 +209,7 @@ export class Gestures {
     this.out.release(0);
   }
 
-  /** Hệ điều hành cướp cử chỉ, hoặc app xuống nền. */
+  /** The OS took over the gesture, or the app went to the background. */
   cancel(): void {
     if (this.state === 'drag') this.out.release(0);
     this.stopHold();

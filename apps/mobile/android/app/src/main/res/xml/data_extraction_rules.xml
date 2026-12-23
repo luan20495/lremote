@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Khoá thiết bị không được chép sang máy khác. Điện thoại mới phải đăng nhập và được duyệt lại. -->
+<!-- The device key must not be copied to another device. A new phone has to sign in and be approved again. -->
 <data-extraction-rules>
     <cloud-backup><exclude domain="root" /></cloud-backup>
     <device-transfer><exclude domain="root" /></device-transfer>

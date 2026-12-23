@@ -1,13 +1,13 @@
 /**
- * Bàn phím ảo -> phím cho máy kia.
+ * On-screen keyboard -> keys for the remote computer.
  *
- * Bộ gõ tiếng Việt (Telex, VNI) trên iPhone và Gboard sửa lại chữ vừa gõ: "tie" thành "tiê" rồi "tiế".
- * Không thể dựa vào sự kiện phím, nên ta so ô nhập trước và sau mỗi lần đổi, rồi gửi đúng phần khác:
- * xoá mấy chữ, thêm chữ gì. Máy kia nhận chữ đã có dấu nên không cần bật bộ gõ ở đó.
+ * Vietnamese input methods (Telex, VNI) on iPhone and Gboard rewrite what was just typed: "tie" becomes "tiê", then "tiế".
+ * Key events cannot be relied on, so the field is compared before and after each change and only the difference is sent:
+ * how many characters to delete and what to add. The remote gets accented text, so it needs no input method of its own.
  */
 export type Typed = { key: 'Backspace' | 'Enter'; times: number } | { text: string };
 
-/** Khoảng trắng đệm: ô trống thì bàn phím Android không báo phím xoá. */
+/** Padding: with an empty field, Android keyboards do not report the delete key. */
 export const PAD = ' '.repeat(24);
 
 const seg = new Intl.Segmenter('vi', { granularity: 'grapheme' });
@@ -24,14 +24,14 @@ export function difference(before: string, after: string): { back: number; add: 
 export class TypeBuffer {
   private sent = '';
 
-  /** Nội dung mới của ô nhập -> việc cần gửi. */
+  /** New field content -> what to send. */
   input(raw: string): Typed[] {
     const value = raw.normalize('NFC');
     const out: Typed[] = [];
     let body: string;
     if (value.startsWith(PAD)) body = value.slice(PAD.length);
     else {
-      // Xoá lấn vào phần đệm. Giữ phím xoá lâu có thể nuốt cả đệm trong một lần, nhưng chỉ tính là một phím.
+      // Deletion reached the padding. Holding delete can swallow all of it at once, but it counts as one key press.
       let n = 0;
       while (n < value.length && value[n] === ' ') n++;
       body = value.slice(Math.min(n, PAD.length));
@@ -47,7 +47,7 @@ export class TypeBuffer {
     return out;
   }
 
-  /** Nên đặt lại ô nhập chưa: chỉ khi hết một từ, để không cắt ngang bộ gõ. */
+  /** Whether the field should be reset: only at the end of a word, so an input method is never cut off mid-way. */
   shouldReset(raw: string): boolean {
     return !raw.startsWith(PAD) || this.sent.endsWith('\n') || (this.sent.length > 120 && this.sent.endsWith(' '));
   }

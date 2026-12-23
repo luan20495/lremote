@@ -1,4 +1,4 @@
-// Đọc chữ trong ảnh chụp Simulator, để CI biết app đã vào tới màn hình nào. Chạy: swift ocr.swift anh.png
+// Reads the text in a Simulator screenshot so CI knows which screen the app reached. Usage: swift ocr.swift image.png
 import Foundation
 import Vision
 
