@@ -10,10 +10,12 @@ contextBridge.exposeInMainWorld('host', {
   end: call('host:end'),
   canInput: call('host:can-input'),
   clipboardEnabled: call('host:clipboard-enabled'),
+  locked: call('host:locked'),
   input: send('host:input'),
   writeClipboard: send('host:clip-write'),
   state: send('host:state'),
   onStop: (fn: () => void) => void ipcRenderer.on('host:stop', () => fn()),
   onClip: (fn: (t: string) => void) => void ipcRenderer.on('host:clip', (_e, t: string) => fn(t)),
+  onResume: (fn: () => void) => void ipcRenderer.on('host:resume', () => fn()),
   onPermissions: (fn: () => void) => void ipcRenderer.on('host:permissions', () => fn()),
 });

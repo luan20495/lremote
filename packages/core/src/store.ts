@@ -2,6 +2,8 @@ import type { Anchors } from '@noidesk/protocol';
 
 export interface Identity {
   serverUrl: string;
+  /** Địa chỉ khác của cùng máy chủ, ví dụ địa chỉ trong mạng nội bộ khi mất internet. */
+  altServerUrl?: string;
   accountId: string;
   email: string;
   deviceId: string;

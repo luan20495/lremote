@@ -106,6 +106,7 @@ function Remote() {
         ].filter(Boolean).join(' · ')}</span>
       </div>
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho NoiDesk nên bạn chỉ xem được.</div>}
+      {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>
         <video ref={video} autoPlay muted playsInline />
         {state.state !== 'connected' && <div className="over"><div>

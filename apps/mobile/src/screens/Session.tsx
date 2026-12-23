@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type NoiDeskClient, type QualityMode, type ViewerState } from '@noidesk/core';
 import { Gestures, type Button as MouseButton, type Mode } from '../lib/gestures.ts';
-import { charToKey, EXTRA_KEYS, MOD_CODE, MOD_ORDER, modLabel, shortcuts, type Mod } from '../lib/keys.ts';
+import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, shortcuts, systemFirst, type Mod } from '../lib/keys.ts';
 import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
 import { prefs, usePref } from '../lib/prefs.ts';
 import { PAD, TypeBuffer } from '../lib/typing.ts';
@@ -15,19 +15,26 @@ const RETRY = new Set(['link-failed', 'disconnected']);
 
 export function Session({ client, device, onExit }: { client: NoiDeskClient; device: DeviceView; onExit: () => void }) {
   const [attempt, setAttempt] = useState(0);
-  const session = useMemo(() => new ViewerSession(client, device, { viewerIsMac: isApple }), [attempt]);
+  const session = useMemo(() => {
+    const s = new ViewerSession(client, device, { viewerIsMac: isApple });
+    s.swapModifiers = prefs.swapKeys;
+    return s;
+  }, [attempt]);
   const [state, setState] = useState<{ state: ViewerState; reason?: string }>({ state: 'waiting' });
   const [info, setInfo] = useState<HostInfo | null>(null);
   const [stats, setStats] = useState<LinkStats | null>(null);
   const [hasPicture, setHasPicture] = useState(false);
   const [panel, setPanel] = useState<Panel>(prefs.hintSeen ? null : 'gestures');
   const [typing, setTyping] = useState(false);
-  const [mods, setMods] = useState<ReadonlySet<Mod>>(new Set());
+  // once: dính tới phím kế tiếp. hold: đang nhấn giữ thật trên máy kia, tới khi chạm lần nữa.
+  const [mods, setMods] = useState<ReadonlyMap<Mod, 'once' | 'hold'>>(new Map());
+  const [combos, setCombos] = useState(false);
   const [toast, setToast] = useState('');
   const [remoteClip, setRemoteClip] = useState('');
   const [savedMode, setMode] = usePref('mode');
   const [quality, setQuality] = usePref('quality');
   const [, setHintSeen] = usePref('hintSeen');
+  const [swapKeys, setSwapKeys] = usePref('swapKeys');
   const mode: Mode = savedMode || (isTablet ? 'touch' : 'pointer');
 
   const stage = useRef<HTMLDivElement>(null);
@@ -138,12 +145,33 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     fn(s);
     s.swapModifiers = swap;
   }, []);
-  const held = () => MOD_ORDER.filter((m) => live.current.mods.has(m)).map((m) => MOD_CODE[m]);
+  const codesOf = (kind: 'once' | 'hold') => modOrder(mac).filter((m) => live.current.mods.get(m) === kind).map((m) => MOD_CODE[m]);
+  const held = () => codesOf('once');
   const dropMods = () => {
-    if (live.current.mods.size) setMods((live.current.mods = new Set()));
+    const left = new Map([...live.current.mods].filter(([, v]) => v === 'hold'));
+    if (left.size !== live.current.mods.size) setMods((live.current.mods = left));
+  };
+  /** Chạm một lần: dính cho phím kế tiếp. Chạm lần hai: giữ luôn. Chạm lần ba: nhả. */
+  const tapMod = (m: Mod) => {
+    const next = new Map(live.current.mods);
+    const now = next.get(m);
+    if (!now) next.set(m, 'once');
+    else if (now === 'once') {
+      next.set(m, 'hold');
+      raw((s) => s.key(MOD_CODE[m], true));
+    } else {
+      next.delete(m);
+      raw((s) => s.key(MOD_CODE[m], false));
+    }
+    setMods((live.current.mods = next));
+  };
+  /** Mọi phím đã được nhả trên máy kia. */
+  const clearMods = () => {
+    if (live.current.mods.size) setMods((live.current.mods = new Map()));
   };
   const tapKeys = useCallback((codes: string[]) => {
-    const all = [...new Set([...held(), ...codes])];
+    const down = new Set(codesOf('hold'));
+    const all = [...new Set([...held(), ...codes])].filter((c) => !down.has(c));
     raw((s) => s.combo(...all));
     dropMods();
   }, []);
@@ -332,7 +360,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
       Object.assign(cursor, mid);
       paint();
     }
-    say(next === 'pointer' ? 'Di chuột: vuốt để đưa con trỏ, chạm để bấm.' : 'Chạm thẳng: chạm đâu bấm đó, giữ để bấm chuột phải.');
+    say(next === 'pointer' ? 'Chế độ chuột: vuốt để đưa con trỏ, chạm để bấm.' : 'Chế độ cảm ứng: chạm đâu bấm đó, giữ để bấm chuột phải.');
   };
   const running = state.state === 'connected' || state.state === 'unstable';
   const shown = running && hasPicture;
@@ -365,6 +393,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         )}
         {state.state === 'unstable' && <p class="strip" role="status">Mạng chập chờn, đang giữ phiên…</p>}
         {shown && viewOnly && <p class="strip">Máy kia chưa cấp quyền điều khiển, nên chỉ xem được.</p>}
+        {shown && !viewOnly && info?.locked && state.state !== 'unstable' && <p class="strip">Máy kia đang ở màn hình khoá, có thể chưa gõ được.</p>}
         {toast && <p class="toast" role="status">{toast}</p>}
       </div>
 
@@ -378,7 +407,8 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         onBlur={() => {
           setTyping((live.current.typing = false));
           down.clear();
-          dropMods();
+          clearMods();
+          setCombos(false);
           session.releaseAll();
           // Trước khi mở bàn phím đang vừa khung thì cất bàn phím xong cũng về vừa khung.
           if (wasFit.current) view.reset();
@@ -389,21 +419,20 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         // Chặn mousedown để chạm vào hàng phím không làm mất tiêu điểm của ô nhập.
         <div class="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
           <button type="button" class="hide" aria-label="Cất bàn phím" onClick={closeKeyboard}><Icon name="down" size={20} /></button>
+          <button type="button" class="hide" aria-label="Tổ hợp phím" aria-pressed={combos} onClick={() => setCombos(!combos)}><Icon name="command" size={20} /></button>
           <div class="row">
-            {MOD_ORDER.map((m) => (
-              <button type="button" key={m} class="mod" aria-pressed={mods.has(m)} onClick={() => {
-                const next = new Set(live.current.mods);
-                if (!next.delete(m)) next.add(m);
-                setMods((live.current.mods = next));
-              }}>{modLabel(m, mac)}</button>
+            {!combos && modOrder(mac).map((m) => (
+              <button type="button" key={m} class="mod" aria-pressed={mods.has(m)} data-hold={mods.get(m) === 'hold'} onClick={() => tapMod(m)}>{modLabel(m, mac)}</button>
             ))}
-            {EXTRA_KEYS.map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
+            {combos
+              ? systemFirst(mac).map((k) => <button type="button" key={k.label} onClick={() => tapKeys(k.codes)}>{k.label}</button>)
+              : extraKeys(mac).map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
           </div>
         </div>
       ) : running && (
         <nav class="bar" aria-label="Công cụ điều khiển">
           <Tool icon="keyboard" onClick={openKeyboard} disabled={viewOnly}>Bàn phím</Tool>
-          <Tool icon={mode === 'pointer' ? 'pointer' : 'finger'} onClick={switchMode} disabled={viewOnly}>{mode === 'pointer' ? 'Di chuột' : 'Chạm thẳng'}</Tool>
+          <Tool icon={mode === 'pointer' ? 'pointer' : 'finger'} onClick={switchMode} disabled={viewOnly}>{mode === 'pointer' ? 'Chuột' : 'Cảm ứng'}</Tool>
           <Tool icon="command" onClick={() => setPanel('keys')} disabled={viewOnly}>Phím tắt</Tool>
           {(info?.displays.length ?? 0) > 1 && <Tool icon="screens" onClick={() => setPanel('screens')}>Màn hình</Tool>}
           <Tool icon="more" onClick={() => setPanel('more')}>Thêm</Tool>
@@ -418,7 +447,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
               <button type="button" key={s.label} onClick={() => { tapKeys(s.codes); close(); }}><strong>{s.label}</strong><span>{s.hint}</span></button>
             ))}
           </div>
-          <p class="muted small">Tổ hợp khác: mở bàn phím, bấm Ctrl, Alt hoặc Shift rồi gõ phím.</p>
+          <p class="muted small">Tổ hợp khác: mở bàn phím, chạm {mac ? 'Command, Option' : 'Ctrl, Win'} hoặc phím bổ trợ khác rồi gõ. Chạm hai lần để giữ phím đó.</p>
         </Sheet>
       )}
       {panel === 'screens' && info && (
@@ -442,6 +471,12 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
               <button type="button" key={q} aria-pressed={quality === q} onClick={() => { setQuality(q); session.setQuality(q); }}>{label}</button>
             ))}
           </div>
+          {isApple !== mac && (
+            <label class="switch">
+              <input type="checkbox" checked={swapKeys} onChange={(e) => { setSwapKeys(e.currentTarget.checked); session.swapModifiers = e.currentTarget.checked; }} />
+              <span>{isApple ? 'Bàn phím rời: dùng Command như Ctrl' : 'Bàn phím rời: dùng Ctrl như Command'}</span>
+            </label>
+          )}
           <div class="list">
             <button type="button" onClick={() => setPanel('compose')}>Soạn cả đoạn rồi gửi</button>
             <button type="button" disabled={info?.clipboard === false} onClick={() => {
@@ -494,8 +529,8 @@ function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => voi
   return (
     <Sheet title="Cách điều khiển" onClose={onClose}>
       <div class="pick" role="group" aria-label="Kiểu cảm ứng">
-        <button type="button" aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Di chuột</button>
-        <button type="button" aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Chạm thẳng</button>
+        <button type="button" aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chuột</button>
+        <button type="button" aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Cảm ứng</button>
       </div>
       <dl class="guide">{GUIDE[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
       <Button onClick={onClose}>Bắt đầu</Button>

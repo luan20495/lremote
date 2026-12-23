@@ -3,8 +3,8 @@ import { useState } from 'preact/hooks';
 import type { Mode } from './gestures.ts';
 import type { QualityMode } from '@noidesk/core';
 
-interface Prefs { server: string; email: string; mode: Mode | ''; quality: QualityMode; hintSeen: boolean }
-const DEFAULTS: Prefs = { server: '', email: '', mode: '', quality: 'auto', hintSeen: false };
+interface Prefs { server: string; email: string; mode: Mode | ''; quality: QualityMode; hintSeen: boolean; swapKeys: boolean }
+const DEFAULTS: Prefs = { server: '', email: '', mode: '', quality: 'auto', hintSeen: false, swapKeys: true };
 
 function load(): Prefs {
   try {

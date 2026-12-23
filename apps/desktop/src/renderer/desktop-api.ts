@@ -1,5 +1,5 @@
 export interface Status {
-  settings: { hosting: boolean; unattended: Record<string, string>; clipboard: boolean; onboarded: boolean };
+  settings: { hosting: boolean; unattended: Record<string, string>; clipboard: boolean; keepAwake: boolean; onboarded: boolean };
   permissions: { needed: boolean; screen: boolean; input: boolean };
   controlledBy: string | null;
   agent: { signedIn: boolean; link: string };
@@ -21,6 +21,10 @@ export interface DesktopApi {
   /** null để tắt. */
   setUnattended(id: string, publicKey: string | null): Promise<Status>;
   startServer(): Promise<LocalServer>;
+  serverConfig(): Promise<string>;
+  /** Hai lệnh này chỉ chạy trên máy đang làm máy chủ. false: người dùng bấm Huỷ. */
+  serverEmails(): Promise<string[]>;
+  resetPassword(email: string, next: string): Promise<boolean>;
   stopServer(): Promise<void>;
   identityChanged(): Promise<void>;
   stopSession(): Promise<void>;

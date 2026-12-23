@@ -38,12 +38,27 @@ function draw(): void {
     `Clipboard: ${clip.slice(0, 60)}`, `Đồng hồ: ${Date.now() % 100_000}`,
   ];
   lines.forEach((l, i) => g.fillText(l, 40, 130 + i * 44));
+  if (get('motion') === '1') {
+    // Giống cuộn một trang nhiều chữ: loại hình khó nén nhất khi làm việc hằng ngày.
+    g.font = '15px monospace';
+    const top = Math.floor(performance.now() / 4) % 20;
+    const first = Math.floor(performance.now() / 4 / 20);
+    g.fillStyle = '#0f172a';
+    g.fillRect(40, 370, w * 0.7, h - 400);
+    g.save();
+    g.beginPath();
+    g.rect(40, 370, w * 0.7, h - 400);
+    g.clip();
+    g.fillStyle = '#e2e8f0';
+    for (let y = 0; y * 20 < h - 380; y++) g.fillText(`${first + y}  ${((first + y) * 2654435761 % 4294967296).toString(36).repeat(9)}`, 50, 390 + y * 20 - top);
+    g.restore();
+  }
   g.beginPath();
   g.arc(cursor.x * w, cursor.y * h, 12, 0, 7);
   g.fillStyle = buttons.size ? '#facc15' : '#ef4444';
   g.fill();
 }
-setInterval(draw, 33);
+setInterval(draw, 1000 / 60);
 draw();
 
 function apply(e: InputEvent): void {
@@ -72,7 +87,7 @@ const bridge: HostBridge = {
     if (get('consent') === 'no-permission') throw new Error('giả lập chưa cấp quyền');
     shown = DISPLAYS.find((d) => d.id === id)!;
     draw();
-    return canvas.captureStream(Math.min(fps, 30));
+    return canvas.captureStream(fps);
   },
   async consent(p): Promise<Consent> {
     log('consent', p);

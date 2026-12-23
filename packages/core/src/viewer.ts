@@ -16,6 +16,8 @@ export interface HostInfo {
   clipboard: boolean;
   /** false: máy kia chưa cấp quyền điều khiển, chỉ xem được. */
   canInput: boolean;
+  /** Máy kia đang ở màn hình khoá, có thể không thấy hình hoặc không gõ được. */
+  locked?: boolean;
 }
 
 export interface LinkStats {
@@ -90,6 +92,11 @@ export class ViewerSession extends Emitter<Events> {
   private last: any = null;
   private hostStats: Extract<HostControl, { t: 'stats' }> | null = null;
   private off: () => void = () => {};
+  private offNet: () => void = () => {};
+  private heardAt = 0;
+  private lastReroute = 0;
+  private heartTimer?: ReturnType<typeof setInterval>;
+  private rerouteTimer?: ReturnType<typeof setInterval>;
   private chain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -113,6 +120,8 @@ export class ViewerSession extends Emitter<Events> {
         this.end('bad-signature');
       });
     });
+    this.client.keep(this.id, true);
+    this.offNet = this.client.on('network', () => this.reroute());
     this.emit('state', { state: 'waiting' });
     this.client.send({ t: 'session.open', sessionId: this.id, hostId: host.id });
     await this.signal({ kind: 'request', name: this.client.me?.device.name ?? '' });
@@ -132,14 +141,22 @@ export class ViewerSession extends Emitter<Events> {
     }
     if (m.t !== 'signal') return;
     const p = await this.verifier.open(m.body, m.sig);
-    if (p.kind === 'offer') await this.onOffer(p.sdp);
+    if (p.kind === 'offer') await this.onOffer(p.sdp, p.n);
     else if (p.kind === 'ice' && p.candidate) {
-      if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit);
+      if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
   }
 
-  private async onOffer(sdp: string): Promise<void> {
+  /** Nhờ máy kia tìm lại đường truyền. Hình và phím vẫn chạy trên đường cũ cho tới khi có đường mới. */
+  private reroute(): void {
+    if (!this.pc || this.state === 'ended' || performance.now() - this.lastReroute < 6000) return;
+    this.lastReroute = performance.now();
+    this.client.probe();
+    void this.signal({ kind: 'restart' }).catch(() => undefined);
+  }
+
+  private async onOffer(sdp: string, n?: number): Promise<void> {
     if (!this.pc) {
       const { iceServers } = await this.client.ice();
       const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.opts.rtc }));
@@ -156,23 +173,36 @@ export class ViewerSession extends Emitter<Events> {
     await this.pc.setRemoteDescription({ type: 'offer', sdp });
     for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c);
     await this.pc.setLocalDescription();
-    await this.signal({ kind: 'answer', sdp: this.pc.localDescription!.sdp });
+    await this.signal({ kind: 'answer', sdp: this.pc.localDescription!.sdp, ...(n === undefined ? {} : { n }) });
   }
 
   private onConnection(s: RTCPeerConnectionState): void {
-    clearTimeout(this.failTimer);
     if (s === 'connected') {
+      clearTimeout(this.failTimer);
+      clearInterval(this.rerouteTimer);
+      this.failTimer = this.rerouteTimer = undefined;
       this.set('connected');
       this.statsTimer ??= setInterval(() => void this.stats(), 1000);
-    } else if (s === 'disconnected') {
+    } else if ((s === 'disconnected' || s === 'failed') && this.state !== 'ended') {
+      if (this.state === 'connecting' && s === 'failed') return this.end('link-failed');
       this.set('unstable');
-      this.failTimer = setTimeout(() => this.end('link-failed'), 15_000);
-    } else if (s === 'failed') this.end('link-failed');
+      this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
+      this.rerouteTimer ??= setInterval(() => this.reroute(), 5000);
+      this.reroute();
+    }
   }
 
   private onChannel(ch: RTCDataChannel): void {
     if (ch.label === 'input') this.input = ch;
-    else if (ch.label === 'moves') this.moves = ch;
+    else if (ch.label === 'moves') {
+      this.moves = ch;
+      ch.onmessage = () => {
+        this.heardAt = performance.now();
+        this.heartTimer ??= setInterval(() => {
+          if (performance.now() - this.heardAt > 1000) this.reroute();
+        }, 300);
+      };
+    }
     else if (ch.label === 'control') {
       this.control = ch;
       ch.onmessage = (e) => {
@@ -310,7 +340,11 @@ export class ViewerSession extends Emitter<Events> {
   private finish(reason: string): void {
     if (this.state === 'ended') return;
     this.off();
+    this.offNet();
+    this.client.keep(this.id, false);
     clearInterval(this.statsTimer);
+    clearInterval(this.rerouteTimer);
+    clearInterval(this.heartTimer);
     clearTimeout(this.failTimer);
     if (this.moveTimer) clearTimeout(this.moveTimer);
     this.set('ended', reason);

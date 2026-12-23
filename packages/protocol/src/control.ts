@@ -12,7 +12,7 @@ export const MAX_CLIPBOARD = 200_000;
 
 /** Máy bị điều khiển -> máy điều khiển, kênh `control`. */
 export type HostControl =
-  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean }
+  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** Máy đang ở màn hình khoá. */ locked?: boolean }
   | { t: 'clip'; text: string }
   /** Gửi mỗi 2 giây. `encodeMs` là thời gian nén trung bình một hình. */
   | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };

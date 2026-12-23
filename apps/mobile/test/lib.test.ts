@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Gestures, type Clock, type Mode } from '../src/lib/gestures.ts';
-import { charToKey, EXTRA_KEYS, MOD_CODE, shortcuts } from '../src/lib/keys.ts';
+import { charToKey, extraKeys, MOD_CODE, modOrder, shortcuts, systemFirst } from '../src/lib/keys.ts';
 import { PAD, TypeBuffer, type Typed } from '../src/lib/typing.ts';
 import { View } from '../src/lib/view.ts';
 
@@ -204,7 +204,17 @@ test('mở bàn phím giữ cỡ chữ, xoay máy thì vừa khung lại', () =>
 // --- Phím ---
 test('mọi phím trong bảng phím tắt đều có trong giao thức', async () => {
   const { KEYS } = await import('@noidesk/protocol');
-  const codes = [...shortcuts(true), ...shortcuts(false)].flatMap((s) => s.codes).concat(EXTRA_KEYS.map((k) => k.code), Object.values(MOD_CODE));
+  const codes = [...shortcuts(true), ...shortcuts(false)].flatMap((s) => s.codes).concat([true, false].flatMap((m) => extraKeys(m).map((k) => k.code)), Object.values(MOD_CODE));
   for (const ch of 'aZđỆ09-=[]\\;\'`,./_+{}|:"~<>?!@#$%^&*() ') codes.push(charToKey(ch)!.code);
   for (const c of codes) assert.ok(Object.hasOwn(KEYS, c), c);
+});
+
+test('hàng phím đúng theo từng hệ', () => {
+  assert.deepEqual(modOrder(false), ['ctrl', 'meta', 'alt', 'shift']);
+  assert.deepEqual(modOrder(true), ['ctrl', 'alt', 'meta', 'shift']);
+  const win = systemFirst(false).map((s) => s.hint);
+  const mac = systemFirst(true).map((s) => s.hint);
+  for (const h of ['Win', 'Alt Tab', 'Win D', 'Win E', 'Win Shift S', 'Ctrl Shift Esc']) assert.ok(win.slice(0, 8).includes(h), h);
+  for (const h of ['⌘ Space', '⌘ Tab', '⌃ ↑', '⌘ Q', '⇧ ⌘ 4', '⌥ ⌘ Esc']) assert.ok(mac.slice(0, 8).includes(h), h);
+  assert.equal(win.length, shortcuts(false).length);
 });

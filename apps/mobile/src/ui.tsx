@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { deviceCode, type DeviceView } from '@noidesk/core';
 import { onBack } from './lib/native.ts';
 
@@ -38,7 +38,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  // Trước khi vẽ, để nút lùi bấm nhanh vẫn đóng đúng tấm này.
+  useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
     return onBack(() => close.current());
   }, []);

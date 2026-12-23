@@ -45,13 +45,8 @@ export function App() {
       setPhase('login');
     });
     // Hệ điều hành đóng băng app khi xuống nền, nên kênh tin cũ có thể đã chết mà không báo.
-    let hiddenAt = 0;
     const onVisible = () => {
-      if (document.hidden) hiddenAt = Date.now();
-      else if (hiddenAt && Date.now() - hiddenAt > 10_000 && client.identity && client.link !== 'offline') {
-        client.disconnect();
-        client.connect();
-      }
+      if (!document.hidden && client.identity) client.probe();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {

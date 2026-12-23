@@ -8,6 +8,7 @@ export function Login({ client, notice, onDone }: { client: NoiDeskClient; notic
   const [server, setServer] = useState(prefs.server);
   const [email, setEmail] = useState(prefs.email);
   const [password, setPassword] = useState('');
+  const [shown, setShown] = useState(false);
   const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,9 +43,14 @@ export function Login({ client, notice, onDone }: { client: NoiDeskClient; notic
         <label>Email
           <input name="email" type="email" value={email} onInput={(e) => setEmail(e.currentTarget.value)} autocomplete="username" autocapitalize="off" autocorrect="off" required />
         </label>
-        <label>Mật khẩu
-          <input name="password" type="password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} autocomplete="current-password" required />
-        </label>
+        <div class="password">
+          <label>Mật khẩu
+            <input name="password" type={shown ? 'text' : 'password'} value={password} onInput={(e) => setPassword(e.currentTarget.value)}
+              autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck={false} required />
+          </label>
+          <button type="button" aria-pressed={shown} aria-label="Hiện mật khẩu" onClick={() => setShown(!shown)}>{shown ? 'Ẩn' : 'Hiện'}</button>
+          {/[^\x20-\x7e]/.test(password) && <p class="caution" role="status">Mật khẩu đang có chữ có dấu, thường do bộ gõ tiếng Việt tự thêm. Bấm Hiện để xem lại.</p>}
+        </div>
         <label>Tên thiết bị này
           <input name="device" value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={60} required />
         </label>

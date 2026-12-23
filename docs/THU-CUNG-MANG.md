@@ -1,30 +1,43 @@
 # Thử NoiDesk trong cùng một mạng
 
-Bản 0.1.0, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
+Bản 0.1.2, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
-## 1. Cài trên Mac
+Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó. Đã có tài khoản từ bản trước thì cài đè lên, tài khoản và thiết bị vẫn còn.
 
-1. Chọn tệp theo chip: menu  > Giới thiệu về máy Mac này. Chip M dùng **Mac-AppleSilicon**, chip Intel dùng **Mac-Intel**.
+## 1. Cài
+
+**Windows**
+
+1. Giải nén tệp zip, chạy **Cai-dat.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
+2. Tường lửa hỏi thì cho phép **mạng riêng**. Bước này bắt buộc nếu Windows làm máy chủ.
+
+**Mac**
+
+1. Chọn tệp theo chip, xem ở menu Apple > Giới thiệu về máy Mac này. Chip M dùng **Mac-AppleSilicon**, chip Intel dùng **Mac-Intel**.
 2. Giải nén, kéo **NoiDesk** vào thư mục Ứng dụng.
-3. Bản thử chưa ký nên macOS sẽ chặn. Mở Terminal, chạy lệnh này rồi mở NoiDesk:
+3. Bản thử chưa ký nên macOS sẽ chặn. Mở Terminal, chạy lệnh này:
 
 ```bash
 xattr -cr /Applications/NoiDesk.app && open /Applications/NoiDesk.app
 ```
 
-## 2. Cho Mac làm máy chủ
+4. macOS hỏi về **Mạng nội bộ** thì bấm Cho phép.
 
-1. Bấm **Dùng máy này làm máy chủ**, tạo tài khoản, lưu mã khôi phục.
-2. Bấm **Cho phép**, rồi cấp hai quyền trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật: **Ghi màn hình** và **Trợ năng**. Nếu macOS bảo mở lại app thì mở lại.
-3. Nếu macOS hỏi về **Mạng nội bộ**, bấm Cho phép.
-4. Giữ màn hình này: máy Windows cần địa chỉ `https://...:8787` và **Mã máy chủ** ở đây.
+## 2. Trên máy làm máy chủ
 
-## 3. Cài trên Windows
+1. Bấm **Dùng máy này làm máy chủ**.
+2. Tạo tài khoản: email đủ dạng `ten@congty.vn`, mật khẩu ít nhất 12 ký tự. Bấm **Hiện** để xem lại mật khẩu, vì bộ gõ tiếng Việt có thể tự thêm dấu. Lưu mã khôi phục.
+3. Bấm **Cho phép**.
+4. Giữ màn hình này: máy kia cần địa chỉ `https://...:8787` và **Mã máy chủ**.
 
-1. Chạy tệp **Windows.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
-2. Tường lửa hỏi thì cho phép **mạng riêng**.
-3. Nhập địa chỉ của Mac, email và mật khẩu vừa tạo. So **Mã máy chủ**, giống hệt thì bấm tin.
-4. Màn hình Windows hiện mã thiết bị. Trên Mac, so mã rồi bấm **Duyệt**. Trên Windows bấm **Cho phép**.
+## 3. Trên máy còn lại
+
+1. Nhập địa chỉ ở bước trên, email và mật khẩu vừa tạo, rồi bấm **Đăng nhập**.
+2. So **Mã máy chủ** với máy kia, giống hệt thì bấm tin.
+3. Máy này hiện mã thiết bị. Sang máy làm máy chủ, so mã rồi bấm **Duyệt**.
+4. Quay lại máy này, bấm **Cho phép**.
+
+**Riêng trên Mac**, cấp hai quyền trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật: **Ghi màn hình** và **Trợ năng**. macOS bảo mở lại app thì mở lại.
 
 ## 4. Danh sách kiểm tra
 
@@ -39,13 +52,25 @@ Bấm **Điều khiển** ở máy này, bấm **Cho phép** ở máy kia. Dòng
 | Đường truyền ghi "Cùng mạng" | | |
 | fps, ms mạng, ms trễ khi kéo cửa sổ | | |
 | Ghi "phần cứng" hay "phần mềm" sau H264 | | |
+| Tắt Wi-Fi máy điều khiển 5 giây rồi bật lại, phiên tự chạy tiếp | | |
 | Bấm **Ngắt** ở máy bị điều khiển thì dừng ngay | | |
 
 Mục tiêu trong cùng mạng: 55 đến 60 fps và trễ dưới 50 ms. Đây là mục tiêu, chưa phải số đo trên máy thật.
 
-## 5. Khi không được
+Khi đã có máy chủ qua internet (xem CAI-DAT.md), làm lại bảng này với một máy dùng 4G. Đường truyền sẽ ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
 
-- **Windows không nối được tới Mac:** hai máy phải cùng mạng, không phải mạng khách. Tắt VPN rồi thử lại.
+## 5. Thử bằng trình duyệt
+
+Trên máy khác trong mạng, mở `https://...:8787` của máy chủ, chấp nhận cảnh báo chứng chỉ rồi đăng nhập và duyệt như trên.
+
+- **Máy tính:** điều khiển được đầy đủ.
+- **iPhone, iPad:** xem được màn hình, chưa điều khiển bằng cảm ứng. Safari thường chặn kênh tin với chứng chỉ tự ký, nên từ bản 0.1.2 app tự chuyển sang kênh khác. Phần này đã thử bằng cách giả lập WebSocket hỏng, chưa thử trên iPhone thật.
+
+## 6. Khi không được
+
+- **Báo sai mật khẩu:** bấm **Hiện** để xem chữ đã gõ. Quên thì vào **Cài đặt > Quên mật khẩu hiện tại** trên máy đang làm máy chủ, hoặc **Quên mật khẩu?** ở màn hình đăng nhập của máy đó. Thiết bị đã duyệt không bị ảnh hưởng.
+
+- **Máy kia không nối được tới máy chủ:** hai máy phải cùng mạng, không phải mạng khách; tắt VPN. Windows làm máy chủ thì mở Tường lửa Windows > Cho phép ứng dụng, đánh dấu NoiDesk ở cả hai cột.
 - **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền Trợ năng. Đã bật mà vẫn vậy thì xoá NoiDesk khỏi danh sách rồi thêm lại.
-- **Đen màn hình:** thiếu quyền Ghi màn hình.
+- **Đen màn hình trên Mac:** thiếu quyền Ghi màn hình.
 - **Windows: không bấm được vào cửa sổ chạy quyền quản trị** hoặc hộp hỏi quản trị: bản này chưa làm được.

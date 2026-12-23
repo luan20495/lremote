@@ -1,9 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { createHmac } from 'node:crypto';
-import { AllowPending, AuthGuard, CONFIG, Who, type Principal } from './auth.js';
-import type { Config } from './config.js';
+import { AllowPending, AuthGuard, Who, type Principal } from './auth.js';
 import { DeviceService } from './devices.js';
 import { fail } from './limits.js';
+import { TurnService } from './turn.js';
 import { deviceName, str, uuid } from './validate.js';
 
 @Controller('api/v1')
@@ -11,7 +10,7 @@ import { deviceName, str, uuid } from './validate.js';
 export class DeviceController {
   constructor(
     @Inject(DeviceService) private readonly devices: DeviceService,
-    @Inject(CONFIG) private readonly config: Config,
+    @Inject(TurnService) private readonly turn: TurnService,
   ) {}
 
   @Get('devices')
@@ -43,17 +42,9 @@ export class DeviceController {
     return this.devices.history(who.accountId);
   }
 
-  /** Mật khẩu TURN tạm thời theo chuẩn use-auth-secret của coturn, hết hạn sau 12 giờ. */
   @Get('ice')
-  ice(@Who() who: Principal) {
-    const { stunUrls, turnUrls, turnSecret } = this.config;
-    const iceServers: { urls: string[]; username?: string; credential?: string }[] = [];
-    if (stunUrls.length) iceServers.push({ urls: stunUrls });
-    if (turnUrls.length && turnSecret) {
-      const username = `${Math.floor(Date.now() / 1000) + 12 * 3600}:${who.device.id}`;
-      iceServers.push({ urls: turnUrls, username, credential: createHmac('sha1', turnSecret).update(username).digest('base64') });
-    }
-    return { iceServers };
+  async ice(@Who() who: Principal) {
+    return { iceServers: await this.turn.servers(who.device.id) };
   }
 }
 

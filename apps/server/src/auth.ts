@@ -172,15 +172,43 @@ export class AuthService {
     return this.me({ ...who, device: (await this.devices.row(who.accountId, who.device.id))! });
   }
 
-  async changePassword(who: Principal, body: Record<string, unknown>): Promise<void> {
+  /** Thay toàn bộ mã khôi phục, ví dụ khi mã cũ bị lộ. Đòi mật khẩu vì mã này cho vào thẳng tài khoản. */
+  async renewCodes(who: Principal, body: Record<string, unknown>): Promise<{ recoveryCodes: string[] }> {
+    await this.checkPassword(who, body['password']);
+    const recoveryCodes = Array.from({ length: 8 }, recoveryCode);
+    await this.db.transaction(async (q) => {
+      await q('delete from recovery_codes where account_id = $1', [who.accountId]);
+      for (const c of recoveryCodes) await q('insert into recovery_codes(account_id, code_hash) values ($1,$2)', [who.accountId, this.codeHash(c)]);
+      await event(q, who.accountId, who.device.id, 'codes.renewed', null);
+    });
+    return { recoveryCodes };
+  }
+
+  private async checkPassword(who: Principal, password: unknown): Promise<void> {
     this.limiter.hit(`password:${who.accountId}`, 10, 900_000);
     const acc = (await this.db.query('select password_hash from accounts where id = $1', [who.accountId]))[0]!;
-    if (!(await verifyHash(acc['password_hash'], str(body['current'], 'Mật khẩu hiện tại', 200)))) {
+    if (!(await verifyHash(acc['password_hash'], str(password, 'Mật khẩu hiện tại', 200)))) {
       throw fail(403, 'bad_credentials', 'Mật khẩu hiện tại không đúng.');
     }
+  }
+
+  async changePassword(who: Principal, body: Record<string, unknown>): Promise<void> {
+    await this.checkPassword(who, body['current']);
     await this.db.query('update accounts set password_hash = $2 where id = $1', [who.accountId, await hash(newPassword(body['next']))]);
     await event(this.db.query, who.accountId, who.device.id, 'password.changed', null);
   }
+
+  /** Chỉ dành cho chính máy chạy máy chủ, không có API nào gọi tới. Mật khẩu mới vẫn chỉ tạo được thiết bị chờ duyệt. */
+  async resetPassword(mail: string, next: string): Promise<void> {
+    const to = email(mail);
+    const passwordHash = await hash(newPassword(next));
+    const acc = (await this.db.query('update accounts set password_hash = $2 where email = $1 returning id', [to, passwordHash]))[0];
+    if (!acc) throw fail(404, 'not_found', 'Máy chủ này không có tài khoản đó.');
+    this.limiter.clear(`login:${to}`);
+    this.limiter.clear(`password:${acc['id']}`);
+    await event(this.db.query, acc['id'], null, 'password.reset', null);
+  }
+  emails = async (): Promise<string[]> => (await this.db.query('select email from accounts order by created_at')).map((r) => r['email'] as string);
 
   async me(who: Principal): Promise<Me> {
     const acc = (await this.db.query('select email from accounts where id = $1', [who.accountId]))[0]!;
@@ -242,6 +270,11 @@ export class AuthController {
   @UseGuards(AuthGuard)
   recover(@Who() who: Principal, @Body() b: unknown) {
     return this.auth.recover(who, obj(b));
+  }
+  @Post('auth/recovery-codes')
+  @UseGuards(AuthGuard)
+  codes(@Who() who: Principal, @Body() b: unknown) {
+    return this.auth.renewCodes(who, obj(b));
   }
   @Post('auth/password')
   @UseGuards(AuthGuard)

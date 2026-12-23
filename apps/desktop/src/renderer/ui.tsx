@@ -6,7 +6,8 @@ import { desktop, type LocalServer, type Status } from './desktop-api.js';
 declare const DEFAULT_SERVER: string;
 const client = new NoiDeskClient({ store: new IndexedDbStore() });
 const PLATFORM_NAME: Record<string, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux (thử nghiệm)', ios: 'iPhone, iPad', android: 'Android', web: 'Trình duyệt' };
-const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Có lỗi xảy ra.');
+/** Lỗi từ tiến trình chính bị Electron thêm tiền tố tiếng Anh, nên bỏ đi. */
+const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (\w*Error|\w*Exception): /, '') : 'Có lỗi xảy ra.');
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : 'chưa có');
 
 function useCode(publicKey: string | undefined): string {
@@ -21,18 +22,126 @@ function Dialog({ children, onClose }: { children: ReactNode; onClose: () => voi
   return <dialog ref={ref} onClose={onClose}>{children}</dialog>;
 }
 
+/** Ô mật khẩu có nút xem lại, và báo khi bộ gõ tiếng Việt lỡ chèn dấu. */
+function Password({ label, value, onChange, create, hint }: { label: string; value: string; onChange: (v: string) => void; create?: boolean; hint?: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <label><span>{label}</span>
+      <div className="row"><input required type={show ? 'text' : 'password'} minLength={create ? 12 : 1} autoComplete={create ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" aria-pressed={show} onClick={() => setShow(!show)}>{show ? 'Ẩn' : 'Hiện'}</button></div>
+      {hint && <small className="muted">{hint}</small>}
+      {/[^\x20-\x7e]/.test(value) && <small className="caution" role="status">Mật khẩu đang có chữ có dấu, thường do bộ gõ tiếng Việt tự thêm. Bấm Hiện để xem lại, hoặc tắt bộ gõ rồi gõ lại.</small>}
+    </label>
+  );
+}
+
+/** Chỉ hiện trên máy đang làm máy chủ. */
+function ResetPassword({ onClose, onDone }: { onClose: () => void; onDone: (email: string) => void }) {
+  const [emails, setEmails] = useState<string[]>([]);
+  const [email, setEmail] = useState('');
+  const [next, setNext] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => void desktop.serverEmails().then((l) => { setEmails(l); setEmail(l[0] ?? ''); if (!l.length) setError('Máy chủ này chưa có tài khoản nào.'); }, (e) => setError(errorText(e))), []);
+  return (
+    <Dialog onClose={onClose}>
+      <h1>Đặt lại mật khẩu</h1>
+      <p>Làm được ở đây vì máy này đang làm máy chủ. Không cần mật khẩu cũ.</p>
+      <form noValidate onSubmit={(e) => {
+        e.preventDefault();
+        if (next.length < 12) return setError(`Mật khẩu cần ít nhất 12 ký tự, bạn mới nhập ${next.length}.`);
+        desktop.resetPassword(email, next).then((ok) => ok && onDone(email), (x) => setError(errorText(x)));
+      }}>
+        <label><span>Tài khoản</span><select value={email} onChange={(e) => setEmail(e.target.value)}>{emails.map((m) => <option key={m}>{m}</option>)}</select></label>
+        <Password label="Mật khẩu mới" value={next} onChange={(v) => { setNext(v); setError(''); }} create hint="Ít nhất 12 ký tự." />
+        {error && <p className="bad" role="alert">{error}</p>}
+        <div className="row"><button type="button" onClick={onClose}>Huỷ</button><button className="primary" disabled={!email}>Đặt lại mật khẩu</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface Cert {
+  origin: string;
+  print: { fingerprint: string; code: string };
+}
+
+/** Lỗi mạng có phải do chứng chỉ tự ký chưa được tin không. */
+async function untrustedCert(e: unknown, url: string): Promise<Cert | null> {
+  if (!(e instanceof ApiError) || e.code !== 'network') return null;
+  const origin = NoiDeskClient.normalizeUrl(url);
+  const print = origin.startsWith('https') ? await desktop.checkCert(origin) : null;
+  return print && { origin, print };
+}
+
+function CertDialog({ cert, onClose, onTrust }: { cert: Cert; onClose: () => void; onTrust: () => void }) {
+  return (
+    <Dialog onClose={onClose}>
+      <h1>Đây có đúng là máy chủ của bạn?</h1>
+      <p>So mã dưới đây với "Mã máy chủ" hiện trên máy đang chạy máy chủ. Chỉ tin nếu giống hệt.</p>
+      <p><b className="code">{cert.print.code}</b></p>
+      <div className="row"><button onClick={onClose}>Không tin</button>
+        <button className="primary" onClick={async () => { await desktop.pinCert(cert.origin, cert.print.fingerprint); onClose(); onTrust(); }}>Giống hệt, tin máy chủ này</button></div>
+    </Dialog>
+  );
+}
+
+/** Đổi địa chỉ máy chủ, hoặc đặt địa chỉ dự phòng. */
+function ServerAddress({ as, onDone }: { as: 'main' | 'alt'; onDone?: () => void }) {
+  const [url, setUrl] = useState((as === 'main' ? client.identity?.serverUrl : client.identity?.altServerUrl) ?? '');
+  const [msg, setMsg] = useState('');
+  const [cert, setCert] = useState<Cert | null>(null);
+  const save = async () => {
+    setMsg('Đang kiểm tra…');
+    try {
+      await client.setServer(url, as);
+      await desktop.identityChanged();
+      setMsg('Đã lưu.');
+      onDone?.();
+    } catch (e) {
+      const c = await untrustedCert(e, url).catch(() => null);
+      setCert(c);
+      setMsg(c ? '' : errorText(e));
+    }
+  };
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label><span>{as === 'main' ? 'Địa chỉ máy chủ' : 'Địa chỉ dự phòng, dùng khi địa chỉ chính không tới được'}</span>
+        <div className="row"><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://192.168.1.10:8787" /><button>Lưu</button></div></label>
+      {msg && <p className="small" role="status">{msg}</p>}
+      {cert && <CertDialog cert={cert} onClose={() => setCert(null)} onTrust={() => void save()} />}
+    </form>
+  );
+}
+
 // --- Đăng nhập ---
+
+/** Báo lỗi nhập liệu bằng câu rõ ràng, trước khi gửi đi. */
+function problem(f: { serverUrl: string; email: string; password: string; name: string }, mode: 'login' | 'register'): string | null {
+  if (!f.serverUrl.trim()) return 'Nhập địa chỉ máy chủ, hoặc bấm "Dùng máy này làm máy chủ".';
+  try {
+    NoiDeskClient.normalizeUrl(f.serverUrl);
+  } catch (e) {
+    return e instanceof ApiError ? e.message : 'Địa chỉ máy chủ chưa đúng. Ví dụ: https://192.168.1.10:8787';
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return 'Email cần có dạng ten@congty.vn.';
+  if (mode === 'register' && f.password.length < 12) return `Mật khẩu cần ít nhất 12 ký tự, bạn mới nhập ${f.password.length}.`;
+  if (!f.password) return 'Nhập mật khẩu.';
+  if (!f.name.trim()) return 'Đặt tên cho máy này.';
+  return null;
+}
 
 function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [f, setF] = useState({ serverUrl: localStorage.getItem('server') ?? DEFAULT_SERVER, email: '', password: '', name: '', signupCode: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [cert, setCert] = useState<{ origin: string; print: { fingerprint: string; code: string } } | null>(null);
+  const [cert, setCert] = useState<Cert | null>(null);
   useEffect(() => void desktop.info().then((i) => setF((v) => ({ ...v, name: v.name || i.name }))), []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
 
   const [own, setOwn] = useState<LocalServer | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [notice, setNotice] = useState('');
   useEffect(() => void desktop.status().then((s) => setOwn(s.server)), []);
   const hostHere = async () => {
     setBusy(true);
@@ -51,6 +160,8 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
+    const wrong = problem(f, mode);
+    if (wrong) return setError(wrong);
     setBusy(true);
     setError('');
     try {
@@ -62,12 +173,9 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
         onDone(r.me, r.recoveryCodes);
       } else onDone(await client.login(p));
     } catch (x) {
-      if (x instanceof ApiError && x.code === 'network') {
-        const origin = NoiDeskClient.normalizeUrl(f.serverUrl);
-        const print = origin.startsWith('https') ? await desktop.checkCert(origin) : null;
-        if (print) return setCert({ origin, print });
-      }
-      setError(errorText(x));
+      const c = await untrustedCert(x, f.serverUrl);
+      if (c) return setCert(c);
+      setError(errorText(x) + (x instanceof ApiError && x.code === 'bad_credentials' ? own ? ' Quên thì bấm "Quên mật khẩu?" bên dưới.' : ' Quên thì đặt lại ngay trên máy đang làm máy chủ, trong Cài đặt.' : ''));
     } finally {
       setBusy(false);
     }
@@ -80,28 +188,22 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
       {!own && !f.serverUrl && <div className="card"><h2>Chưa có máy chủ?</h2><p className="muted">Để dùng trong cùng một mạng, chọn một máy làm máy chủ. Các máy khác chỉ cần nhập địa chỉ của nó.</p>
         <button disabled={busy} onClick={() => void hostHere()}>Dùng máy này làm máy chủ</button></div>}
       {own && <ServerCard server={own} />}
-      <form className="card" onSubmit={submit}>
+      <form className="card" noValidate onSubmit={submit}>
         <label><span>Máy chủ</span><input required value={f.serverUrl} onChange={set('serverUrl')} placeholder="https://192.168.1.10:8787" /></label>
         <label><span>Email</span><input required type="email" autoComplete="username" value={f.email} onChange={set('email')} /></label>
-        <label><span>Mật khẩu</span><input required type="password" minLength={mode === 'register' ? 12 : 1} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} />
-          {mode === 'register' && <small className="muted">Ít nhất 12 ký tự.</small>}</label>
+        <Password label="Mật khẩu" value={f.password} onChange={(password) => { setF({ ...f, password }); setError(''); }} create={mode === 'register'} {...(mode === 'register' ? { hint: 'Ít nhất 12 ký tự.' } : {})} />
         <label><span>Tên máy này</span><input required maxLength={80} value={f.name} onChange={set('name')} /></label>
         {mode === 'register' && <label><span>Mã mời (nếu có)</span><input value={f.signupCode} onChange={set('signupCode')} /></label>}
         {error && <p className="bad" role="alert">{error}</p>}
+        {notice && !error && <p role="status">{notice}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Đang xử lý…' : mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</button>
       </form>
       <button className="link" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
         {mode === 'login' ? 'Chưa có tài khoản? Tạo mới' : 'Đã có tài khoản? Đăng nhập'}
       </button>
-      {cert && (
-        <Dialog onClose={() => setCert(null)}>
-          <h1>Đây có đúng là máy chủ của bạn?</h1>
-          <p>So mã dưới đây với "Mã máy chủ" hiện trên máy đang chạy máy chủ. Chỉ tin nếu giống hệt.</p>
-          <p><b className="code">{cert.print.code}</b></p>
-          <div className="row"><button onClick={() => setCert(null)}>Không tin</button>
-            <button className="primary" onClick={async () => { await desktop.pinCert(cert.origin, cert.print.fingerprint); setCert(null); void submit(); }}>Giống hệt, tin máy chủ này</button></div>
-        </Dialog>
-      )}
+      {own && mode === 'login' && <button className="link" onClick={() => setResetting(true)}>Quên mật khẩu?</button>}
+      {resetting && <ResetPassword onClose={() => setResetting(false)} onDone={(email) => { setResetting(false); setError(''); setNotice('Đã đặt lại. Đăng nhập bằng mật khẩu mới.'); setF((v) => ({ ...v, email, password: '' })); }} />}
+      {cert && <CertDialog cert={cert} onClose={() => setCert(null)} onTrust={() => void submit()} />}
     </div>
   );
 }
@@ -222,6 +324,8 @@ function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean;
             <label className="check"><input type="checkbox" checked={direct} disabled={!direct && !!s.controlledBy} onChange={(e) => act(desktop.setUnattended(d.id, e.target.checked ? d.publicKey : null))} />
               <span>Cho thiết bị này vào thẳng máy này khi không có ai ngồi đây<br /><span className="muted small">Máy vẫn hiện dấu hiệu đang bị điều khiển và ghi vào lịch sử.</span></span></label>
           )}
+          {direct && !(s.autostart && s.settings.keepAwake) && <div className="card warn"><p>Để chắc chắn vào được khi vắng mặt, máy này nên tự mở NoiDesk và không ngủ.</p>
+            <button onClick={() => { void desktop.setAutostart(true); void desktop.setSettings({ keepAwake: true }); }}>Bật cả hai</button></div>}
           {!self && <>
             <label className="check"><input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} /><span>Thu hồi cả những thiết bị do nó duyệt</span></label>
             <button className="danger" onClick={() => { act(client.revoke(d.id, cascade)); setOpen(false); }}>Thu hồi thiết bị</button></>}
@@ -234,7 +338,7 @@ function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean;
 
 const EVENTS: Record<string, string> = {
   'account.created': 'Tạo tài khoản', 'login.failed': 'Nhập sai mật khẩu', 'device.requested': 'Thiết bị xin vào', 'device.approved': 'Duyệt thiết bị',
-  'device.revoked': 'Thu hồi thiết bị', 'device.recovered': 'Vào bằng mã khôi phục', 'password.changed': 'Đổi mật khẩu', 'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
+  'codes.renewed': 'Tạo lại mã khôi phục', 'device.revoked': 'Thu hồi thiết bị', 'device.recovered': 'Vào bằng mã khôi phục', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ', 'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 
 function History() {
@@ -244,9 +348,26 @@ function History() {
     <div className="device" key={i}><div className="grow"><div className="name">{EVENTS[h.kind] ?? h.kind}{h.detail ? `: ${h.detail}` : ''}</div><div className="muted small">{h.deviceName ? `Từ ${h.deviceName} · ` : ''}{when(h.at)}</div></div></div>))}</div>;
 }
 
+function RenewCodes() {
+  const [password, setPassword] = useState('');
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [error, setError] = useState('');
+  return (
+    <form className="card" onSubmit={(e) => { e.preventDefault(); client.renewRecoveryCodes(password).then((c) => { setCodes(c); setPassword(''); setError(''); }, (x) => setError(errorText(x))); }}>
+      <h2>Mã khôi phục</h2>
+      <p className="muted">Đánh mất hoặc lỡ để lộ mã thì tạo lại. Tất cả mã cũ hết tác dụng ngay.</p>
+      {codes ? <><div className="codes">{codes.map((c) => <span key={c}>{c}</span>)}</div>
+        <div className="row" style={{ marginTop: 12 }}><button type="button" onClick={() => void desktop.writeClipboard(codes.join('\n'))}>Chép</button><button type="button" onClick={() => setCodes(null)}>Đã lưu</button></div></>
+        : <><Password label="Mật khẩu của bạn" value={password} onChange={setPassword} />
+          {error && <p className="bad" role="alert">{error}</p>}<button>Tạo lại mã</button></>}
+    </form>
+  );
+}
+
 function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () => void }) {
   const [pw, setPw] = useState({ current: '', next: '' });
   const [msg, setMsg] = useState('');
+  const [resetting, setResetting] = useState(false);
   return (
     <>
       <div className="card"><h2>Máy này</h2>
@@ -254,15 +375,19 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
         {s.settings.hosting && <p className="muted small">{Object.keys(s.settings.unattended).length ? `${Object.keys(s.settings.unattended).length} thiết bị được vào thẳng không cần hỏi.` : 'Mọi phiên đều phải có người bấm Cho phép.'} Đổi ở nút ⋯ cạnh từng thiết bị.</p>}
         <label className="check"><input type="checkbox" checked={s.settings.clipboard} onChange={(e) => void desktop.setSettings({ clipboard: e.target.checked })} /><span>Dùng chung clipboard (chữ) khi đang điều khiển</span></label>
         <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở NoiDesk khi đăng nhập vào máy</span></label>
-        {s.server && <button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}
+        <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
         <Permissions s={s} /></div>
+      <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
+        {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button><button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button></div>}</div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
-        <label><span>Mật khẩu hiện tại</span><input required type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></label>
-        <label><span>Mật khẩu mới, ít nhất 12 ký tự</span><input required minLength={12} type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></label>
+        <Password label="Mật khẩu hiện tại" value={pw.current} onChange={(current) => setPw({ ...pw, current })} />
+        <Password label="Mật khẩu mới" value={pw.next} onChange={(next) => setPw({ ...pw, next })} create hint="Ít nhất 12 ký tự." />
         {msg && <p role="status">{msg}</p>}
-        <div className="row"><button>Đổi mật khẩu</button><button type="button" className="danger" onClick={onSignOut}>Đăng xuất máy này</button></div>
+        <div className="row wrap"><button>Đổi mật khẩu</button>{s.server && <button type="button" onClick={() => setResetting(true)}>Quên mật khẩu hiện tại</button>}<button type="button" className="danger" onClick={onSignOut}>Đăng xuất máy này</button></div>
       </form>
+      {resetting && <ResetPassword onClose={() => setResetting(false)} onDone={(email) => { setResetting(false); setMsg(`Đã đặt lại mật khẩu của ${email}.`); }} />}
+      <RenewCodes />
     </>
   );
 }
@@ -332,7 +457,8 @@ function App() {
   }, []);
   const approved = useCallback(() => { setMe(client.me); void desktop.identityChanged(); }, []);
   const signOut = () => void client.signOut();
-  if (me === undefined || !s) return <div className="center"><p className="muted">{offline ? 'Chưa nối được máy chủ, đang thử lại…' : 'Đang mở…'}</p></div>;
+  if (me === undefined || !s) return <div className="center"><p className="muted">{offline ? 'Chưa nối được máy chủ, đang thử lại…' : 'Đang mở…'}</p>
+    {offline && <div className="card"><p>Máy chủ đã đổi địa chỉ? Nhập địa chỉ mới, tài khoản và thiết bị vẫn giữ nguyên.</p><ServerAddress as="main" /></div>}</div>;
   if (codes) return <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />;
   if (!me) return <SignIn onDone={(m, c) => { if (c) setCodes(c); setMe(m); void desktop.identityChanged(); }} />;
   if (me.device.status !== 'approved') return <Pending me={me} onApproved={approved} onSignOut={signOut} />;

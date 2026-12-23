@@ -3,6 +3,7 @@ import {
   type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type Me, type Platform, type ServerMessage,
 } from '@noidesk/protocol';
 import { Emitter } from './emitter.js';
+import { HttpChannel } from './http-channel.js';
 import type { Identity, IdentityStore } from './store.js';
 
 export class ApiError extends Error {
@@ -20,6 +21,8 @@ interface Events {
   message: ServerMessage;
   /** Thiết bị này bị thu hồi; khoá trên máy đã xoá. */
   signedOut: void;
+  /** Máy vừa đổi mạng hoặc có mạng trở lại. */
+  network: void;
 }
 
 export interface ClientOptions {
@@ -37,14 +40,37 @@ export class NoiDeskClient extends Emitter<Events> {
   link: LinkState = 'offline';
   private token: { value: string; expiresAt: number } | null = null;
   private refreshing: Promise<void> | null = null;
-  private ws: WebSocket | null = null;
+  private ws: WebSocket | HttpChannel | null = null;
+  /** Số lần WebSocket hỏng liên tiếp khi chưa mở được; từ 2 lần thì chuyển sang kênh HTTPS. */
+  private refused = 0;
   private wanted = false;
   private retry = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private queue: ClientMessage[] = [];
+  private resumed = false;
+  private heard = 0;
+  private probing = false;
+
+  /** Phiên đang chạy, cần nhận lại sau khi kênh tin nối lại. */
+  private readonly live = new Set<string>();
 
   constructor(private readonly opts: ClientOptions) {
     super();
+    const woke = () => {
+      this.retry = 0;
+      this.probe();
+      this.emit('network', undefined);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', woke);
+      (navigator as unknown as { connection?: EventTarget }).connection?.addEventListener?.('change', woke);
+    }
+  }
+
+  /** @internal Phiên gọi khi bắt đầu và kết thúc. */
+  keep(sessionId: string, on: boolean): void {
+    if (on) this.live.add(sessionId);
+    else this.live.delete(sessionId);
   }
 
   static normalizeUrl(input: string): string {
@@ -112,6 +138,11 @@ export class NoiDeskClient extends Emitter<Events> {
         }));
       } catch (e) {
         if (e instanceof ApiError && e.code === 'revoked') await this.forget();
+        // Địa chỉ này không tới được: lần thử sau dùng địa chỉ còn lại.
+        else if (e instanceof ApiError && e.code === 'network' && id.altServerUrl) {
+          [id.serverUrl, id.altServerUrl] = [id.altServerUrl, id.serverUrl];
+          await this.opts.store.save(id);
+        }
         throw e;
       }
     })().finally(() => (this.refreshing = null)));
@@ -138,6 +169,30 @@ export class NoiDeskClient extends Emitter<Events> {
     await this.pinRoot();
     return this.me;
   }
+  /**
+   * Đổi địa chỉ máy chủ, hoặc thêm địa chỉ dự phòng. Địa chỉ mới phải là đúng máy chủ này:
+   * nó phải nhận ra khoá của thiết bị và trả về đúng tài khoản.
+   */
+  async setServer(url: string, as: 'main' | 'alt'): Promise<void> {
+    const id = await this.sync();
+    if (as === 'alt' && !url.trim()) {
+      delete id.altServerUrl;
+      return this.opts.store.save(id);
+    }
+    const next = NoiDeskClient.normalizeUrl(url);
+    const { nonce } = await this.raw<{ nonce: string }>(next, 'POST', '/auth/nonce', {});
+    const r = await this.raw<AuthResult>(next, 'POST', '/auth/token', { deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)) });
+    if (r.me.accountId !== id.accountId) throw new ApiError(0, 'other_server', 'Địa chỉ này là một máy chủ khác.');
+    if (as === 'alt') id.altServerUrl = next;
+    else {
+      id.serverUrl = next;
+      this.accept(r);
+      this.ws?.close();
+    }
+    await this.opts.store.save(id);
+  }
+  /** Huỷ mọi mã khôi phục cũ và tạo 8 mã mới. */
+  renewRecoveryCodes = async (password: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password })).recoveryCodes;
   changePassword = (current: string, next: string) => this.call('POST', '/auth/password', { current, next });
 
   // --- Thiết bị ---
@@ -282,36 +337,74 @@ export class NoiDeskClient extends Emitter<Events> {
       return this.scheduleRetry();
     }
     if (!this.wanted || this.ws || !this.identity) return;
-    const ws = new (this.opts.WebSocket ?? WebSocket)(`${this.identity.serverUrl.replace(/^http/, 'ws')}/ws`);
+    const { serverUrl } = this.identity;
+    // Chỉ trình duyệt mới cần đường này, và phần nhận điều khiển luôn dùng WebSocket.
+    const viaHttp = this.refused >= 2 && this.opts.role !== 'host';
+    const ws: WebSocket | HttpChannel = viaHttp
+      ? new HttpChannel(`${serverUrl}/api/v1/channel`, this.token!.value, this.opts.fetch ?? ((...a) => fetch(...a)))
+      : new (this.opts.WebSocket ?? WebSocket)(`${serverUrl.replace(/^http/, 'ws')}/ws`);
     this.ws = ws;
+    let opened = false;
     let beat: ReturnType<typeof setInterval> | undefined;
-    let heard = Date.now();
+    this.heard = Date.now();
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: 'auth', token: this.token!.value, role: this.opts.role ?? 'ui', v: PROTOCOL_VERSION } satisfies ClientMessage));
+      opened = true;
+      if (!viaHttp) this.refused = 0;
+      // Kênh HTTPS đã xưng danh bằng token khi mở.
+      if (!viaHttp) ws.send(JSON.stringify({ t: 'auth', token: this.token!.value, role: this.opts.role ?? 'ui', v: PROTOCOL_VERSION } satisfies ClientMessage));
       beat = setInterval(() => {
-        if (Date.now() - heard > 45_000) ws.close();
+        if (Date.now() - this.heard > 45_000) ws.close();
         else ws.send('{"t":"ping"}');
       }, 15_000);
     };
-    ws.onmessage = (e) => {
-      heard = Date.now();
+    ws.onmessage = (e: { data: unknown }) => {
+      this.heard = Date.now();
       const m = JSON.parse(String(e.data)) as ServerMessage;
       if (m.t === 'ready') {
         this.retry = 0;
         this.setLink('online');
+        if (this.resumed) for (const sessionId of this.live) ws.send(JSON.stringify({ t: 'session.resume', sessionId } satisfies ClientMessage));
+        this.resumed = true;
         for (const q of this.queue.splice(0)) ws.send(JSON.stringify(q));
         this.emit('devices', undefined);
       } else if (m.t === 'devices') this.emit('devices', undefined);
       else if (m.t === 'signed-out') void this.forget();
       else if (m.t !== 'pong') this.emit('message', m);
     };
-    ws.onclose = (e) => {
+    ws.onclose = (e: { code: number }) => {
       clearInterval(beat);
       if (this.ws !== ws) return;
       this.ws = null;
+      if (!opened) this.refused = viaHttp ? 0 : this.refused + 1;
       if (e.code === 4001) this.token = null;
       if (this.wanted) this.scheduleRetry();
     };
+  }
+
+  /** Kiểm tra nhanh kênh tin còn sống không; chết thì mở lại ngay. Gọi khi nghi máy vừa đổi mạng. */
+  probe(): void {
+    const ws = this.ws;
+    if (!this.wanted) return;
+    if (!ws) {
+      this.retry = 0;
+      clearTimeout(this.retryTimer);
+      void this.open();
+      return;
+    }
+    if (ws.readyState !== 1 || this.probing) return;
+    this.probing = true;
+    const asked = Date.now();
+    ws.send('{"t":"ping"}');
+    setTimeout(() => {
+      this.probing = false;
+      if (this.ws !== ws || this.heard >= asked) return;
+      // Kết nối cũ kẹt ở địa chỉ mạng cũ: bỏ nó, không chờ nó tự hết hạn.
+      this.ws = null;
+      ws.close();
+      this.retry = 0;
+      this.setLink('connecting');
+      void this.open();
+    }, 1500);
   }
 
   private scheduleRetry(): void {

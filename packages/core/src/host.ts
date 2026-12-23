@@ -22,6 +22,7 @@ export interface HostBridge {
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
   writeClipboard(text: string): void;
+  locked?(): Promise<boolean>;
 }
 
 interface Events {
@@ -47,11 +48,13 @@ export class HostAgent extends Emitter<Events> {
     client.on('message', (m) => void this.onMessage(m).catch((e: unknown) => console.error('NoiDesk host:', e)));
     client.on('devices', () => void this.recheck().catch(() => undefined));
     client.on('signedOut', () => this.stop('revoked'));
+    client.on('network', () => void this.current?.restart());
   }
 
   private async onMessage(m: ServerMessage): Promise<void> {
     if (m.t === 'session.incoming') {
       if (this.current) return this.client.send({ t: 'session.end', sessionId: m.sessionId, reason: 'busy' });
+      this.client.keep(m.sessionId, true);
       const s = (this.current = new HostSession(this, m.sessionId, m.from));
       await s.start();
     } else if ('sessionId' in m && this.current && m.sessionId === this.current.id) this.current.push(m);
@@ -77,6 +80,7 @@ export class HostAgent extends Emitter<Events> {
   }
   /** @internal */
   closed(s: HostSession): void {
+    this.client.keep(s.id, false);
     if (this.current !== s) return;
     this.current = null;
     this.emit('active', null);
@@ -103,6 +107,10 @@ class HostSession {
   private lastClip: string | null = null;
   private statsTimer?: ReturnType<typeof setInterval>;
   private lastOut: any = null;
+  private offerN = 0;
+  private beat?: ReturnType<typeof setInterval>;
+  private lastRestart = 0;
+  private restartTimer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly agent: HostAgent, readonly id: string, readonly peerId: string) {}
 
@@ -153,11 +161,16 @@ class HostSession {
         console.error('NoiDesk host:', e);
         this.end('no-permission');
       });
+    } else if (p.kind === 'restart') {
+      await this.restart();
     } else if (p.kind === 'answer' && this.pc) {
+      // Trả lời cho một lần thương lượng đã bị thay thế.
+      if ((p.n !== undefined && p.n !== this.offerN) || this.pc.signalingState !== 'have-local-offer') return;
       await this.pc.setRemoteDescription({ type: 'answer', sdp: startFast(p.sdp) });
-      for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c);
+      for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c).catch(() => undefined);
     } else if (p.kind === 'ice' && p.candidate) {
-      if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit);
+      // Đang chờ answer mới thì ứng viên này thuộc về answer đó.
+      if (this.pc?.remoteDescription && this.pc.signalingState === 'stable') await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
   }
@@ -192,13 +205,15 @@ class HostSession {
     const input = pc.createDataChannel('input');
     const moves = pc.createDataChannel('moves', { ordered: false, maxRetransmits: 0 });
     input.onmessage = moves.onmessage = (e) => this.onInput(e.data);
+    // Nhịp đều để bên kia biết đường truyền đứt trong khoảng 1 giây, thay vì chờ WebRTC tự nhận ra sau 5 giây.
+    this.beat = setInterval(() => moves.readyState === 'open' && moves.bufferedAmount < 1000 && moves.send('{"t":"hb"}'), 250);
     this.control = pc.createDataChannel('control');
     this.control.onopen = () => void this.sendInfo();
     // Bên kia đóng WebRTC là đã ngắt, kể cả khi máy chủ không còn nhớ phiên để báo.
     this.control.onclose = () => this.end('viewer-ended');
     this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('NoiDesk control:', x));
     await pc.setLocalDescription();
-    await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp });
+    await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp, n: ++this.offerN });
     this.failTimer = setTimeout(() => this.end('link-failed'), 30_000);
   }
 
@@ -207,13 +222,36 @@ class HostSession {
   }
 
   private onConnection(s: RTCPeerConnectionState): void {
-    clearTimeout(this.failTimer);
     if (s === 'connected') {
+      clearTimeout(this.failTimer);
+      clearInterval(this.restartTimer);
+      this.failTimer = this.restartTimer = undefined;
       void this.applyQuality();
       this.statsTimer ??= setInterval(() => void this.sendStats(), 2000);
+    } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
+      // Đang chạy mà đứt đường: tìm đường khác, giữ phiên tối đa 45 giây.
+      this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
+      this.restartTimer ??= setInterval(() => void this.restart(), 5000);
+      void this.restart();
     }
-    else if (s === 'disconnected') this.failTimer = setTimeout(() => this.end('link-failed'), 15_000);
-    else if (s === 'failed') this.end('link-failed');
+  }
+
+  /** Thương lượng lại ICE trên cùng phiên mã hoá. Đường cũ còn dùng được thì vẫn chạy cho tới khi có đường mới. */
+  async restart(): Promise<void> {
+    const pc = this.pc;
+    if (!pc || this.ended || !this.statsTimer || Date.now() - this.lastRestart < 4500) return;
+    this.lastRestart = Date.now();
+    this.agent.client.probe();
+    try {
+      const { iceServers } = await this.agent.client.ice();
+      if (!this.ended) pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
+    } catch {
+      // Máy chủ chưa tới được: dùng tiếp danh sách cũ, tin bắt tay sẽ đi khi nối lại.
+    }
+    if (this.ended) return;
+    this.pendingIce = [];
+    await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+    await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp, n: ++this.offerN });
   }
 
   private onInput(raw: unknown): void {
@@ -257,7 +295,7 @@ class HostSession {
     const { bridge, client, opts } = this.agent;
     const info: HostControl = {
       t: 'info', name: client.me?.device.name ?? '', platform: opts.platform, displays: await bridge.displays(),
-      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(),
+      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: (await bridge.locked?.()) ?? false,
     };
     this.control.send(JSON.stringify(info));
   }
@@ -325,6 +363,8 @@ class HostSession {
     this.ended = true;
     clearTimeout(this.failTimer);
     clearInterval(this.statsTimer);
+    clearInterval(this.restartTimer);
+    clearInterval(this.beat);
     if (this.stream) this.stopStream(this.stream);
     this.pc?.close();
     if (this.began) void this.agent.bridge.end();

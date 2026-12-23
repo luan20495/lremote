@@ -91,8 +91,22 @@ try {
       await ui.getByText('Chưa có tài khoản?').click();
       await ui.getByLabel('Máy chủ').fill(server.url);
     }
+    await ui.getByLabel('Email').fill('luan');
+    await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
+    await ui.getByText('Email cần có dạng').waitFor();
     await ui.getByLabel('Email').fill(EMAIL);
-    await ui.getByLabel('Mật khẩu').fill(PASS);
+    await ui.getByLabel('Mật khẩu').fill('123456');
+    await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
+    await ui.getByText('bạn mới nhập 6').waitFor();
+    await ui.getByLabel('Mật khẩu').fill('mât khâu rât dai 2026');
+    await ui.getByText('chữ có dấu').waitFor();
+    await ui.getByRole('button', { name: 'Hiện' }).click();
+    assert.equal(await ui.getByLabel('Mật khẩu').getAttribute('type'), 'text');
+    await shot(ui, '1a-canh-bao-co-dau');
+    await ui.getByRole('button', { name: 'Ẩn' }).click();
+    // Bản LOCAL: tạo bằng mật khẩu khác, rồi đặt lại trên máy chủ ở bước sau.
+    await ui.getByLabel('Mật khẩu').fill(LOCAL ? 'mat khau bi quen 1' : PASS);
+    assert.equal(await ui.getByText('chữ có dấu').count(), 0);
     await ui.getByLabel('Tên máy này').fill('Máy văn phòng');
     await shot(ui, '1-tao-tai-khoan');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
@@ -101,6 +115,33 @@ try {
     await shot(ui, '2-cho-phep');
     await ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
     await until('A sẵn sàng', () => ui.getByText('Máy này').first().isVisible());
+  });
+
+  if (LOCAL) await step('quên mật khẩu: đặt lại ngay trên máy chủ, có hỏi lại', async () => {
+    const { ui, app } = A;
+    const answer = (response) => app.evaluate(({ dialog }, response) => { dialog.showMessageBox = async (_w, o) => ((globalThis.asked = o.message), { response }); }, response);
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    await ui.getByRole('button', { name: 'Quên mật khẩu hiện tại' }).click();
+    const box = ui.locator('dialog');
+    await until('email', () => box.getByLabel('Tài khoản').inputValue().then((v) => v === EMAIL));
+    await box.getByLabel('Mật khẩu mới').fill('ngan');
+    await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    await box.getByText('bạn mới nhập 4').waitFor();
+    await box.getByLabel('Mật khẩu mới').fill('aaaaaaaaaaaaaa');
+    await answer(0);
+    await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    await box.getByText('Mật khẩu lặp lại quá nhiều ký tự.', { exact: true }).waitFor();
+    await box.getByLabel('Mật khẩu mới').fill(PASS);
+    await answer(1);
+    await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    await sleep(300);
+    assert.ok(await box.isVisible(), 'bấm Huỷ thì không đổi gì');
+    await shot(ui, '2a-dat-lai');
+    await answer(0);
+    await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
+    await ui.getByText(`Đã đặt lại mật khẩu của ${EMAIL}`).waitFor();
+    assert.match(await app.evaluate(() => globalThis.asked), new RegExp(EMAIL));
+    await ui.getByRole('button', { name: 'Thiết bị' }).click();
   });
 
   await step('B đăng nhập, A so mã và duyệt', async () => {
@@ -199,6 +240,8 @@ try {
     await menu();
     await A.ui.getByLabel(/vào thẳng máy này/).evaluate((b) => b.click());
     await until('đã bật', () => A.ui.evaluate(async () => Object.keys((await desktop.status()).settings.unattended).length === 1));
+    await A.ui.getByRole('button', { name: 'Bật cả hai' }).evaluate((b) => b.click());
+    await until('không ngủ', () => A.ui.evaluate(async () => (await desktop.status()).settings.keepAwake));
     await A.ui.getByRole('button', { name: 'Đóng' }).evaluate((b) => b.click());
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
     await until('connected', () => remote.evaluate(() => session.state === 'connected'));
@@ -207,6 +250,13 @@ try {
     assert.match(denied, /đang bị điều khiển/);
     const st = await until('thông số', () => remote.evaluate(() => /Cùng mạng/.test(document.querySelector('.stats').textContent) && /trễ/.test(document.querySelector('.stats').textContent) && document.querySelector('.stats').textContent));
     console.log('     ', st);
+    if (shots) {
+      await A.ui.getByRole('button', { name: 'Cài đặt' }).evaluate((b) => b.click());
+      await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/ui.html')).showInactive());
+      await A.ui.screenshot({ path: join(shots, '8-cai-dat.png'), fullPage: true });
+      await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).evaluate((b) => b.click());
+      await until('danh sách', () => A.ui.evaluate(() => !!document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]')));
+    }
     await menu();
     await A.ui.getByRole('button', { name: 'Thu hồi thiết bị' }).evaluate((b) => b.click());
     await until('dấu hiệu tắt', () => !A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()), 5000);

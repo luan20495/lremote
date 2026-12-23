@@ -15,11 +15,13 @@ export interface Settings {
   onboarded: boolean;
   /** Chứng chỉ tự ký mà người dùng đã xác nhận: "host:port" -> vân tay SHA-256. */
   pins: Record<string, string>;
+  /** Không cho máy ngủ khi đang cho phép điều khiển; màn hình vẫn được tắt. */
+  keepAwake: boolean;
   /** Máy này đang làm máy chủ cho mạng nội bộ. */
   runServer: boolean;
 }
 
-const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, onboarded: false, pins: {}, runServer: false };
+const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
 const file = () => join(app.getPath('userData'), 'settings.json');
 let cache: Settings | null = null;
 
@@ -47,6 +49,7 @@ export function cleanPatch(v: unknown): Partial<Settings> {
   return {
     ...(typeof p['hosting'] === 'boolean' ? { hosting: p['hosting'] } : {}),
     ...(typeof p['clipboard'] === 'boolean' ? { clipboard: p['clipboard'] } : {}),
+    ...(typeof p['keepAwake'] === 'boolean' ? { keepAwake: p['keepAwake'] } : {}),
     ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),
   };
 }

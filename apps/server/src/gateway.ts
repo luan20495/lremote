@@ -1,21 +1,34 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@noidesk/protocol';
+import type { Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { CONFIG } from './auth.js';
 import type { Config } from './config.js';
-import { DeviceService } from './devices.js';
-import { TokenStore } from './limits.js';
+import { DeviceService, type DeviceRow } from './devices.js';
+import { fail, RateLimiter, TokenStore } from './limits.js';
 import { Presence, type Conn } from './presence.js';
 import { isUuid } from './validate.js';
 
+type Side = 'viewer' | 'host';
+interface Who {
+  accountId: string;
+  device: DeviceRow;
+}
 interface Session {
   id: string;
-  viewer: number;
+  /** Kết nối đang phục vụ mỗi bên; null khi bên đó vừa rớt mạng và còn được chờ nối lại. */
+  viewer: number | null;
   viewerDevice: string;
-  host: number;
+  host: number | null;
   hostDevice: string;
+  /** Tin tới lúc một bên đang rớt mạng, giao khi nó quay lại. */
+  waiting: Record<Side, ServerMessage[]>;
+  timer: Partial<Record<Side, NodeJS.Timeout>>;
 }
+/** Đổi Wi-Fi sang 4G, ngủ rồi thức: chờ chừng này trước khi coi là mất hẳn. */
+const GRACE_MS = 45_000;
 
 /**
  * Chuyển tin bắt tay giữa hai thiết bị cùng tài khoản. Máy chủ không đọc được hình hay phím:
@@ -27,11 +40,14 @@ export class Gateway {
   private nextId = 1;
   private wss?: WebSocketServer;
   private timer?: NodeJS.Timeout;
+  /** Kênh tin qua HTTPS, theo khoá bí mật chỉ người mở kênh biết. */
+  private readonly channels = new Map<string, { receive(m: unknown): void; close(): void }>();
 
   constructor(
     @Inject(Presence) private readonly presence: Presence,
     @Inject(DeviceService) private readonly devices: DeviceService,
     @Inject(TokenStore) private readonly tokens: TokenStore,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -64,6 +80,96 @@ export class Gateway {
     clearInterval(this.timer);
     for (const ws of this.wss?.clients ?? []) ws.terminate();
     this.wss?.close();
+    for (const c of [...this.channels.values()]) c.close();
+  }
+
+  /**
+   * Kênh tin dự phòng khi trình duyệt không mở được WebSocket: Safari từ chối wss với chứng chỉ tự ký
+   * dù người dùng đã chấp nhận trang, và vài proxy chặn WebSocket. Chỉ dành cho bên điều khiển.
+   */
+  async openChannel(req: Request, res: Response): Promise<void> {
+    this.limiter.hit(`channel:${req.ip}`, 300 * this.config.ipLimitScale, 900_000);
+    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+    const who = await this.identify(token);
+    if (!who) throw fail(401, 'unauthorized', 'Cần đăng nhập lại.');
+    if (res.destroyed) return;
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' });
+    const key = randomBytes(24).toString('base64url');
+    const write = (m: unknown) => !res.writableEnded && res.write(`data: ${JSON.stringify(m)}\n\n`);
+    let endReason = 'disconnected';
+    let budget = 400;
+    const refill = setInterval(() => (budget = 400), 10_000);
+    const close = () => res.end();
+    let silent = setTimeout(close, 45_000);
+    const conn = this.conn(who, 'ui', write, (_code, reason) => {
+      endReason = reason;
+      write({ t: 'closed', reason });
+      close();
+    });
+    // Vào danh sách có mặt trước, mọi tin và cả lúc rời đi đều xếp sau.
+    write({ t: 'channel', key });
+    let busy = this.enter(conn).catch((e: unknown) => {
+      console.error('channel:', e instanceof Error ? e.message : e);
+      close();
+    });
+    this.channels.set(key, {
+      close,
+      receive: (m) => {
+        clearTimeout(silent);
+        silent = setTimeout(close, 45_000);
+        if (--budget < 0 || !m || typeof m !== 'object') return close();
+        busy = busy.then(() => this.handle(conn, m as ClientMessage)).catch((e: unknown) => {
+          console.error('channel:', e instanceof Error ? e.message : e);
+          close();
+        });
+      },
+    });
+    res.on('close', () => {
+      clearInterval(refill);
+      clearTimeout(silent);
+      this.channels.delete(key);
+      void busy.then(() => this.leave(conn, endReason)).catch((e: unknown) => console.error('channel close:', e));
+    });
+  }
+
+  /** Tin gửi lên của kênh HTTPS. Khoá kênh thay cho token, và hết hiệu lực ngay khi kênh đóng. */
+  receive(body: unknown): boolean {
+    const b = body as { key?: unknown; messages?: unknown } | null;
+    const ch = typeof b?.key === 'string' ? this.channels.get(b.key) : undefined;
+    if (!ch || !Array.isArray(b!.messages) || b!.messages.length > 200) return false;
+    for (const m of b!.messages) ch.receive(m);
+    return true;
+  }
+
+  private async identify(token: unknown): Promise<Who | null> {
+    const info = typeof token === 'string' ? this.tokens.check(token) : null;
+    const device = info && (await this.devices.row(info.accountId, info.deviceId));
+    return info && device && device.status !== 'revoked' ? { accountId: info.accountId, device } : null;
+  }
+
+  private conn(who: Who, asked: unknown, send: Conn['send'], close: Conn['close']): Conn {
+    const wantsHost = asked === 'host' && who.device.can_host;
+    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, send, close };
+  }
+
+  private async enter(c: Conn): Promise<void> {
+    this.presence.add(c);
+    c.send({ t: 'ready' });
+    await this.devices.touch(c.deviceId);
+    this.devices.changed(c.accountId);
+  }
+
+  private async leave(c: Conn, reason: string): Promise<void> {
+    this.presence.remove(c.id);
+    for (const s of [...this.sessions.values()]) {
+      const side: Side | null = s.viewer === c.id ? 'viewer' : s.host === c.id ? 'host' : null;
+      if (!side) continue;
+      s[side] = null;
+      if (reason === 'revoked') await this.end(s, side, 'revoked');
+      else s.timer[side] = setTimeout(() => void this.end(s, side, 'disconnected').catch(() => undefined), GRACE_MS).unref();
+    }
+    await this.devices.touch(c.deviceId);
+    this.devices.changed(c.accountId);
   }
 
   private originOk(req: IncomingMessage): boolean {
@@ -105,22 +211,17 @@ export class Gateway {
           send({ t: 'error', code: 'unsupported_version' });
           return ws.close(4010, 'unsupported version');
         }
-        const info = typeof m.token === 'string' ? this.tokens.check(m.token) : null;
-        const device = info && (await this.devices.row(info.accountId, info.deviceId));
-        if (!info || !device || device.status === 'revoked') return ws.close(4001, 'unauthorized');
+        const who = await this.identify(m.token);
+        if (!who) return ws.close(4001, 'unauthorized');
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
-        const role = m.role === 'host' && device.status === 'approved' && device.can_host ? 'host' : 'ui';
-        conn = { id: this.nextId++, accountId: info.accountId, deviceId: device.id, role, wantsHost: m.role === 'host' && device.can_host, send, close: (code, r) => {
+        conn = this.conn(who, m.role, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
           // Không chờ một máy đã bị thu hồi đóng kết nối cho đúng phép.
           setTimeout(() => ws.terminate(), 500).unref();
-        } };
-        this.presence.add(conn);
-        send({ t: 'ready' });
-        await this.devices.touch(device.id);
-        this.devices.changed(info.accountId);
+        });
+        await this.enter(conn);
       }).catch((e: unknown) => {
         console.error('gateway:', e instanceof Error ? e.message : e);
         ws.close(1011, 'internal');
@@ -129,13 +230,7 @@ export class Gateway {
     ws.on('close', () => {
       clearTimeout(giveUp);
       clearInterval(refill);
-      void busy.then(async () => {
-        if (!conn) return;
-        this.presence.remove(conn.id);
-        for (const s of [...this.sessions.values()]) if (s.viewer === conn.id || s.host === conn.id) await this.end(s, conn.id, endReason);
-        await this.devices.touch(conn.deviceId);
-        this.devices.changed(conn.accountId);
-      }).catch((e: unknown) => console.error('gateway close:', e));
+      void busy.then(() => (conn ? this.leave(conn, endReason) : undefined)).catch((e: unknown) => console.error('gateway close:', e));
     });
   }
 
@@ -153,21 +248,36 @@ export class Gateway {
         if (!host || host.accountId !== c.accountId) return err('host_offline');
         if (host.deviceId === c.deviceId) return err('same_device');
         if (this.sessions.has(m.sessionId)) return err('invalid');
-        this.sessions.set(m.sessionId, { id: m.sessionId, viewer: c.id, viewerDevice: c.deviceId, host: host.id, hostDevice: host.deviceId });
+        this.sessions.set(m.sessionId, { id: m.sessionId, viewer: c.id, viewerDevice: c.deviceId, host: host.id, hostDevice: host.deviceId, waiting: { viewer: [], host: [] }, timer: {} });
         await this.devices.openSession(c.accountId, m.sessionId, host.deviceId, c.deviceId);
         return host.send({ t: 'session.incoming', sessionId: m.sessionId, from: c.deviceId });
+      }
+      case 'session.resume': {
+        if (!isUuid(m.sessionId)) return c.send({ t: 'error', code: 'invalid' });
+        const s = this.sessions.get(m.sessionId);
+        // Chỉ đúng thiết bị của phiên mới nhận lại được chỗ của nó.
+        const side: Side | null = s?.viewerDevice === c.deviceId ? 'viewer' : s?.hostDevice === c.deviceId && c.role === 'host' ? 'host' : null;
+        if (!s || !side) return c.send({ t: 'session.ended', sessionId: m.sessionId, reason: 'disconnected' });
+        s[side] = c.id;
+        clearTimeout(s.timer[side]);
+        for (const w of s.waiting[side].splice(0)) c.send(w);
+        return;
       }
       case 'signal': {
         const s = this.sessions.get(m.sessionId);
         if (!s || typeof m.body !== 'string' || typeof m.sig !== 'string') return;
-        const to = s.viewer === c.id ? s.host : s.host === c.id ? s.viewer : null;
-        if (to === null) return;
-        this.presence.get(to)?.send({ t: 'signal', sessionId: s.id, from: c.deviceId, body: m.body, sig: m.sig });
+        const to: Side | null = s.viewer === c.id ? 'host' : s.host === c.id ? 'viewer' : null;
+        if (!to) return;
+        const out: ServerMessage = { t: 'signal', sessionId: s.id, from: c.deviceId, body: m.body, sig: m.sig };
+        const id = s[to];
+        if (id !== null) this.presence.get(id)?.send(out);
+        else if (s.waiting[to].length < 100) s.waiting[to].push(out);
         return;
       }
       case 'session.end': {
         const s = this.sessions.get(m.sessionId);
-        if (s && (s.viewer === c.id || s.host === c.id)) await this.end(s, c.id, String(m.reason ?? 'ended').slice(0, 40));
+        const side: Side | null = s?.viewer === c.id ? 'viewer' : s?.host === c.id ? 'host' : null;
+        if (s && side) await this.end(s, side, String(m.reason ?? 'ended').slice(0, 40));
         return;
       }
       default:
@@ -175,9 +285,12 @@ export class Gateway {
     }
   }
 
-  private async end(s: Session, by: number, reason: string): Promise<void> {
+  private async end(s: Session, by: Side, reason: string): Promise<void> {
     if (!this.sessions.delete(s.id)) return;
-    this.presence.get(s.viewer === by ? s.host : s.viewer)?.send({ t: 'session.ended', sessionId: s.id, reason });
+    clearTimeout(s.timer.viewer);
+    clearTimeout(s.timer.host);
+    const other = by === 'viewer' ? s.host : s.viewer;
+    if (other !== null) this.presence.get(other)?.send({ t: 'session.ended', sessionId: s.id, reason });
     await this.devices.closeSession(s.id, reason);
   }
 }

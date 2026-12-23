@@ -1,11 +1,11 @@
 import type { InputEvent } from '@noidesk/core';
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
-import { localServer, startLocalServer, stopLocalServer } from './local-server.js';
+import { askServer, localServer, serverConfigFile, startLocalServer, stopLocalServer } from './local-server.js';
 import { cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
@@ -130,9 +130,22 @@ function updateTray(): void {
   ]));
 }
 
+/** Máy ngủ thì không ai vào được, nên cho người dùng chọn giữ máy thức. */
+let awake: number | null = null;
+function applyAwake(): void {
+  const want = settings().hosting && settings().keepAwake;
+  if (want && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!want && awake !== null) {
+    powerSaveBlocker.stop(awake);
+    awake = null;
+  }
+}
+let locked = false;
+
 function setHosting(on: boolean): void {
   if (!on) stopSession();
   saveSettings({ hosting: on });
+  applyAwake();
   startAgent();
   updateTray();
 }
@@ -160,6 +173,7 @@ handle(fromUi, 'app:settings', (p: unknown) => {
   const patch = cleanPatch(p);
   const { hosting, ...rest } = patch;
   saveSettings(rest);
+  applyAwake();
   if (hosting !== undefined && hosting !== settings().hosting) setHosting(hosting);
   broadcast();
   return status();
@@ -183,7 +197,21 @@ handle(fromUi, 'app:start-server', async () => {
   const s = await startLocalServer(broadcast);
   return s;
 });
+handle(fromUi, 'app:server-config', () => shell.openPath(serverConfigFile()));
 handle(fromUi, 'app:stop-server', () => stopLocalServer());
+handle(fromUi, 'app:server-emails', () => askServer({ do: 'emails' }));
+/** Đặt lại mật khẩu không cần mật khẩu cũ, nên phải có người ngồi ngay ở máy chủ. */
+handle(fromUi, 'app:reset-password', async (email: unknown, next: unknown) => {
+  if (!ui || typeof email !== 'string' || typeof next !== 'string') return false;
+  if (host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
+  const { response } = await dialog.showMessageBox(ui, {
+    type: 'warning', message: `Đặt lại mật khẩu của ${email}?`, detail: 'Mật khẩu cũ hết tác dụng. Các thiết bị đã duyệt vẫn dùng bình thường.',
+    buttons: ['Đặt lại', 'Huỷ'], defaultId: 1, cancelId: 1,
+  });
+  if (response !== 0 || host.controlledBy) return false;
+  await askServer({ do: 'reset-password', email, next });
+  return true;
+});
 handle(fromUi, 'app:permission', async (kind: unknown) => {
   const url = await requestPermission(kind);
   if (url) await shell.openExternal(url);
@@ -208,6 +236,7 @@ handle(fromAgent, 'host:begin', (p) => host.begin(p));
 handle(fromAgent, 'host:display', (id: string) => host.setDisplay(id));
 handle(fromAgent, 'host:end', () => host.end());
 handle(fromAgent, 'host:can-input', () => permissions().input);
+handle(fromAgent, 'host:locked', () => locked);
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
 listen(fromAgent, 'host:input', (e: InputEvent[]) => host.input(e));
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
@@ -232,6 +261,15 @@ else {
   });
   void app.whenReady().then(() => {
     host.watchDisplays();
+    applyAwake();
+    for (const [event, on] of [['lock-screen', true], ['unlock-screen', false]] as const) {
+      powerMonitor.on(event as 'lock-screen', () => {
+        locked = on;
+        agent?.webContents.send('host:permissions');
+      });
+    }
+    // Thức dậy sau khi ngủ: kênh cũ đã chết, mở lại ngay thay vì chờ.
+    powerMonitor.on('resume', () => agent?.webContents.send('host:resume'));
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
       const file = u.pathname.slice(1);

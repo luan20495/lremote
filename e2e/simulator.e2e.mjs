@@ -65,11 +65,17 @@ try {
   const simState = () => sim.evaluate(() => window.sim.state());
 
   await step('thiết bị mới đăng nhập rồi được duyệt', async () => {
-    await viewer.evaluate(async (serverUrl) => {
-      const c = (window.c = new nd.NoiDeskClient({ store: new nd.IndexedDbStore('viewer') }));
+    // E2E_NO_WS=1: WebSocket của bên điều khiển luôn hỏng, như Safari với chứng chỉ tự ký.
+    await viewer.evaluate(async ([serverUrl, noWs]) => {
+      class Broken extends WebSocket {
+        constructor() {
+          super('ws://127.0.0.1:9/');
+        }
+      }
+      const c = (window.c = new nd.NoiDeskClient({ store: new nd.IndexedDbStore('viewer'), ...(noWs ? { WebSocket: Broken } : {}) }));
       await c.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Web thử', platform: 'web', canHost: false });
       c.connect();
-    }, server.url);
+    }, [server.url, process.env.E2E_NO_WS === '1']);
     await until('được duyệt', () => viewer.evaluate(async () => (await c.reloadMe()).device.status === 'approved'));
   });
 

@@ -2,8 +2,11 @@ import { sign, signalMessage, verify } from './crypto.js';
 
 export type SignalPayload =
   | { kind: 'request'; name: string }
-  | { kind: 'offer'; sdp: string }
-  | { kind: 'answer'; sdp: string }
+  /** `n` tăng mỗi lần thương lượng lại đường truyền; answer nên gửi lại đúng số đó. */
+  | { kind: 'offer'; sdp: string; n?: number }
+  | { kind: 'answer'; sdp: string; n?: number }
+  /** Bên điều khiển nhờ máy đích tìm lại đường truyền, ví dụ khi vừa đổi mạng. */
+  | { kind: 'restart' }
   | { kind: 'ice'; candidate: unknown };
 
 interface Envelope {

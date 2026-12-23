@@ -65,6 +65,8 @@ export type ClientMessage =
   | { t: 'session.open'; sessionId: string; hostId: string }
   | { t: 'signal'; sessionId: string; body: string; sig: string }
   | { t: 'session.end'; sessionId: string; reason: string }
+  /** Sau khi nối lại kênh tin: nhận lại phiên đang chạy. */
+  | { t: 'session.resume'; sessionId: string }
   | { t: 'ping' };
 
 /** Tăng khi đổi gì đó làm bản cũ không nói chuyện được với bản mới. Xem docs/HOP-DONG.md. */

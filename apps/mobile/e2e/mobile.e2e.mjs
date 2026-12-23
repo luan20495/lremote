@@ -30,7 +30,7 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
   process.env.DISPLAY = `:${display}`;
   await new Promise((r) => setTimeout(r, 800));
 }
-const server = await start({ ...loadConfig({ PORT: '0', ALLOWED_ORIGINS: 'capacitor://localhost,https://localhost' }), dataDir: ':memory:', ipLimitScale: 100 });
+const server = await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
 const apps = [];
 const launch = async (entry, ...args) => {
   const a = await _electron.launch({ executablePath: electronPath, args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), entry, ...args] });
@@ -122,7 +122,14 @@ try {
   await step('đăng nhập sai báo rõ lý do', async () => {
     await page.getByLabel('Máy chủ').fill(server.url);
     await page.getByLabel('Email').fill('sim@noidesk.local');
-    await page.getByLabel('Mật khẩu').fill('sai-mat-khau');
+    const pass = page.locator('input[name=password]');
+    await pass.fill('mật-khẩu-sai');
+    await page.getByText('Mật khẩu đang có chữ có dấu').waitFor({ timeout: 2000 });
+    await press('Hiện mật khẩu');
+    assert.equal(await pass.getAttribute('type'), 'text');
+    await shot('01b-hien-mat-khau');
+    await press('Hiện mật khẩu');
+    assert.equal(await pass.getAttribute('type'), 'password');
     await press('Đăng nhập');
     await page.getByText('Email hoặc mật khẩu không đúng.').waitFor({ timeout: 5000 });
     await page.getByLabel('Máy chủ').fill('http://192.168.1.5:8787');
@@ -131,7 +138,7 @@ try {
     await page.getByLabel('Máy chủ').fill(server.url);
   });
   await step('đăng nhập đúng thì hiện mã chờ duyệt, trùng mã bên máy tính', async () => {
-    await page.getByLabel('Mật khẩu').fill('noidesk-sim-2026');
+    await page.locator('input[name=password]').fill('noidesk-sim-2026');
     await press('Đăng nhập');
     await page.getByText('Duyệt thiết bị này').waitFor({ timeout: 8000 });
     const code = await until('mã', async () => { const t = (await page.locator('.code').innerText()).replace(/\s+/g, ''); return t.length === 12 && t; });
@@ -255,6 +262,18 @@ try {
     await press('Mũi tên lên');
     await until('mũi tên', () => keysSent() === '+ArrowUp -ArrowUp');
     assert.equal(await page.evaluate(() => document.activeElement?.className), 'field');
+    // Chạm Alt hai lần là giữ: Tab nhiều lần để chọn cửa sổ, chạm lần nữa mới nhả.
+    logged.length = 0;
+    for (const k of ['Alt', 'Alt', 'Tab', 'Tab']) await press(k);
+    await until('Alt đang giữ', async () => (await st()).keys.includes('AltLeft'));
+    await press('Alt');
+    await until('giữ Alt, Tab hai lần', () => keysSent() === '+AltLeft +Tab -Tab +Tab -Tab -AltLeft');
+    logged.length = 0;
+    await press('Tổ hợp phím');
+    await shot('07b-to-hop');
+    await press('Ra màn hình nền');
+    await until('Win D', () => keysSent() === '+MetaLeft +KeyD -KeyD -MetaLeft');
+    await press('Tổ hợp phím');
     logged.length = 0;
     await page.keyboard.press('Control+KeyV');
     await page.keyboard.press('ArrowLeft');
@@ -302,7 +321,7 @@ try {
     assert.ok(s.width > 1100 && s.height > 700);
   });
   await step('chạm thẳng: bấm đúng chỗ chạm, giữ là bấm phải, vuốt là kéo', async () => {
-    await press('Di chuột');
+    await press('Chuột');
     await page.waitForTimeout(500);
     await tap(await on(0.2, 0.3));
     await until('bấm đúng chỗ', async () => near((await st()).cursor, [0.2, 0.3]));

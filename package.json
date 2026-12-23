@@ -24,6 +24,7 @@
     "sim": "npm start -w @noidesk/simulator --",
     "e2e:sim": "node e2e/simulator.e2e.mjs",
     "desktop": "npm start -w @noidesk/desktop --",
-    "e2e:desktop": "node e2e/desktop.e2e.mjs"
+    "e2e:desktop": "node e2e/desktop.e2e.mjs",
+    "bench:net": "node e2e/net/bench.mjs"
   }
 }

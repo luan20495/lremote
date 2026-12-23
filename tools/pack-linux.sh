@@ -9,7 +9,9 @@ win)
   "$R/tools/stage.sh" win32-x64 "$P/koffi/win32-x64" "$P/stage-win"
   cd "$R/apps/desktop"
   PATH=$P/bin:$PATH npx electron-builder --win nsis --x64 -c.directories.app="$P/stage-win" -c.directories.output="$P/out-win" -c.electronVersion="$E" -c.npmRebuild=false > "$P/win.log" 2>&1 || { grep -m3 -iE "error|⨯" "$P/win.log"; exit 1; }
-  mv "$P/out-win/NoiDesk-$V-win-x64.exe" "$P/out/NoiDesk-$V-Windows.exe" ;;
+  # Trình duyệt hay đổi đuôi .exe tải về, nên gửi trong tệp zip.
+  mv "$P/out-win/NoiDesk-$V-win-x64.exe" "$P/out/NoiDesk-$V-Cai-dat.exe"; rm -f "$P/out/NoiDesk-$V-Windows.zip"
+  (cd "$P/out" && zip -q0 "NoiDesk-$V-Windows.zip" "NoiDesk-$V-Cai-dat.exe" && rm "NoiDesk-$V-Cai-dat.exe") ;;
 mac-*)
   A=${1#mac-}; "$R/tools/stage.sh" darwin-$A "$P/koffi/darwin-$A" "$P/stage-mac-$A"; cd "$P"
   packager/node_modules/.bin/electron-packager stage-mac-$A NoiDesk --platform=darwin --arch=$A --electron-version="$E" --electron-zip-dir="$P/zips" --app-bundle-id=com.noidesk.app \

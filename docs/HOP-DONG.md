@@ -78,6 +78,7 @@ Gốc: `/api/v1`. Thân JSON. Lỗi luôn có dạng `{ "code": "...", "message"
 | `GET /me` | token, kể cả chờ duyệt | | `Me` |
 | `POST /auth/recover` | token chờ duyệt | `{code}` | `Me` đã duyệt |
 | `POST /auth/password` | token | `{current, next}` | `{ok}` |
+| `POST /auth/recovery-codes` | token | `{password}` | `{recoveryCodes}`; mọi mã cũ hết tác dụng |
 | `GET /devices` | token | | `DeviceView[]`, gồm cả đã thu hồi |
 | `POST /devices/:id/approve` | token | `{signature}` | 204 |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
@@ -119,6 +120,7 @@ Tin đầu tiên trong 10 giây: `{"t":"auth","token":"...","role":"ui","v":1}`.
 | `{t:'session.open', sessionId, hostId}` (`sessionId` là UUID do bên điều khiển tạo) | `{t:'devices'}`: gọi lại `GET /devices` |
 | `{t:'signal', sessionId, body, sig}` | `{t:'signal', sessionId, from, body, sig}` |
 | `{t:'session.end', sessionId, reason}` | `{t:'session.ended', sessionId, reason}` |
+| `{t:'session.resume', sessionId}`: gửi cho mỗi phiên đang chạy, ngay sau khi nối lại | các tin đã lỡ, hoặc `session.ended` nếu phiên không còn |
 | | `{t:'error', code, sessionId?}`: `host_offline`, `same_device`, `device_pending`, `unsupported_version` |
 | | `{t:'signed-out'}`: thiết bị bị thu hồi |
 
@@ -130,6 +132,13 @@ Mã đóng: 4001 hết hạn hoặc chưa đăng nhập, 4003 thu hồi, 4008 g�
 2. Máy đích kiểm tra chữ ký và chuỗi tin cậy, hỏi người ngồi ở máy nếu cần, rồi gửi `{kind:'offer', sdp}`.
 3. Bên điều khiển kiểm tra chữ ký, trả `{kind:'answer', sdp}`.
 4. Hai bên trao đổi `{kind:'ice', candidate}`.
+
+**Khi không mở được WebSocket.** Safari thường từ chối `wss` với chứng chỉ tự ký dù người dùng đã chấp nhận trang, và vài proxy chặn WebSocket. Sau 2 lần hỏng liên tiếp, `@noidesk/core` tự dùng kênh HTTPS, `client.link` và các sự kiện không đổi:
+
+- `GET /api/v1/channel` với `Authorization: Bearer`: dòng `text/event-stream`, tin đầu là `{t:'channel', key}`, tiếp theo là đúng các tin của `/ws` (`ready`, `devices`, `signal`...). Chỉ dành cho bên điều khiển.
+- `POST /api/v1/channel` với `{key, messages: [...]}`: gửi tin lên theo thứ tự. Im lặng 45 giây thì máy chủ đóng kênh. Kênh đã đóng trả 404.
+
+**Đổi đường truyền.** Máy đích có thể gửi `offer` mới giữa phiên (ICE restart) với `n` tăng dần; trả `answer` kèm đúng `n` đó. Bên điều khiển gửi `{kind:'restart'}` để nhờ máy đích làm việc này, ví dụ khi vừa đổi mạng. Máy đích gửi `{t:'hb'}` mỗi 250 ms trên kênh `moves`; hơn 1 giây không thấy thì nên gửi `restart`. Rớt `/ws` thì máy chủ giữ phiên 45 giây chờ `session.resume`. `@noidesk/core` đã làm sẵn tất cả.
 
 Tin sai chữ ký, sai phiên hoặc lặp `seq` thì dừng phiên. Mất kênh `/ws` khi WebRTC đang chạy thì **không** dừng phiên.
 
@@ -156,7 +165,7 @@ Sự kiện nhập, mỗi tin một JSON. `n` là số nguyên tăng dần dùng
 | `{t:'x', n, s}` | gõ chuỗi Unicode, tối đa 1000 ký tự; dùng cho bàn phím ảo và bộ gõ |
 | `{t:'r', n}` | nhả mọi phím và nút; gửi khi app mất tiêu điểm hoặc xuống nền |
 
-`control`, từ máy đích: `{t:'info', name, platform, displays, active, clipboard, canInput}`, `{t:'clip', text}`. Từ bên điều khiển: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (tối đa 200.000 ký tự).
+`control`, từ máy đích: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy}` mỗi 2 giây. Từ bên điều khiển: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (tối đa 200.000 ký tự).
 
 ## 8. Đánh phiên bản
 
@@ -167,3 +176,13 @@ Sự kiện nhập, mỗi tin một JSON. `n` là số nguyên tăng dần dùng
 ## 9. Nhật ký thay đổi
 
 - v1: bản đầu.
+- v1, 24/12/2026, tương thích ngược, build lại `@noidesk/core` là có:
+  - `session.resume`, `payload.kind = 'restart'`, `n` trong `offer` và `answer`, nhịp `hb` trên kênh `moves`.
+  - `stats` và `locked` trên kênh `control`. `LinkStats` thêm `network` (`lan`, `internet`, `relay`), `latencyMs`, `receiveMs`, `encodeMs`, `hardware`, `limitedBy`, `loss`.
+  - `client.setServer(url, 'main' | 'alt')` và `identity.altServerUrl`: địa chỉ dự phòng. `client.probe()`: kiểm tra nhanh kênh tin khi app thức dậy hoặc trở lại từ nền.
+  - `POST /auth/recovery-codes`, `client.renewRecoveryCodes(password)`: tạo lại mã khôi phục.
+  - Máy chủ cho phép sẵn nguồn `capacitor://localhost` và `https://localhost`.
+  - Thiết bị vừa được duyệt nhận điều khiển được ngay, không phải nối lại.
+  - `GET /ice` có thể trả nhiều máy chủ TURN (coturn hoặc Cloudflare).
+  - Kênh tin dự phòng qua HTTPS (`/api/v1/channel`) khi không mở được WebSocket. Bản web phải build lại để có.
+  - Mật khẩu được đưa về Unicode NFC trước khi băm, nên cùng một chữ có dấu gõ trên máy nào cũng khớp. Lịch sử có thêm loại `password.reset`.

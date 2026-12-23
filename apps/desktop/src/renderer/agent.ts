@@ -8,12 +8,14 @@ interface Bridge {
   end(): Promise<void>;
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
+  locked(): Promise<boolean>;
   input(e: InputEvent[]): void;
   writeClipboard(t: string): void;
   state(s: { signedIn: boolean; link: string }): void;
   onStop(fn: () => void): void;
   onClip(fn: (t: string) => void): void;
   onPermissions(fn: () => void): void;
+  onResume(fn: () => void): void;
 }
 const native = (window as unknown as { host: Bridge }).host;
 
@@ -35,6 +37,7 @@ const bridge: HostBridge = {
   end: () => native.end(),
   input: (e) => native.input(e),
   canInput: () => native.canInput(),
+  locked: () => native.locked(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
 };
@@ -44,6 +47,7 @@ const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.pla
 native.onStop(() => agent.stop());
 native.onClip((t) => agent.pushClipboard(t));
 native.onPermissions(() => void agent.refreshInfo());
+native.onResume(() => client.probe());
 const report = () => native.state({ signedIn: !!client.identity, link: client.link });
 client.on('link', report);
 client.on('signedOut', report);

@@ -9,7 +9,7 @@ if (running.fingerprint) {
   console.log(`  Mã máy chủ (so với hộp thoại trong app): ${shortPrint(running.fingerprint)}`);
 }
 console.log(config.databaseUrl ? '  Dữ liệu: PostgreSQL' : `  Dữ liệu: PGlite trong ${config.dataDir}`);
-if (!config.turnUrls.length) console.log('  Chưa có TURN: hai máy khác mạng có thể không nối được với nhau.');
+if (!config.turnUrls.length && !config.cloudflareTurn) console.log('  Chưa có TURN: hai máy khác mạng có thể không nối được với nhau.');
 if (!config.signupCode) console.log('  Đăng ký: chỉ tài khoản đầu tiên. Đặt SIGNUP_CODE để mời thêm người.');
 
 let closing = false;

@@ -1,0 +1,37 @@
+# Máy chủ thuê có IP công khai: docker compose --env-file .env up -d --build
+services:
+  server:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://noidesk:${DB_PASSWORD:?}@db:5432/noidesk
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      STUN_URLS: stun:${DOMAIN:?}:3478
+      TURN_URLS: turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp
+      TURN_SECRET: ${TURN_SECRET:?}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    volumes: [server:/data]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: noidesk, POSTGRES_PASSWORD: '${DB_PASSWORD}', POSTGRES_DB: noidesk }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: [CMD, pg_isready, -U, noidesk], interval: 5s, retries: 20 }
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443']
+    command: caddy reverse-proxy --from ${DOMAIN} --to server:8787
+    volumes: [caddy:/data]
+  turn:
+    image: coturn/coturn:4
+    restart: unless-stopped
+    network_mode: host
+    command: >-
+      -n --listening-port=3478 --min-port=49160 --max-port=49400 --realm=${DOMAIN}
+      --use-auth-secret --static-auth-secret=${TURN_SECRET} --external-ip=${PUBLIC_IP:?}
+      --no-cli --no-tls --no-dtls --no-multicast-peers --stale-nonce=600
+      --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255
+      --denied-peer-ip=192.168.0.0-192.168.255.255 --denied-peer-ip=127.0.0.0-127.255.255.255 --denied-peer-ip=169.254.0.0-169.254.255.255
+volumes: { server: {}, db: {}, caddy: {} }

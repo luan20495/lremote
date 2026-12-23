@@ -11,12 +11,15 @@ const arg = (name: string, fallback: string) => process.argv.find((a) => a.start
 const viewer = process.argv.includes('--viewer');
 
 const server = new URL(arg('server', 'http://localhost:8787'));
-if (!viewer && !['localhost', '127.0.0.1'].includes(server.hostname)) {
+if (!viewer && !process.env['SIM_ANY'] && !['localhost', '127.0.0.1'].includes(server.hostname)) {
   console.error('Máy giả lập chỉ chạy với máy chủ trên localhost.');
   process.exit(1);
 }
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+// Giống app thật: hiện hình ngay, dùng IP thật trong mạng nội bộ.
+if (!process.env['SIM_NO_TUNE']) app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 if (process.getuid?.() === 0) app.commandLine.appendSwitch('no-sandbox');
 app.setPath('userData', arg('data', join(app.getPath('appData'), viewer ? 'noidesk-test-viewer' : 'noidesk-sim')));
 
@@ -30,7 +33,7 @@ void app.whenReady().then(() => {
   win.webContents.on('console-message', (e) => console.log(e.message));
   const q = new URLSearchParams({
     server: server.origin, email: arg('email', 'sim@noidesk.local'), password: arg('password', 'noidesk-sim-2026'),
-    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Máy giả lập'), platform: arg('platform', 'windows'),
+    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Máy giả lập'), platform: arg('platform', 'windows'), motion: arg('motion', '0'),
   });
   void win.loadURL(`app://noidesk/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
 });
