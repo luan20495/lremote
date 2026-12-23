@@ -1,4 +1,4 @@
-/** Chạy app từ mã nguồn. Tự thêm --no-sandbox khi là root trên máy Linux dùng để kiểm thử. */
+/** Runs the app from source. Adds --no-sandbox when root on a Linux test machine. */
 import { spawn } from 'node:child_process';
 import electron from 'electron';
 

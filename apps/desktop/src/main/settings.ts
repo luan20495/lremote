@@ -3,26 +3,26 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface Settings {
-  /** Cho các thiết bị khác điều khiển máy này. */
+  /** Let other devices control this machine. */
   hosting: boolean;
   /**
-   * 'direct': thiết bị đã duyệt và đúng chuỗi chữ ký vào thẳng. 'ask': hỏi từng phiên.
-   * Chưa có giá trị là máy cài từ bản 0.1.2 trở về trước: vẫn hỏi cho tới khi người ở máy chọn.
+   * 'direct': approved devices with a valid signature chain connect without asking. 'ask': ask every session.
+   * Unset on machines installed with 0.1.2 or earlier: they keep asking until someone at the machine chooses.
    */
   access?: 'direct' | 'ask';
   /**
-   * Chỉ dùng khi access là 'ask': thiết bị riêng được vào thẳng, id -> khoá công khai. Ghi cả khoá để
-   * máy chủ không thể gán id đó cho một thiết bị khác.
+   * Used only when access is 'ask': single devices that connect without asking, id -> public key. The key is
+   * recorded so the server cannot give that id to another device.
    */
   unattended: Record<string, string>;
   clipboard: boolean;
-  /** Đã qua màn hình thiết lập ban đầu. */
+  /** The first-run screens are done. */
   onboarded: boolean;
-  /** Chứng chỉ tự ký mà người dùng đã xác nhận: "host:port" -> vân tay SHA-256. */
+  /** Self-signed certificates the person has confirmed: "host:port" -> SHA-256 fingerprint. */
   pins: Record<string, string>;
-  /** Không cho máy ngủ khi đang cho phép điều khiển; màn hình vẫn được tắt. */
+  /** Keep the machine awake while control is allowed; the display may still turn off. */
   keepAwake: boolean;
-  /** Máy này đang làm máy chủ cho mạng nội bộ. */
+  /** This machine runs the server for the local network. */
   runServer: boolean;
 }
 
@@ -48,7 +48,7 @@ export function saveSettings(patch: Partial<Settings>): Settings {
   return cache;
 }
 
-/** Nhận từ giao diện: chỉ lấy đúng những khoá được phép, đúng kiểu. */
+/** From the interface: take only the allowed keys with the right types. */
 export function cleanPatch(v: unknown): Partial<Settings> {
   const p = (v ?? {}) as Record<string, unknown>;
   return {
@@ -60,5 +60,5 @@ export function cleanPatch(v: unknown): Partial<Settings> {
   };
 }
 
-/** Máy đang cho điều khiển mà chưa được báo về cách vào thẳng, có từ bản 0.1.3. */
+/** The machine allows control but has not been told about direct mode, new in 0.1.3. */
 export const accessUndecided = () => settings().onboarded && settings().hosting && !settings().access;

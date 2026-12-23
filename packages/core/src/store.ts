@@ -2,17 +2,17 @@ import type { Anchors } from '@noidesk/protocol';
 
 export interface Identity {
   serverUrl: string;
-  /** Địa chỉ khác của cùng máy chủ, ví dụ địa chỉ trong mạng nội bộ khi mất internet. */
+  /** Another address of the same server, for example the local one for when the internet is down. */
   altServerUrl?: string;
   accountId: string;
   email: string;
   deviceId: string;
-  /** CryptoKey không xuất ra được. IndexedDB lưu được nguyên đối tượng này. */
+  /** Non-extractable CryptoKey. IndexedDB can store the object as is. */
   privateKey: CryptoKey;
   publicKey: string;
-  /** Các khoá đã ghim trên máy này. Máy chủ không đổi được. */
+  /** Keys pinned on this machine. The server cannot change them. */
   anchors: Anchors;
-  /** Thiết bị máy này từng thấy bị thu hồi. */
+  /** Devices this machine has seen revoked. */
   revoked: string[];
 }
 
@@ -22,7 +22,7 @@ export interface IdentityStore {
   clear(): Promise<void>;
 }
 
-/** Dùng trong trình duyệt và Electron. */
+/** For browsers and Electron. */
 export class IndexedDbStore implements IdentityStore {
   constructor(private readonly name = 'noidesk') {}
 

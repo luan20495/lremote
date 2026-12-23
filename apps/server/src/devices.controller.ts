@@ -27,7 +27,7 @@ export class DeviceController {
   rename(@Who() who: Principal, @Param('id') id: string, @Body() b: { name?: unknown }) {
     return this.devices.rename(who.accountId, uuid(id), deviceName(b?.name));
   }
-  /** Từ chối, thu hồi, hoặc đăng xuất chính mình. Thiết bị chờ duyệt chỉ tự huỷ được yêu cầu của nó. */
+  /** Reject, revoke, or sign oneself out. A pending device can only cancel its own request. */
   @Delete('devices/:id')
   @AllowPending()
   @HttpCode(204)

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
+import { APP_NAME } from '@noidesk/protocol';
 import { generate } from 'selfsigned';
 import { AuthController, AuthGuard, AuthService, CONFIG, SECRET } from './auth.js';
 import { ChannelController } from './channel.controller.js';
@@ -23,19 +24,19 @@ export interface Running {
   url: string;
   port: number;
   fingerprint: string | null;
-  /** Việc chỉ người ngồi ở máy chủ được làm. */
+  /** Things only a person at the server machine may do. */
   emails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<void>;
   close(): Promise<void>;
 }
 
-/** 16 chữ số đầu của vân tay, đủ để so bằng mắt mà không ai làm giả nổi trong thực tế. */
+/** First 16 digits of the fingerprint: enough to compare by eye and, in practice, impossible to forge. */
 export const shortPrint = (fingerprint: string) => fingerprint.replaceAll(':', '').slice(0, 16).replace(/(.{4})(?=.)/g, '$1 ');
 
-/** Card mạng ảo của WSL, Docker, Hyper-V, máy ảo, VPN: máy khác trong nhà không tới được qua đó. */
+/** Virtual adapters of WSL, Docker, Hyper-V, virtual machines and VPNs: other machines cannot reach us through them. */
 const VIRTUAL = /vethernet|wsl|docker|hyper-v|virtual|vmware|vmnet|vbox|loopback|bluetooth|tailscale|zerotier|tap|tun|bridge|^br-|^veth|^virbr|^llw|^awdl/i;
 
-/** Địa chỉ để máy khác nhập, địa chỉ mạng thật đứng trước. Chỉ trả về card ảo khi không còn gì khác. */
+/** Addresses for other machines to enter, the real network first. Virtual adapters only when there is nothing else. */
 export function lanAddresses(nets = networkInterfaces()): string[] {
   const all = Object.entries(nets).flatMap(([name, list]) =>
     (list ?? []).filter((i) => !i.internal && i.family === 'IPv4' && !i.address.startsWith('169.254.')).map((i) => ({ name, ip: i.address })));
@@ -50,7 +51,7 @@ async function selfSigned(config: Config): Promise<{ key: string; cert: string }
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const names = [...new Set(['localhost', hostname(), ...config.tlsNames])];
   const ips = ['127.0.0.1', ...lanAddresses()];
-  const made = await generate([{ name: 'commonName', value: 'NoiDesk LAN' }], {
+  const made = await generate([{ name: 'commonName', value: `${APP_NAME} LAN` }], {
     keyType: 'ec', algorithm: 'sha256', notAfterDate: new Date(Date.now() + 800 * 86_400_000),
     extensions: [
       { name: 'basicConstraints', cA: false },
@@ -79,7 +80,7 @@ export async function start(config: Config): Promise<Running> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn'], bodyParser: false, ...(tls ? { httpsOptions: tls } : {}),
   });
-  // Tunnel hay Caddy chạy cùng máy thì đọc IP thật từ X-Forwarded-For; người ngoài tự khai thì không tin.
+  // A tunnel or Caddy on the same machine supplies the real IP in X-Forwarded-For; outsiders' own claims are not trusted.
   app.set('trust proxy', config.trustProxy ? 1 : 'loopback');
   app.disable('x-powered-by');
   app.use((_q: Request, r: Response, next: NextFunction) => {
@@ -88,11 +89,11 @@ export async function start(config: Config): Promise<Running> {
     r.setHeader('Referrer-Policy', 'no-referrer');
     r.setHeader('Content-Security-Policy',
       "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-    // Chứng chỉ tự ký thì không: HSTS làm trình duyệt không cho qua cảnh báo nữa.
+    // Not with a self-signed certificate: HSTS would stop browsers from letting people past the warning.
     if (config.trustProxy && !config.tls) r.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
-  // Không dùng cookie, nên CORS chỉ cần mở cho app máy tính và các địa chỉ được khai trước.
+  // There are no cookies, so CORS only has to open for the desktop app and the addresses configured in advance.
   app.enableCors({ origin: config.allowedOrigins, methods: ['GET', 'POST', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type'], maxAge: 600 });
   app.use('/api/v1/channel', express.json({ limit: '256kb' }));
   app.use('/api', express.json({ limit: '32kb' }));

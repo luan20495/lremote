@@ -1,16 +1,17 @@
+import { APP_NAME } from '@noidesk/protocol';
 import { lanAddresses, shortPrint, start } from './app.js';
 import { loadConfig } from './config.js';
 
 const config = loadConfig();
 const running = await start(config);
-console.log(`NoiDesk đang chạy: ${running.url}`);
+console.log(`${APP_NAME} is running: ${running.url}`);
 if (running.fingerprint) {
-  for (const ip of lanAddresses()) console.log(`  Trong mạng LAN:  https://${ip}:${running.port}`);
-  console.log(`  Mã máy chủ (so với hộp thoại trong app): ${shortPrint(running.fingerprint)}`);
+  for (const ip of lanAddresses()) console.log(`  On the LAN:  https://${ip}:${running.port}`);
+  console.log(`  Server code (compare with the dialog in the app): ${shortPrint(running.fingerprint)}`);
 }
-console.log(config.databaseUrl ? '  Dữ liệu: PostgreSQL' : `  Dữ liệu: PGlite trong ${config.dataDir}`);
-if (!config.turnUrls.length && !config.cloudflareTurn) console.log('  Chưa có TURN: hai máy khác mạng có thể không nối được với nhau.');
-if (!config.signupCode) console.log('  Đăng ký: chỉ tài khoản đầu tiên. Đặt SIGNUP_CODE để mời thêm người.');
+console.log(config.databaseUrl ? '  Data: PostgreSQL' : `  Data: PGlite in ${config.dataDir}`);
+if (!config.turnUrls.length && !config.cloudflareTurn) console.log('  No TURN: machines on different networks may fail to connect.');
+if (!config.signupCode) console.log('  Sign-up: first account only. Set SIGNUP_CODE to invite more people.');
 
 let closing = false;
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

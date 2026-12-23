@@ -1,4 +1,4 @@
-import { attachKeyboardMouse, IndexedDbStore, NoiDeskClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@noidesk/core';
+import { APP_NAME, attachKeyboardMouse, IndexedDbStore, NoiDeskClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@noidesk/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
@@ -7,7 +7,7 @@ const deviceId = new URLSearchParams(location.search).get('device')!;
 const client = new NoiDeskClient({ store: new IndexedDbStore() });
 const isMac = /Mac/.test(navigator.platform);
 
-/** Máy để chế độ vào thẳng thì trả lời ngay; lâu hơn là nó đang hỏi người ngồi ở đó. */
+/** A machine in direct mode answers at once; longer than that means it is asking the person there. */
 function Waiting() {
   const [long, setLong] = useState(false);
   useEffect(() => {
@@ -62,7 +62,7 @@ function Remote() {
   useEffect(() => {
     if (state.state !== 'connected' || !session || !info?.clipboard) return;
     stage.current?.focus();
-    // Bắt đầu từ nội dung hiện có, chỉ gửi thứ được chép sau khi đã nối.
+    // Start from the current content and send only what is copied after connecting.
     void desktop.readClipboard().then((t) => (lastClip.current = t));
     const send = async () => {
       const t = await desktop.readClipboard();
@@ -81,8 +81,9 @@ function Remote() {
       setFull(on);
     } else if (!on) await document.exitFullscreen().catch(() => undefined);
     else {
-      await document.documentElement.requestFullscreen();
-      // Toàn màn hình thì Alt+Tab, phím Windows... cũng đi sang máy kia.
+      await document.documentElement.requestFullscreen().catch(() => undefined);
+      if (!document.fullscreenElement) return;
+      // In full screen, Alt+Tab, the Windows key and so on go to the other machine too.
       await (navigator as unknown as { keyboard?: { lock(): Promise<void> } }).keyboard?.lock().catch(() => undefined);
     }
     stage.current?.focus();
@@ -92,19 +93,19 @@ function Remote() {
     document.addEventListener('fullscreenchange', change);
     return () => document.removeEventListener('fullscreenchange', change);
   }, []);
-  // Lối ra bằng phím, giữ lại ở máy này: Ctrl+Alt+Enter, trên Mac là Control+Option+Enter.
+  // The keyboard way out, kept on this machine: Ctrl+Alt+Enter, Control+Option+Enter on a Mac.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!e.ctrlKey || !e.altKey || e.code !== 'Enter') return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.type === 'keydown' && !e.repeat) void toggleFull(!full);
+      if (e.type === 'keydown' && !e.repeat) void toggleFull(isMac ? !full : !document.fullscreenElement);
     };
     addEventListener('keydown', key, true);
     addEventListener('keyup', key, true);
     return () => { removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); };
   }, [full, toggleFull]);
-  // Thanh công cụ ẩn đi, hiện khi giữ chuột ở mép trên. Phải dừng một nhịp vì menu của máy kia cũng nằm ở đó.
+  // The toolbar hides and returns when the pointer rests at the top edge. The pause matters: the other machine's menus are up there too.
   useEffect(() => {
     if (!full) return setBarShown(false);
     setBarShown(true);
@@ -131,7 +132,7 @@ function Remote() {
   const live = state.state === 'connected' || state.state === 'unstable';
   const send = (codes: string[]) => {
     if (!session) return;
-    // Nút bấm luôn gửi đúng phím của máy kia, không qua bước đổi Cmd và Ctrl.
+    // Buttons always send the other machine's real keys, without swapping Cmd and Ctrl.
     session.swapModifiers = false;
     session.combo(...codes);
     session.swapModifiers = swap;
@@ -156,7 +157,7 @@ function Remote() {
           stats.codec && `${stats.codec}${stats.hardware ? ' phần cứng' : stats.hardware === false ? ' phần mềm' : ''}`,
         ].filter(Boolean).join(' · ')}</span>
       </div>
-      {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho NoiDesk nên bạn chỉ xem được.</div>}
+      {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}
       {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
       {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>

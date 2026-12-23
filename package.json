@@ -2,7 +2,7 @@
   "name": "noidesk",
   "version": "0.1.0",
   "private": true,
-  "description": "Điều khiển máy tính từ xa: một tài khoản, mọi thiết bị",
+  "description": "Remote control for Mac and Windows: one account, every device",
   "workspaces": [
     "packages/*",
     "apps/*",
@@ -26,5 +26,9 @@
     "desktop": "npm start -w @noidesk/desktop --",
     "e2e:desktop": "node e2e/desktop.e2e.mjs",
     "bench:net": "node e2e/net/bench.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luan20495/lremote.git"
   }
 }

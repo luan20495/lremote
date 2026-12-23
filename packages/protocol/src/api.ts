@@ -1,4 +1,4 @@
-/** Kiểu dữ liệu dùng chung giữa máy chủ và các ứng dụng. */
+/** Data types shared by the server and the apps. */
 
 export type Platform = 'mac' | 'windows' | 'linux' | 'ios' | 'android' | 'web';
 export type DeviceStatus = 'pending' | 'approved' | 'revoked';
@@ -7,7 +7,7 @@ export interface DeviceView {
   id: string;
   name: string;
   platform: Platform;
-  /** Máy này có thể cho điều khiển (app cài trên Mac hoặc Windows). */
+  /** This machine can be controlled (the app installed on Mac or Windows). */
   canHost: boolean;
   publicKey: string;
   status: DeviceStatus;
@@ -15,9 +15,9 @@ export interface DeviceView {
   approvalSig: string | null;
   createdAt: string;
   lastSeenAt: string | null;
-  /** App đang mở và nối tới máy chủ. */
+  /** The app is open and connected to the server. */
   online: boolean;
-  /** Đang sẵn sàng nhận điều khiển. */
+  /** Ready to be controlled right now. */
   hosting: boolean;
 }
 
@@ -29,10 +29,10 @@ export interface Me {
 
 export interface AuthResult {
   token: string;
-  /** Mốc hết hạn, mili giây. */
+  /** Expiry time in milliseconds. */
   expiresAt: number;
   me: Me;
-  /** Chỉ có ở lần đăng ký tài khoản. Máy chủ không lưu bản rõ. */
+  /** Present only when the account is created. The server never stores the plain codes. */
   recoveryCodes?: string[];
 }
 
@@ -65,9 +65,9 @@ export type ClientMessage =
   | { t: 'session.open'; sessionId: string; hostId: string }
   | { t: 'signal'; sessionId: string; body: string; sig: string }
   | { t: 'session.end'; sessionId: string; reason: string }
-  /** Sau khi nối lại kênh tin: nhận lại phiên đang chạy. */
+  /** After the message link reconnects: take back a running session. */
   | { t: 'session.resume'; sessionId: string }
   | { t: 'ping' };
 
-/** Tăng khi đổi gì đó làm bản cũ không nói chuyện được với bản mới. Xem docs/HOP-DONG.md. */
+/** Bump when a change stops an old version from talking to a new one. See docs/PROTOCOL.md. */
 export const PROTOCOL_VERSION = 1;

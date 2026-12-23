@@ -2,7 +2,7 @@ import { KEYS } from '@noidesk/core';
 import koffi from 'koffi';
 import type { Backend, Button } from './types.js';
 
-const INPUT_SIZE = 40; // sizeof(INPUT) trên Windows 64-bit, cả x64 lẫn arm64.
+const INPUT_SIZE = 40; // sizeof(INPUT) on 64-bit Windows, both x64 and arm64.
 const MOUSE = 0;
 const KEYBOARD = 1;
 const MOVE = 0x0001, WHEEL = 0x0800, HWHEEL = 0x1000, VIRTUALDESK = 0x4000, ABSOLUTE = 0x8000;
@@ -10,8 +10,8 @@ const BUTTONS: Record<Button, [number, number]> = { 0: [0x0002, 0x0004], 1: [0x0
 const EXTENDED = 0x0001, KEYUP = 0x0002, UNICODE = 0x0004, SCANCODE = 0x0008;
 
 /*
- * struct INPUT { DWORD type; (4 byte đệm) union { MOUSEINPUT; KEYBDINPUT; } }
- * Ghi thẳng từng byte để bố cục luôn rõ ràng và kiểm thử được trên mọi hệ điều hành.
+ * struct INPUT { DWORD type; (4 bytes of padding) union { MOUSEINPUT; KEYBDINPUT; } }
+ * Written byte by byte so the layout is explicit and can be tested on any system.
  */
 export function mouseInput(dx: number, dy: number, data: number, flags: number): Buffer {
   const b = Buffer.alloc(INPUT_SIZE);
@@ -46,7 +46,7 @@ export function textInputs(s: string): Buffer[] {
       out.push(codeInput(code, true)!, codeInput(code, false)!);
       continue;
     }
-    // Ký tự ngoài BMP như emoji gửi thành hai nửa UTF-16.
+    // Characters outside the BMP, such as emoji, go out as two UTF-16 halves.
     const units = [...Array(ch.length).keys()].map((i) => ch.charCodeAt(i));
     for (const u of units) out.push(keyInput(u, UNICODE));
     for (const u of units) out.push(keyInput(u, UNICODE | KEYUP));
@@ -54,7 +54,7 @@ export function textInputs(s: string): Buffer[] {
   return out;
 }
 
-/** Pixel vật lý trên toàn vùng màn hình -> 0..65535 như SendInput cần, làm tròn để về đúng pixel đó. */
+/** Physical pixel on the whole desktop -> the 0..65535 that SendInput needs, rounded to land on that very pixel. */
 export function toAbsolute(p: number, origin: number, size: number): number {
   return Math.ceil(((p - origin) * 65536) / size);
 }
@@ -79,12 +79,12 @@ export function createWinBackend(): Backend {
       send(mouseInput(...absolute(x, y), 0, at));
     },
     button(b, down, x, y) {
-      // SendInput bấm nút vật lý, nên phải đảo lại nếu người dùng đã đổi vai trò hai nút.
+      // SendInput presses the physical button, so swap it back if the person switched the two buttons.
       const real = b !== 1 && GetSystemMetrics(23) ? ((2 - b) as Button) : b;
       send(mouseInput(...absolute(x, y), 0, at), mouseInput(0, 0, 0, BUTTONS[real][down ? 0 : 1]));
     },
     wheel(dx, dy) {
-      // Trình duyệt báo khoảng 100 pixel cho một nấc; Windows tính một nấc là 120.
+      // Browsers report about 100 pixels per notch; Windows counts a notch as 120.
       restX += dx * 1.2;
       restY -= dy * 1.2;
       const [x, y] = [Math.trunc(restX), Math.trunc(restY)];

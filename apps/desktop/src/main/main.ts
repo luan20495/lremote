@@ -1,8 +1,8 @@
-import type { InputEvent } from '@noidesk/core';
+import { APP_NAME, type InputEvent } from '@noidesk/core';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { askServer, localServer, serverConfigFile, startLocalServer, stopLocalServer } from './local-server.js';
@@ -10,12 +10,14 @@ import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-// Bảo máy nhận hiện hình ngay khi giải mã xong, không giữ đệm cho mượt như khi xem phim.
+// Tell receivers to show frames as soon as they are decoded, without the smoothing buffer used for films.
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
-// Dùng IP thật trong mạng nội bộ thay vì tên .local, để nối thẳng được cả khi router chặn mDNS.
-// CalculateNativeWinOcclusion: Windows không được ngừng vẽ cửa sổ vì tưởng nó bị che.
+// Use real local IPs instead of .local names, so direct links work even when the router blocks mDNS.
+// CalculateNativeWinOcclusion: Windows must not stop drawing a window because it seems covered.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
-app.setName('NoiDesk');
+app.setName(APP_NAME);
+// The data folder keeps its first name, so renaming the app loses no account, device key or setting.
+app.setPath('userData', join(app.getPath('appData'), 'NoiDesk'));
 app.setAppUserModelId('com.noidesk.app');
 
 const testData = process.argv.find((a) => a.startsWith('--data='))?.slice(7);
@@ -25,14 +27,14 @@ let ui: BrowserWindow | null = null;
 let agent: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
-/** Trạng thái phần nhận điều khiển, do cửa sổ agent báo lên. */
+/** State of the receiving side, reported by the agent window. */
 let agentState: { signedIn: boolean; link: string } = { signedIn: false, link: 'offline' };
 const remotes = new Set<BrowserWindow>();
-/** Chứng chỉ vừa bị từ chối, chờ người dùng so vân tay. */
+/** Certificates just rejected, waiting for the person to compare fingerprints. */
 const rejected = new Map<string, string>();
 
 const stopSession = () => {
-  // Cắt chuột và phím ngay tại đây, không đợi cửa sổ agent trả lời.
+  // Cut mouse and keyboard right here, without waiting for the agent window to answer.
   host.end();
   agent?.webContents.send('host:stop');
 };
@@ -48,7 +50,7 @@ const host = new HostControl({
 const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), autostart: app.getLoginItemSettings().openAtLogin });
 const broadcast = () => ui?.webContents.send('status', status());
 
-// --- Cửa sổ ---
+// --- Windows ---
 
 function guard(win: BrowserWindow): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -64,13 +66,13 @@ function showUi(): void {
     return;
   }
   ui = new BrowserWindow({
-    width: 980, height: 700, minWidth: 720, minHeight: 520, title: 'NoiDesk', backgroundColor: '#101418', show: false,
+    width: 980, height: 700, minWidth: 720, minHeight: 520, title: APP_NAME, backgroundColor: '#101418', show: false,
     webPreferences: { preload: preload('ui'), sandbox: true, contextIsolation: true },
   });
   guard(ui);
   ui.once('ready-to-show', () => ui?.show());
   ui.on('close', (e) => {
-    // Đang cho điều khiển thì đóng cửa sổ chỉ thu xuống khay; biểu tượng khay luôn còn đó.
+    // While control is allowed, closing the window only hides it; the tray icon always stays.
     if (!quitting && ((settings().hosting && agentState.signedIn) || localServer())) {
       e.preventDefault();
       ui?.hide();
@@ -89,7 +91,7 @@ function startAgent(): void {
     show: false, webPreferences: { preload: preload('agent'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   }));
   guard(win);
-  // Phần nhận điều khiển mà hỏng thì nhả hết phím và tắt dấu hiệu, rồi chạy lại.
+  // If the receiving side crashes, release every key, turn the sign off and start it again.
   win.webContents.on('render-process-gone', () => {
     host.end();
     if (!quitting) setTimeout(startAgent, 1000);
@@ -104,7 +106,7 @@ function openRemote(deviceId: string, name: string): void {
     webPreferences: { preload: preload('ui'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   guard(win);
-  // Để Cmd+W, Ctrl+R... đi sang máy kia thay vì chạy ở đây.
+  // Let Cmd+W, Ctrl+R and the like go to the other machine instead of acting here.
   win.webContents.setIgnoreMenuShortcuts(true);
   win.setMenuBarVisibility(false);
   remotes.add(win);
@@ -120,17 +122,17 @@ function updateTray(): void {
   const img = nativeImage.createFromPath(join(DIST, by ? 'tray-active.png' : mac ? 'trayTemplate.png' : 'tray.png'));
   if (mac && !by) img.setTemplateImage(true);
   tray.setImage(img);
-  tray.setToolTip(by ? `NoiDesk: ${by} đang điều khiển máy này` : 'NoiDesk');
+  tray.setToolTip(by ? `${APP_NAME}: ${by} đang điều khiển máy này` : APP_NAME);
   tray.setContextMenu(Menu.buildFromTemplate([
     ...(by ? [{ label: `${by} đang điều khiển máy này`, enabled: false }, { label: 'Ngắt điều khiển', click: stopSession }, { type: 'separator' as const }] : []),
-    { label: 'Mở NoiDesk', click: showUi },
+    { label: `Mở ${APP_NAME}`, click: showUi },
     { label: 'Cho phép điều khiển máy này', type: 'checkbox', checked: settings().hosting, click: (i) => setHosting(i.checked) },
     { type: 'separator' },
     { label: 'Thoát', click: () => app.quit() },
   ]));
 }
 
-/** Máy ngủ thì không ai vào được, nên cho người dùng chọn giữ máy thức. */
+/** Nobody can connect to a sleeping machine, so the person can choose to keep it awake. */
 let awake: number | null = null;
 function applyAwake(): void {
   const want = settings().hosting && settings().keepAwake;
@@ -150,13 +152,13 @@ function setHosting(on: boolean): void {
   updateTray();
 }
 
-// --- Lệnh từ giao diện. Mỗi nhóm chỉ nhận từ đúng cửa sổ của nó. ---
+// --- Commands from the interface. Each group is accepted only from its own window. ---
 
 const fromUi = (w: WebContents) => w === ui?.webContents || [...remotes].some((r) => r.webContents === w);
 const fromAgent = (w: WebContents) => w === agent?.webContents;
 function handle(who: (w: WebContents) => boolean, channel: string, fn: (...args: any[]) => unknown): void {
   ipcMain.handle(channel, (e, ...args) => {
-    if (!who(e.sender) || !e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('không được phép');
+    if (!who(e.sender) || !e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('not allowed');
     return fn(...args);
   });
 }
@@ -179,11 +181,17 @@ handle(fromUi, 'app:settings', (p: unknown) => {
   broadcast();
   return status();
 });
+/** The program was NoiDesk.exe before 0.1.3. Point its start-with-Windows entry at the current file name. */
+function fixAutostart(): void {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const old = { path: join(dirname(process.execPath), 'NoiDesk.exe'), args: ['--hidden'] };
+  if (app.getLoginItemSettings(old).openAtLogin) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+}
 handle(fromUi, 'app:autostart', (on: unknown) => {
   app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] });
   return status();
 });
-/** Chỉ bật được khi máy không bị điều khiển, để một phiên từ xa không tự cấp cho nó quyền vào thẳng. */
+/** Can only be turned on while nobody controls the machine, so a remote session cannot grant itself direct access. */
 handle(fromUi, 'app:unattended', (id: unknown, publicKey: unknown) => {
   if (typeof id !== 'string' || (publicKey !== null && typeof publicKey !== 'string')) return status();
   const next = { ...settings().unattended };
@@ -201,7 +209,7 @@ handle(fromUi, 'app:start-server', async () => {
 handle(fromUi, 'app:server-config', () => shell.openPath(serverConfigFile()));
 handle(fromUi, 'app:stop-server', () => stopLocalServer());
 handle(fromUi, 'app:server-emails', () => askServer({ do: 'emails' }));
-/** Đặt lại mật khẩu không cần mật khẩu cũ, nên phải có người ngồi ngay ở máy chủ. */
+/** Resetting a password needs no old password, so someone must be at the server machine itself. */
 handle(fromUi, 'app:reset-password', async (email: unknown, next: unknown) => {
   if (!ui || typeof email !== 'string' || typeof next !== 'string') return false;
   if (host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
@@ -214,8 +222,8 @@ handle(fromUi, 'app:reset-password', async (email: unknown, next: unknown) => {
   return true;
 });
 /**
- * Toàn màn hình trên Mac dùng kiểu đơn giản: không tạo Space riêng, và Esc vẫn đi sang máy kia.
- * Trả về chiều cao thanh menu, vì khi chuột chạm mép trên thì macOS hiện nó đè lên cửa sổ.
+ * Full screen on a Mac uses the simple kind: no separate Space, and Esc still goes to the other machine.
+ * Returns the menu bar height, because macOS shows it over the window when the pointer touches the top edge.
  */
 ipcMain.handle('app:mac-fullscreen', (e, on: unknown) => {
   const win = [...remotes].find((r) => r.webContents === e.sender);
@@ -259,7 +267,7 @@ listen(fromAgent, 'host:state', (s: typeof agentState) => {
 });
 listen((w) => host.ownsBanner(w), 'prompt:stop', stopSession);
 
-// --- Khởi động ---
+// --- Start-up ---
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -281,7 +289,7 @@ else {
         agent?.webContents.send('host:permissions');
       });
     }
-    // Thức dậy sau khi ngủ: kênh cũ đã chết, mở lại ngay thay vì chờ.
+    // Awake after sleep: the old link is dead, so reopen it at once instead of waiting.
     powerMonitor.on('resume', () => agent?.webContents.send('host:resume'));
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
@@ -291,12 +299,13 @@ else {
     });
     const ses = session.defaultSession;
     ses.webRequest.onHeadersReceived({ urls: [`${ORIGIN}/*`] }, (d, cb) => cb({ responseHeaders: { ...d.responseHeaders, 'Content-Security-Policy': [CSP] } }));
-    // Chỉ cửa sổ agent được quay màn hình; chỉ cửa sổ xem được khoá phím và toàn màn hình.
+    // Only the agent window may capture the screen; only the viewing windows may lock keys and go full screen.
     const allow = (w: WebContents | null, p: string) =>
       !!w && ((fromAgent(w) && ['media', 'display-capture'].includes(p)) || (fromUi(w) && ['fullscreen', 'keyboardLock', 'pointerLock'].includes(p)));
     ses.setPermissionRequestHandler((w, p, cb) => cb(allow(w, p)));
     ses.setPermissionCheckHandler((w, p) => allow(w, p));
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+    fixAutostart();
     tray = new Tray(nativeImage.createFromPath(join(DIST, 'tray.png')));
     tray.on('double-click', showUi);
     updateTray();
@@ -304,7 +313,7 @@ else {
     void up.then(startAgent);
     if (accessUndecided()) showUi();
     else if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
-    // macOS không báo khi người dùng đổi quyền trong Cài đặt hệ thống.
+    // macOS does not tell us when permissions change in System Settings.
     let last = JSON.stringify(permissions());
     setInterval(() => {
       const now = JSON.stringify(permissions());
@@ -317,7 +326,7 @@ else {
 }
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; base-uri 'none'; frame-ancestors 'none'";
-/** Chứng chỉ mà hệ thống không tin: chỉ cho qua khi đúng vân tay người dùng đã xác nhận cho máy chủ đó. */
+/** Certificates the system does not trust pass only if their fingerprint is the one the person confirmed for that server. */
 app.on('certificate-error', (e, _w, url, _error, cert, cb) => {
   e.preventDefault();
   const { hostname } = new URL(url);

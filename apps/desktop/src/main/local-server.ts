@@ -1,3 +1,4 @@
+import { APP_NAME } from '@noidesk/core';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,13 +18,13 @@ export const localServer = () => running;
 
 const KEYS = ['STUN_URLS', 'TURN_URLS', 'TURN_SECRET', 'CF_TURN_KEY_ID', 'CF_TURN_API_TOKEN', 'SIGNUP_CODE', 'ALLOWED_ORIGINS'];
 
-/** Tệp cấu hình cho máy chủ nhúng, tạo sẵn mẫu nếu chưa có. */
+/** Config file of the embedded server; a template is created if it does not exist. */
 export function serverConfigFile(): string {
   const file = join(app.getPath('userData'), 'server.env.txt');
   if (!existsSync(file)) {
     mkdirSync(app.getPath('userData'), { recursive: true });
-    writeFileSync(file, `# Cấu hình máy chủ NoiDesk trên máy này. Bỏ dấu # ở đầu dòng để dùng, rồi mở lại app.
-# Để đi qua internet cần STUN, và TURN khi hai mạng không nối thẳng được. Xem CAI-DAT.md.
+    writeFileSync(file, `# Cấu hình máy chủ ${APP_NAME} trên máy này. Bỏ dấu # ở đầu dòng để dùng, rồi mở lại app.
+# Để đi qua internet cần STUN, và TURN khi hai mạng không nối thẳng được. Xem INSTALL.md.
 # STUN_URLS=stun:stun.cloudflare.com:3478
 # CF_TURN_KEY_ID=
 # CF_TURN_API_TOKEN=
@@ -42,25 +43,25 @@ function serverConfig(): Record<string, string> {
       if (m && m[2] && KEYS.includes(m[1]!)) out[m[1]!] = m[2];
     }
   } catch {
-    // Chưa có tệp cấu hình.
+    // No config file yet.
   }
   return out;
 }
 
-/** Chạy máy chủ ngay trong app, chỉ để dùng trong mạng nội bộ. Dữ liệu nằm trong thư mục của app. */
+/** Runs the server inside the app, for the local network only. Its data lives in the app's folder. */
 export function startLocalServer(changed: () => void): Promise<LocalServer> {
   if (running) return Promise.resolve(running);
   return new Promise((resolve, reject) => {
     const web = join(DIST, 'web');
     const p = (proc = utilityProcess.fork(join(DIST, 'server.mjs'), [], {
-      serviceName: 'NoiDesk Server', stdio: 'pipe',
+      serviceName: `${APP_NAME} Server`, stdio: 'pipe',
       env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['NOIDESK_LOCAL_PORT'] ?? '8787', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
     }));
     p.stderr?.on('data', (d: Buffer) => console.error('server:', d.toString().trim()));
     p.once('message', (m: { ok: boolean; error?: string } & LocalServer) => {
       if (!m.ok) return reject(new Error(m.error));
       running = { port: m.port, fingerprint: m.fingerprint, code: m.code, addresses: m.addresses };
-      // Máy chủ là của chính app này, nên ghim luôn chứng chỉ của nó.
+      // The server belongs to this very app, so pin its certificate straight away.
       saveSettings({ runServer: true, pins: { ...settings().pins, [`localhost:${m.port}`]: m.fingerprint } });
       changed();
       resolve(running);
@@ -79,7 +80,7 @@ export function stopLocalServer(): void {
   proc?.postMessage({ do: 'stop' });
 }
 
-/** Hỏi thẳng tiến trình máy chủ, không qua mạng: chỉ người dùng máy này làm được. */
+/** Talks to the server process directly, not over the network: only someone at this machine can. */
 let asked = 0;
 export function askServer(what: { do: 'emails' } | { do: 'reset-password'; email: string; next: string }): Promise<unknown> {
   const p = proc;

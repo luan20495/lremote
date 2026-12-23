@@ -25,7 +25,7 @@ const bridge: HostBridge = {
   },
   async capture(displayId, fps) {
     const d = (await native.displays()).find((x) => x.id === displayId);
-    if (!d) throw new Error('Không quay được màn hình');
+    if (!d) throw new Error('cannot capture the display');
     return navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: d.sourceId, maxFrameRate: fps, maxWidth: 7680, maxHeight: 4320 } } as MediaTrackConstraints,
@@ -59,7 +59,7 @@ async function boot(): Promise<void> {
     report();
   } catch (e) {
     report();
-    // Mất mạng lúc mở máy: thử lại cho tới khi được.
+    // Offline at start-up: keep trying until it works.
     if (client.identity) setTimeout(() => void boot(), 5000);
     else console.warn(e);
   }

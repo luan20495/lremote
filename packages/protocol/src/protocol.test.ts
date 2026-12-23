@@ -13,12 +13,12 @@ const cert = async (d: Dev, by: Dev | null): Promise<DeviceCert> => ({
   approvalSig: by ? await sign(by.key.privateKey, approvalMessage(ACC, d.id, d.key.publicKey)) : null,
 });
 
-test('khoá riêng không xuất ra được', async () => {
+test('the private key cannot be exported', async () => {
   const { privateKey } = await generateDeviceKey();
   await assert.rejects(crypto.subtle.exportKey('pkcs8', privateKey));
 });
 
-test('chữ ký hỏng hoặc khoá rác trả về false, không ném lỗi', async () => {
+test('a broken signature or junk key returns false instead of throwing', async () => {
   const a = await generateDeviceKey();
   const s = await sign(a.privateKey, 'x');
   assert.equal(await verify(a.publicKey, 'x', s), true);
@@ -27,14 +27,14 @@ test('chữ ký hỏng hoặc khoá rác trả về false, không ném lỗi', a
   assert.equal(await verify(a.publicKey, 'x', '***'), false);
 });
 
-test('mã so khớp ổn định và khác nhau giữa hai khoá', async () => {
+test('the comparison code is stable and differs between keys', async () => {
   const [a, b] = [await generateDeviceKey(), await generateDeviceKey()];
   assert.match(await deviceCode(a.publicKey), /^[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/);
   assert.equal(await deviceCode(a.publicKey), await deviceCode(a.publicKey));
   assert.notEqual(await deviceCode(a.publicKey), await deviceCode(b.publicKey));
 });
 
-test('chuỗi tin cậy: thiết bị được duyệt nhiều tầng thì tin', async () => {
+test('trust chain: a device approved through several levels is trusted', async () => {
   const [a, b, c] = [await dev('a'), await dev('b'), await dev('c')];
   const certs = [await cert(a, null), await cert(b, a), await cert(c, b)];
   const root = { a: a.key.publicKey };
@@ -43,48 +43,48 @@ test('chuỗi tin cậy: thiết bị được duyệt nhiều tầng thì tin',
   assert.equal((await findRoot(ACC, 'c', certs))?.id, 'a');
 });
 
-test('chuỗi tin cậy: máy chủ bị chiếm không chèn được thiết bị lạ', async () => {
+test('trust chain: a compromised server cannot insert a strange device', async () => {
   const [a, b, evil] = [await dev('a'), await dev('b'), await dev('evil')];
   const real = [await cert(a, null), await cert(b, a)];
   const root = { a: a.key.publicKey };
-  // Không có chữ ký.
+  // No signature.
   assert.equal(await isTrusted(ACC, 'evil', [...real, await cert(evil, null)], root), false);
-  // Tự ký rồi khai là do a duyệt.
+  // Signs itself, then claims that a approved it.
   const forged: DeviceCert = { ...(await cert(evil, evil)), approvedBy: 'a' };
   assert.equal(await isTrusted(ACC, 'evil', [...real, forged], root), false);
-  // Tráo khoá của b đã được duyệt.
+  // Swaps the key of b, which was approved.
   const swapped = real.map((c) => (c.id === 'b' ? { ...c, publicKey: evil.key.publicKey } : c));
   assert.equal(await isTrusted(ACC, 'b', swapped, root), false);
-  // Tráo khoá của chính thiết bị gốc đã ghim.
+  // Swaps the key of the pinned root device itself.
   const swappedRoot = [{ ...real[0]!, publicKey: evil.key.publicKey }, await cert(b, evil)];
   assert.equal(await isTrusted(ACC, 'b', swappedRoot, root), false);
-  // Vòng lặp duyệt lẫn nhau.
+  // Two devices approving each other in a loop.
   const loop = [{ ...(await cert(b, evil)) }, { ...(await cert(evil, b)) }];
   assert.equal(await isTrusted(ACC, 'b', loop, root), false);
-  // Chữ ký của tài khoản khác.
+  // A signature that belongs to another account.
   assert.equal(await isTrusted('khac', 'b', real, root), false);
 });
 
-test('thiết bị bị thu hồi thì không tin nữa', async () => {
+test('a revoked device is no longer trusted', async () => {
   const [a, b] = [await dev('a'), await dev('b')];
   const certs = [await cert(a, null), await cert(b, a)];
   assert.equal(await isTrusted(ACC, 'b', certs, { a: a.key.publicKey }, new Set(['b'])), false);
 });
 
-test('tin bắt tay: sửa nội dung, phát lại, sai phiên, sai người nhận đều bị từ chối', async () => {
+test('handshake: altered, replayed, wrong-session and wrong-recipient messages are rejected', async () => {
   const [a, b] = [await generateDeviceKey(), await generateDeviceKey()];
   const m = await new SignalSigner(a.privateKey, 's1', 'a', 'b').seal({ kind: 'offer', sdp: 'fingerprint:AA' });
   const v = () => new SignalVerifier(a.publicKey, 's1', 'a', 'b');
   const ok = v();
   assert.deepEqual(await ok.open(m.body, m.sig), { kind: 'offer', sdp: 'fingerprint:AA' });
-  await assert.rejects(ok.open(m.body, m.sig), /phát lại/);
-  await assert.rejects(v().open(m.body.replace('AA', 'BB'), m.sig), /Chữ ký/);
-  await assert.rejects(new SignalVerifier(b.publicKey, 's1', 'a', 'b').open(m.body, m.sig), /Chữ ký/);
-  await assert.rejects(new SignalVerifier(a.publicKey, 's2', 'a', 'b').open(m.body, m.sig), /không thuộc/);
-  await assert.rejects(new SignalVerifier(a.publicKey, 's1', 'a', 'c').open(m.body, m.sig), /không thuộc/);
+  await assert.rejects(ok.open(m.body, m.sig), /replayed/);
+  await assert.rejects(v().open(m.body.replace('AA', 'BB'), m.sig), /bad handshake signature/);
+  await assert.rejects(new SignalVerifier(b.publicKey, 's1', 'a', 'b').open(m.body, m.sig), /bad handshake signature/);
+  await assert.rejects(new SignalVerifier(a.publicKey, 's2', 'a', 'b').open(m.body, m.sig), /does not belong/);
+  await assert.rejects(new SignalVerifier(a.publicKey, 's1', 'a', 'c').open(m.body, m.sig), /does not belong/);
 });
 
-test('parseInput nhận sự kiện đúng và chặn dữ liệu xấu', () => {
+test('parseInput accepts valid events and blocks bad data', () => {
   const p = (v: unknown) => parseInput(JSON.stringify(v));
   assert.deepEqual(p({ t: 'm', n: 1, x: 0.5, y: 1 }), { t: 'm', n: 1, x: 0.5, y: 1 });
   assert.deepEqual(p({ t: 'k', n: 2, c: 'KeyA', d: true, extra: 1 }), { t: 'k', n: 2, c: 'KeyA', d: true });
@@ -97,14 +97,14 @@ test('parseInput nhận sự kiện đúng và chặn dữ liệu xấu', () => 
   assert.equal(parseInput(new ArrayBuffer(4)), null);
 });
 
-test('bảng phím không có mã trùng trong từng hệ điều hành', () => {
+test('the key table has no duplicate codes within a system', () => {
   for (const os of ['mac', 'win', 'x11'] as const) {
     const codes = Object.values(KEYS).map((v) => v[os]);
     assert.equal(new Set(codes).size, codes.length, os);
   }
 });
 
-test('đổi Cmd và Ctrl giữa Mac và Windows', () => {
+test('swaps Cmd and Ctrl between Mac and Windows', () => {
   assert.equal(remapModifier('MetaLeft', true, false), 'ControlLeft');
   assert.equal(remapModifier('ControlLeft', false, true), 'MetaLeft');
   assert.equal(remapModifier('ControlLeft', false, false), 'ControlLeft');
@@ -117,16 +117,16 @@ test('parseViewerControl', () => {
   assert.equal(parseViewerControl(JSON.stringify({ t: 'clip', text: 'a'.repeat(200_001) })), null);
 });
 
-test('mật khẩu mới: từ 6 ký tự, chặn loại ai cũng đoán', () => {
+test('new passwords: 6 characters or more, easy guesses refused', () => {
   for (const bad of ['', 'ab12x', '123456', '654321', '1234567890', '111111', 'ababab', 'Password', 'qwerty', 'MatKhau123', 'abcdef', 'x'.repeat(201)]) assert.ok(passwordProblem(bad), bad);
-  for (const ok of ['meo9ka', 'Xe-hoi', '204961', 'bánhmì', 'mat khau rat dai']) assert.equal(passwordProblem(ok), null, ok);
+  for (const ok of ['cat9ka', 'Cab-in', '204961', 'bánhmì', 'a rather long one']) assert.equal(passwordProblem(ok), null, ok);
 });
 
-test('phím tắt đưa thành nút đều gửi được', () => {
+test('every shortcut button can be sent', () => {
   for (const os of ['mac', 'windows'] as const) for (const s of SHORTCUTS[os]) for (const c of s.codes) assert.ok(KEYS[c], `${os} ${s.label} ${c}`);
 });
 
-test('đổi ứng dụng giữa hai hệ: Alt+Tab thành ⌘Tab và ngược lại', () => {
+test('switching apps across systems: Alt+Tab becomes Cmd+Tab and back', () => {
   const run = (viewerIsMac: boolean, hostIsMac: boolean, keys: string) => {
     const m = new KeyMapper();
     return keys.split(' ').flatMap((k) => m.map(k.slice(1), k[0] === '+', viewerIsMac, hostIsMac)).map((k) => (k.down ? '+' : '-') + k.code).join(' ');

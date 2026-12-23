@@ -10,14 +10,14 @@ export type QualityMode = 'auto' | 'sharp' | 'smooth';
 
 export const MAX_CLIPBOARD = 200_000;
 
-/** Máy bị điều khiển -> máy điều khiển, kênh `control`. */
+/** Controlled machine -> controlling machine, `control` channel. */
 export type HostControl =
-  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** Máy đang ở màn hình khoá. */ locked?: boolean }
+  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** The machine is at its lock screen. */ locked?: boolean }
   | { t: 'clip'; text: string }
-  /** Gửi mỗi 2 giây. `encodeMs` là thời gian nén trung bình một hình. */
+  /** Sent every 2 seconds. `encodeMs` is the average time to encode one frame. */
   | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };
 
-/** Máy điều khiển -> máy bị điều khiển, kênh `control`. */
+/** Controlling machine -> controlled machine, `control` channel. */
 export type ViewerControl =
   | { t: 'display'; id: string }
   | { t: 'quality'; mode: QualityMode }

@@ -5,8 +5,8 @@ const get = (k: string) => q.get(k) ?? '';
 const log = (kind: string, data?: unknown) => console.log(`SIM ${kind}${data === undefined ? '' : ` ${JSON.stringify(data)}`}`);
 
 const DISPLAYS: DisplayInfo[] = [
-  { id: 'sim-1', label: 'Màn hình 1', width: 1280, height: 720, primary: true },
-  { id: 'sim-2', label: 'Màn hình 2', width: 1920, height: 1080, primary: false },
+  { id: 'sim-1', label: 'Display 1', width: 1280, height: 720, primary: true },
+  { id: 'sim-2', label: 'Display 2', width: 1920, height: 1080, primary: false },
 ];
 const COLORS: Record<string, string> = { 'sim-1': '#1d4ed8', 'sim-2': '#15803d' };
 
@@ -32,14 +32,14 @@ function draw(): void {
   g.fillText(`${get('name')} · ${shown.label} · ${w}×${h}`, 40, 60);
   g.font = '22px system-ui';
   const lines = [
-    controlled ? `Đang được điều khiển bởi ${controlled}` : 'Không có phiên nào',
-    `Đã gõ: ${text.slice(-60)}`, `Bấm: ${clicks}   Cuộn: ${Math.round(scroll)}`,
-    `Phím đang giữ: ${[...keys].join(' ')}   Nút đang giữ: ${[...buttons].join(' ')}`,
-    `Clipboard: ${clip.slice(0, 60)}`, `Đồng hồ: ${Date.now() % 100_000}`,
+    controlled ? `Controlled by ${controlled}` : 'No session',
+    `Typed: ${text.slice(-60)}`, `Clicks: ${clicks}   Scroll: ${Math.round(scroll)}`,
+    `Held keys: ${[...keys].join(' ')}   Held buttons: ${[...buttons].join(' ')}`,
+    `Clipboard: ${clip.slice(0, 60)}`, `Clock: ${Date.now() % 100_000}`,
   ];
   lines.forEach((l, i) => g.fillText(l, 40, 130 + i * 44));
   if (get('motion') === '1') {
-    // Giống cuộn một trang nhiều chữ: loại hình khó nén nhất khi làm việc hằng ngày.
+    // Like scrolling a page full of text, the hardest everyday content to compress.
     g.font = '15px monospace';
     const top = Math.floor(performance.now() / 4) % 20;
     const first = Math.floor(performance.now() / 4 / 20);
@@ -84,7 +84,7 @@ function apply(e: InputEvent): void {
 const bridge: HostBridge = {
   displays: async () => DISPLAYS,
   async capture(id, fps) {
-    if (get('consent') === 'no-permission') throw new Error('giả lập chưa cấp quyền');
+    if (get('consent') === 'no-permission') throw new Error('simulated missing permission');
     shown = DISPLAYS.find((d) => d.id === id)!;
     draw();
     return canvas.captureStream(fps);
@@ -131,7 +131,7 @@ async function signIn(): Promise<void> {
   } catch (e) {
     if (!(e instanceof ApiError) || !['email_taken', 'signup_closed'].includes(e.code)) throw e;
     await client.login(p);
-    log('pending', { code: await deviceCode(client.identity!.publicKey), note: 'Cần duyệt máy giả lập từ một thiết bị khác' });
+    log('pending', { code: await deviceCode(client.identity!.publicKey), note: 'Approve the simulator from another device' });
   }
 }
 

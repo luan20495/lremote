@@ -7,16 +7,16 @@ import { Emitter } from './emitter.js';
 
 export type Consent = 'yes' | 'denied' | 'timeout';
 
-/** Phần phụ thuộc hệ điều hành. App máy tính và máy giả lập mỗi bên có một bản. */
+/** The part that depends on the operating system. The desktop app and the simulator each have one. */
 export interface HostBridge {
   displays(): Promise<DisplayInfo[]>;
-  /** Ném lỗi nếu chưa có quyền ghi màn hình. */
+  /** Throws if screen recording is not permitted yet. */
   capture(displayId: string, fps: number): Promise<MediaStream>;
   consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
-  /** Bật dấu hiệu "đang được điều khiển". Từ đây input() mới được phép có tác dụng. */
+  /** Turns on the "being controlled" sign. Only from here on may input() have any effect. */
   begin(p: { name: string; displayId: string }): Promise<void>;
   setDisplay(displayId: string): Promise<void>;
-  /** Nhả hết phím, tắt dấu hiệu. */
+  /** Releases every key and turns the sign off. */
   end(): Promise<void>;
   input(events: InputEvent[]): void;
   canInput(): Promise<boolean>;
@@ -35,7 +35,7 @@ const QUALITY: Record<QualityMode, { fps: number; bitrate: number; maxHeight: nu
   smooth: { fps: 60, bitrate: 12_000_000, maxHeight: 1080, hint: 'motion', prefer: 'maintain-framerate' },
 };
 
-/** Phần nhận điều khiển. Mỗi lúc chỉ một phiên. */
+/** The side that receives control. One session at a time. */
 export class HostAgent extends Emitter<Events> {
   private current: HostSession | null = null;
 
@@ -45,7 +45,7 @@ export class HostAgent extends Emitter<Events> {
     readonly opts: { platform: string; rtc?: RTCConfiguration },
   ) {
     super();
-    client.on('message', (m) => void this.onMessage(m).catch((e: unknown) => console.error('NoiDesk host:', e)));
+    client.on('message', (m) => void this.onMessage(m).catch((e: unknown) => console.error('host:', e)));
     client.on('devices', () => void this.recheck().catch(() => undefined));
     client.on('signedOut', () => this.stop('revoked'));
     client.on('network', () => void this.current?.restart());
@@ -60,7 +60,7 @@ export class HostAgent extends Emitter<Events> {
     } else if ('sessionId' in m && this.current && m.sessionId === this.current.id) this.current.push(m);
   }
 
-  /** Thiết bị đang điều khiển bị thu hồi giữa chừng thì ngắt ngay, kể cả khi nó đã rời máy chủ. */
+  /** Ends at once if the controlling device is revoked mid-session, even if it has already left the server. */
   private async recheck(): Promise<void> {
     const s = this.current;
     if (!s) return;
@@ -68,7 +68,7 @@ export class HostAgent extends Emitter<Events> {
     if (this.current === s && !(await this.client.trusts(s.peerId, list))) s.end('revoked');
   }
 
-  /** Người ngồi ở máy bấm ngắt. */
+  /** The person at the machine pressed stop. */
   stop(reason = 'host-stopped'): void {
     this.current?.end(reason);
   }
@@ -120,7 +120,7 @@ class HostSession {
   }
   private enqueue(m: ServerMessage): void {
     this.chain = this.chain.then(() => this.onMessage(m)).catch((e: unknown) => {
-      console.error('NoiDesk host:', e);
+      console.error('host:', e);
       this.end('bad-signature');
     });
   }
@@ -131,7 +131,7 @@ class HostSession {
     try {
       const list = await client.devices();
       const peer = list.find((d) => d.id === this.peerId);
-      // Không tin lời máy chủ: tự kiểm tra chuỗi chữ ký về khoá đã ghim trên máy này.
+      // Do not believe the server: check the signature chain against the keys pinned on this machine.
       if (!peer || !(await client.trusts(peer.id, list))) return this.end('untrusted');
       this.signer = new SignalSigner(me.privateKey, this.id, me.deviceId, peer.id);
       this.verifier = new SignalVerifier(peer.publicKey, this.id, peer.id, me.deviceId);
@@ -140,7 +140,7 @@ class HostSession {
       for (const m of this.inbox.splice(0)) this.enqueue(m);
       this.failTimer = setTimeout(() => this.end('timeout'), 15_000);
     } catch (e) {
-      console.error('NoiDesk host:', e);
+      console.error('host:', e);
       this.end('disconnected');
     }
   }
@@ -156,20 +156,20 @@ class HostSession {
     const p = await this.verifier.open(m.body, m.sig);
     if (p.kind === 'request' && !this.pc) {
       clearTimeout(this.failTimer);
-      // Chờ hỏi ý kiến ở ngoài hàng đợi, để vẫn nhận được tin huỷ từ bên kia.
+      // Wait for consent outside the queue, so a cancel from the other side still gets through.
       void this.accept().catch((e: unknown) => {
-        console.error('NoiDesk host:', e);
+        console.error('host:', e);
         this.end('no-permission');
       });
     } else if (p.kind === 'restart') {
       await this.restart();
     } else if (p.kind === 'answer' && this.pc) {
-      // Trả lời cho một lần thương lượng đã bị thay thế.
+      // An answer to a negotiation that has already been replaced.
       if ((p.n !== undefined && p.n !== this.offerN) || this.pc.signalingState !== 'have-local-offer') return;
       await this.pc.setRemoteDescription({ type: 'answer', sdp: startFast(p.sdp) });
       for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c).catch(() => undefined);
     } else if (p.kind === 'ice' && p.candidate) {
-      // Đang chờ answer mới thì ứng viên này thuộc về answer đó.
+      // While a new answer is pending, this candidate belongs to that answer.
       if (this.pc?.remoteDescription && this.pc.signalingState === 'stable') await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
@@ -186,7 +186,7 @@ class HostSession {
     this.displayId = first.id;
     this.stream = await bridge.capture(first.id, QUALITY.smooth.fps);
     if (this.ended) return this.stopStream(this.stream);
-    // Dấu hiệu hiện lên TRƯỚC khi có bất kỳ hình nào rời khỏi máy.
+    // The sign appears BEFORE any frame leaves the machine.
     this.began = true;
     await bridge.begin({ name: this.peer.name, displayId: first.id });
     if (this.ended) return void bridge.end();
@@ -205,13 +205,13 @@ class HostSession {
     const input = pc.createDataChannel('input');
     const moves = pc.createDataChannel('moves', { ordered: false, maxRetransmits: 0 });
     input.onmessage = moves.onmessage = (e) => this.onInput(e.data);
-    // Nhịp đều để bên kia biết đường truyền đứt trong khoảng 1 giây, thay vì chờ WebRTC tự nhận ra sau 5 giây.
+    // A steady beat lets the other side notice a dead route within about 1 second, instead of the 5 seconds WebRTC takes.
     this.beat = setInterval(() => moves.readyState === 'open' && moves.bufferedAmount < 1000 && moves.send('{"t":"hb"}'), 250);
     this.control = pc.createDataChannel('control');
     this.control.onopen = () => void this.sendInfo();
-    // Bên kia đóng WebRTC là đã ngắt, kể cả khi máy chủ không còn nhớ phiên để báo.
+    // The other side closing WebRTC means it hung up, even if the server no longer remembers the session.
     this.control.onclose = () => this.end('viewer-ended');
-    this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('NoiDesk control:', x));
+    this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('control:', x));
     await pc.setLocalDescription();
     await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp, n: ++this.offerN });
     this.failTimer = setTimeout(() => this.end('link-failed'), 30_000);
@@ -229,14 +229,14 @@ class HostSession {
       void this.applyQuality();
       this.statsTimer ??= setInterval(() => void this.sendStats(), 2000);
     } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
-      // Đang chạy mà đứt đường: tìm đường khác, giữ phiên tối đa 45 giây.
+      // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
       this.restartTimer ??= setInterval(() => void this.restart(), 5000);
       void this.restart();
     }
   }
 
-  /** Thương lượng lại ICE trên cùng phiên mã hoá. Đường cũ còn dùng được thì vẫn chạy cho tới khi có đường mới. */
+  /** Renegotiates ICE within the same encrypted session. A working old route stays in use until the new one is up. */
   async restart(): Promise<void> {
     const pc = this.pc;
     if (!pc || this.ended || !this.statsTimer || Date.now() - this.lastRestart < 4500) return;
@@ -246,7 +246,7 @@ class HostSession {
       const { iceServers } = await this.agent.client.ice();
       if (!this.ended) pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
     } catch {
-      // Máy chủ chưa tới được: dùng tiếp danh sách cũ, tin bắt tay sẽ đi khi nối lại.
+      // Server unreachable for now: reuse the old list; handshake messages go out once reconnected.
     }
     if (this.ended) return;
     this.pendingIce = [];
@@ -339,7 +339,7 @@ class HostSession {
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
   }
 
-  /** Người dùng tắt quyền hoặc rút màn hình giữa chừng. */
+  /** The person withdrew the permission or unplugged the display mid-session. */
   private watch(track: MediaStreamTrack): void {
     track.onended = () => {
       if (track === this.sender?.track) this.end('no-permission');
@@ -372,7 +372,7 @@ class HostSession {
   }
 }
 
-/** H.264 trước vì cả Mac và Windows thường mã hoá được bằng phần cứng; các chuẩn khác vẫn để dự phòng. */
+/** H.264 first, since Mac and Windows usually encode it in hardware; the other codecs stay as fallbacks. */
 function preferCodec(tr: RTCRtpTransceiver): void {
   const caps = RTCRtpSender.getCapabilities('video')?.codecs;
   if (!caps || !tr.setCodecPreferences) return;
@@ -384,7 +384,7 @@ function preferCodec(tr: RTCRtpTransceiver): void {
   }
 }
 
-/** Bắt đầu ở 6 Mb/s thay vì 0,3 Mb/s mặc định, để hình nét ngay từ giây đầu. Mạng yếu thì WebRTC tự hạ. */
+/** Starts at 6 Mb/s instead of the default 0.3 Mb/s, so the first second is already sharp. WebRTC backs off on weak networks. */
 export function startFast(sdp: string): string {
   const video = sdp.indexOf('m=video');
   if (video < 0) return sdp;

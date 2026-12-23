@@ -1,6 +1,6 @@
 /**
- * Kênh tin qua HTTPS, có cùng dáng với WebSocket. Dùng khi trình duyệt không mở được wss:
- * Safari từ chối wss với chứng chỉ tự ký dù trang đã được chấp nhận, và vài proxy chặn WebSocket.
+ * A message link over HTTPS, shaped like a WebSocket. Used when the browser cannot open wss:
+ * Safari often refuses wss with a self-signed certificate even after the page was accepted, and some proxies block WebSocket.
  */
 export class HttpChannel {
   readyState = 0;
@@ -32,7 +32,7 @@ export class HttpChannel {
         }
       }
     } catch {
-      // Mất mạng hoặc tự đóng: bên dưới báo đóng như WebSocket.
+      // Offline or closed by us: reported below as a close, like WebSocket does.
     }
     this.finish(code);
   }
@@ -56,7 +56,7 @@ export class HttpChannel {
     void this.flush();
   }
 
-  /** Mỗi lúc chỉ một lần gửi, để tin tới máy chủ đúng thứ tự. */
+  /** One request at a time, so messages reach the server in order. */
   private async flush(): Promise<void> {
     if (this.sending) return;
     this.sending = true;

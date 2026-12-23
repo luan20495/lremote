@@ -1,8 +1,8 @@
 import { approvalMessage, verify } from './crypto.js';
 
 /**
- * Chuỗi tin cậy. Thiết bị mới được một thiết bị cũ ký duyệt, nên máy bị điều khiển tự kiểm tra
- * được chữ ký thay vì tin lời máy chủ. Máy chủ bị chiếm cũng không tự thêm được thiết bị lạ.
+ * Chain of trust. An existing device signs each new one, so the controlled machine checks the signatures
+ * itself instead of believing the server. A compromised server cannot add a strange device on its own.
  */
 export interface DeviceCert {
   id: string;
@@ -11,7 +11,7 @@ export interface DeviceCert {
   approvalSig: string | null;
 }
 
-/** id thiết bị -> khoá công khai đã ghim trên chính máy này. */
+/** Device id -> public key pinned on this very machine. */
 export type Anchors = Record<string, string>;
 
 const MAX_DEPTH = 32;
@@ -40,7 +40,7 @@ export async function isTrusted(
   return false;
 }
 
-/** Thiết bị gốc của chuỗi, dùng để ghim ngay sau khi máy này được duyệt. */
+/** The root device of the chain, to be pinned right after this machine is approved. */
 export async function findRoot(accountId: string, startId: string, certs: DeviceCert[]): Promise<DeviceCert | null> {
   const byId = new Map(certs.map((c) => [c.id, c]));
   let cur = byId.get(startId);

@@ -1,5 +1,5 @@
 import {
-  approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
+  APP_NAME, approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
   type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type Me, type Platform, type ServerMessage,
 } from '@noidesk/protocol';
 import { Emitter } from './emitter.js';
@@ -15,25 +15,25 @@ export class ApiError extends Error {
 export type LinkState = 'offline' | 'connecting' | 'online';
 
 interface Events {
-  /** Danh sách hoặc trạng thái thiết bị vừa đổi, hãy gọi lại devices(). */
+  /** The device list or a device's state just changed; call devices() again. */
   devices: void;
   link: LinkState;
   message: ServerMessage;
-  /** Thiết bị này bị thu hồi; khoá trên máy đã xoá. */
+  /** This device was revoked; its key has been erased from this machine. */
   signedOut: void;
-  /** Máy vừa đổi mạng hoặc có mạng trở lại. */
+  /** The machine just changed networks or came back online. */
   network: void;
 }
 
 export interface ClientOptions {
   store: IdentityStore;
-  /** 'host' chỉ dành cho phần nhận điều khiển của app máy tính. */
+  /** 'host' is only for the part of the desktop app that receives control. */
   role?: 'ui' | 'host';
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
 }
 
-/** Đăng nhập, danh sách thiết bị, duyệt thiết bị và kênh tin tới máy chủ. */
+/** Sign-in, device list, device approval and the message link to the server. */
 export class NoiDeskClient extends Emitter<Events> {
   identity: Identity | null = null;
   me: Me | null = null;
@@ -41,7 +41,7 @@ export class NoiDeskClient extends Emitter<Events> {
   private token: { value: string; expiresAt: number } | null = null;
   private refreshing: Promise<void> | null = null;
   private ws: WebSocket | HttpChannel | null = null;
-  /** Số lần WebSocket hỏng liên tiếp khi chưa mở được; từ 2 lần thì chuyển sang kênh HTTPS. */
+  /** WebSocket failures in a row before it ever opened; from 2 on, the HTTPS channel is used. */
   private refused = 0;
   private wanted = false;
   private retry = 0;
@@ -51,7 +51,7 @@ export class NoiDeskClient extends Emitter<Events> {
   private heard = 0;
   private probing = false;
 
-  /** Phiên đang chạy, cần nhận lại sau khi kênh tin nối lại. */
+  /** Running sessions, to be taken back after the message link reconnects. */
   private readonly live = new Set<string>();
 
   constructor(private readonly opts: ClientOptions) {
@@ -67,7 +67,7 @@ export class NoiDeskClient extends Emitter<Events> {
     }
   }
 
-  /** @internal Phiên gọi khi bắt đầu và kết thúc. */
+  /** @internal Called by a session when it starts and ends. */
   keep(sessionId: string, on: boolean): void {
     if (on) this.live.add(sessionId);
     else this.live.delete(sessionId);
@@ -82,9 +82,9 @@ export class NoiDeskClient extends Emitter<Events> {
     return url.origin;
   }
 
-  // --- Tài khoản ---
+  // --- Account ---
 
-  /** Khôi phục phiên đã lưu. Trả về null nếu chưa đăng nhập trên máy này. */
+  /** Restores the saved sign-in. Returns null if this machine is not signed in. */
   async restore(): Promise<Me | null> {
     this.identity = await this.opts.store.load();
     if (!this.identity) return null;
@@ -97,7 +97,7 @@ export class NoiDeskClient extends Emitter<Events> {
     return { me: r.me, recoveryCodes: r.recoveryCodes ?? [] };
   }
 
-  /** Thiết bị mới sẽ ở trạng thái 'pending' cho đến khi được duyệt. */
+  /** A new device stays 'pending' until it is approved. */
   async login(p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean }): Promise<Me> {
     return (await this.enroll('login', p)).me;
   }
@@ -127,7 +127,7 @@ export class NoiDeskClient extends Emitter<Events> {
     this.me = r.me;
   }
 
-  /** Xin token mới bằng chữ ký của khoá thiết bị; không có mật khẩu hay refresh token nào được lưu. */
+  /** Gets a new token by signing with the device key; no password or refresh token is ever stored. */
   private refresh(): Promise<void> {
     return (this.refreshing ??= (async () => {
       const id = this.need();
@@ -138,7 +138,7 @@ export class NoiDeskClient extends Emitter<Events> {
         }));
       } catch (e) {
         if (e instanceof ApiError && e.code === 'revoked') await this.forget();
-        // Địa chỉ này không tới được: lần thử sau dùng địa chỉ còn lại.
+        // This address is unreachable: use the other one on the next try.
         else if (e instanceof ApiError && e.code === 'network' && id.altServerUrl) {
           [id.serverUrl, id.altServerUrl] = [id.altServerUrl, id.serverUrl];
           await this.opts.store.save(id);
@@ -148,7 +148,7 @@ export class NoiDeskClient extends Emitter<Events> {
     })().finally(() => (this.refreshing = null)));
   }
 
-  /** Đăng xuất: huỷ thiết bị này ở máy chủ rồi xoá khoá trên máy. */
+  /** Signs out: removes this device on the server, then erases the key on this machine. */
   async signOut(): Promise<void> {
     if (this.identity) await this.call('DELETE', `/devices/${this.identity.deviceId}`).catch(() => undefined);
     await this.forget();
@@ -170,8 +170,8 @@ export class NoiDeskClient extends Emitter<Events> {
     return this.me;
   }
   /**
-   * Đổi địa chỉ máy chủ, hoặc thêm địa chỉ dự phòng. Địa chỉ mới phải là đúng máy chủ này:
-   * nó phải nhận ra khoá của thiết bị và trả về đúng tài khoản.
+   * Changes the server address, or adds a fallback one. The new address must be the same server:
+   * it has to recognise the device's key and return the same account.
    */
   async setServer(url: string, as: 'main' | 'alt'): Promise<void> {
     const id = await this.sync();
@@ -191,13 +191,13 @@ export class NoiDeskClient extends Emitter<Events> {
     }
     await this.opts.store.save(id);
   }
-  /** Huỷ mọi mã khôi phục cũ và tạo 8 mã mới. */
+  /** Cancels all old recovery codes and creates 8 new ones. */
   renewRecoveryCodes = async (password: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password })).recoveryCodes;
   changePassword = (current: string, next: string) => this.call('POST', '/auth/password', { current, next });
 
-  // --- Thiết bị ---
+  // --- Devices ---
 
-  /** App máy tính có nhiều cửa sổ dùng chung một kho khoá, nên đọc lại trước khi xét hay sửa phần đã ghim. */
+  /** The desktop app has several windows sharing one key store, so reload before checking or changing pins. */
   private async sync(): Promise<Identity> {
     const id = this.need();
     const fresh = await this.opts.store.load();
@@ -210,7 +210,7 @@ export class NoiDeskClient extends Emitter<Events> {
     const id = await this.sync();
     const mine = list.find((d) => d.id === id.deviceId);
     if (mine && this.me) this.me = { ...this.me, device: mine };
-    // Nhớ việc thu hồi ngay trên máy, để máy chủ không âm thầm khôi phục một thiết bị đã bỏ.
+    // Remember revocations locally, so the server cannot silently bring a removed device back.
     const gone = list.filter((d) => d.status === 'revoked' && !id.revoked.includes(d.id)).map((d) => d.id);
     if (gone.length) {
       id.revoked.push(...gone);
@@ -226,7 +226,7 @@ export class NoiDeskClient extends Emitter<Events> {
     return this.me;
   }
 
-  /** Ghim chính máy này và thiết bị gốc của tài khoản, một lần, ngay sau khi được duyệt. */
+  /** Pins this machine and the account's root device, once, right after approval. */
   private async pinRoot(list?: DeviceView[]): Promise<void> {
     const certs = list ?? (await this.call<DeviceView[]>('GET', '/devices'));
     const id = await this.sync();
@@ -236,21 +236,21 @@ export class NoiDeskClient extends Emitter<Events> {
     await this.opts.store.save(id);
   }
 
-  /** Thiết bị này có chữ ký duyệt dẫn về một khoá đã ghim trên máy không. */
+  /** Whether this device's approval signatures lead back to a key pinned on this machine. */
   async trusts(deviceId: string, list: DeviceView[]): Promise<boolean> {
     const id = await this.sync();
     if (list.find((d) => d.id === deviceId)?.status !== 'approved') return false;
     return isTrusted(id.accountId, deviceId, list, id.anchors, new Set(id.revoked));
   }
 
-  /** Người dùng tự xác nhận trên máy này, sau khi so mã. Cần khi một thiết bị vào bằng mã khôi phục. */
+  /** The person confirms on this machine after comparing codes. Needed when a device joined by recovery code. */
   async trustLocally(d: DeviceView): Promise<void> {
     const id = await this.sync();
     id.anchors[d.id] = d.publicKey;
     await this.opts.store.save(id);
   }
 
-  /** Ký duyệt. Gọi sau khi người dùng đã so mã của `d` trên hai màn hình. */
+  /** Signs the approval. Call after the person has compared the code of `d` on both screens. */
   async approve(d: DeviceView): Promise<void> {
     const id = this.need();
     const signature = await sign(id.privateKey, approvalMessage(id.accountId, d.id, d.publicKey));
@@ -300,13 +300,13 @@ export class NoiDeskClient extends Emitter<Events> {
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      throw new ApiError(r.status, 'bad_response', 'Địa chỉ này không phải máy chủ NoiDesk.');
+      throw new ApiError(r.status, 'bad_response', `Địa chỉ này không phải máy chủ ${APP_NAME}.`);
     }
     if (!r.ok) throw new ApiError(r.status, data?.code ?? 'error', data?.message ?? `Lỗi ${r.status}`);
     return data as T;
   }
 
-  // --- Kênh tin ---
+  // --- Message link ---
 
   connect(): void {
     this.wanted = true;
@@ -329,7 +329,9 @@ export class NoiDeskClient extends Emitter<Events> {
   }
 
   private async open(): Promise<void> {
-    if (!this.identity) return;
+    clearTimeout(this.retryTimer);
+    // A retry timer can fire after connect() already opened a link; it must not touch the link state then.
+    if (!this.identity || this.ws) return;
     this.setLink('connecting');
     try {
       if (!this.token || this.token.expiresAt - Date.now() < 60_000) await this.refresh();
@@ -338,7 +340,7 @@ export class NoiDeskClient extends Emitter<Events> {
     }
     if (!this.wanted || this.ws || !this.identity) return;
     const { serverUrl } = this.identity;
-    // Chỉ trình duyệt mới cần đường này, và phần nhận điều khiển luôn dùng WebSocket.
+    // Only browsers need this path; the receiving side always uses WebSocket.
     const viaHttp = this.refused >= 2 && this.opts.role !== 'host';
     const ws: WebSocket | HttpChannel = viaHttp
       ? new HttpChannel(`${serverUrl}/api/v1/channel`, this.token!.value, this.opts.fetch ?? ((...a) => fetch(...a)))
@@ -350,7 +352,7 @@ export class NoiDeskClient extends Emitter<Events> {
     ws.onopen = () => {
       opened = true;
       if (!viaHttp) this.refused = 0;
-      // Kênh HTTPS đã xưng danh bằng token khi mở.
+      // The HTTPS channel already authenticated with the token when it opened.
       if (!viaHttp) ws.send(JSON.stringify({ t: 'auth', token: this.token!.value, role: this.opts.role ?? 'ui', v: PROTOCOL_VERSION } satisfies ClientMessage));
       beat = setInterval(() => {
         if (Date.now() - this.heard > 45_000) ws.close();
@@ -363,7 +365,9 @@ export class NoiDeskClient extends Emitter<Events> {
       if (m.t === 'ready') {
         this.retry = 0;
         this.setLink('online');
-        if (this.resumed) for (const sessionId of this.live) ws.send(JSON.stringify({ t: 'session.resume', sessionId } satisfies ClientMessage));
+        // A session still waiting in the queue has never reached the server. Resuming it first would end it.
+        const unopened = new Set(this.queue.flatMap((q) => (q.t === 'session.open' ? [q.sessionId] : [])));
+        if (this.resumed) for (const sessionId of this.live) if (!unopened.has(sessionId)) ws.send(JSON.stringify({ t: 'session.resume', sessionId } satisfies ClientMessage));
         this.resumed = true;
         for (const q of this.queue.splice(0)) ws.send(JSON.stringify(q));
         this.emit('devices', undefined);
@@ -375,13 +379,20 @@ export class NoiDeskClient extends Emitter<Events> {
       clearInterval(beat);
       if (this.ws !== ws) return;
       this.ws = null;
-      if (!opened) this.refused = viaHttp ? 0 : this.refused + 1;
+      if (opened || viaHttp) this.refused = 0;
+      else void this.blockedOnly(serverUrl);
       if (e.code === 4001) this.token = null;
       if (this.wanted) this.scheduleRetry();
     };
   }
 
-  /** Kiểm tra nhanh kênh tin còn sống không; chết thì mở lại ngay. Gọi khi nghi máy vừa đổi mạng. */
+  /** A WebSocket that never opened counts as blocked only if plain HTTPS to the same server works. */
+  private async blockedOnly(serverUrl: string): Promise<void> {
+    const reachable = await this.raw(serverUrl, 'GET', '/health').then(() => true, () => false);
+    this.refused = reachable ? this.refused + 1 : 0;
+  }
+
+  /** Quickly checks whether the message link is alive and reopens it if not. Call when the network may have changed. */
   probe(): void {
     const ws = this.ws;
     if (!this.wanted) return;
@@ -398,7 +409,7 @@ export class NoiDeskClient extends Emitter<Events> {
     setTimeout(() => {
       this.probing = false;
       if (this.ws !== ws || this.heard >= asked) return;
-      // Kết nối cũ kẹt ở địa chỉ mạng cũ: bỏ nó, không chờ nó tự hết hạn.
+      // The old connection is stuck on the old address: drop it rather than wait for it to time out.
       this.ws = null;
       ws.close();
       this.retry = 0;

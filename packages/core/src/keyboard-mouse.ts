@@ -1,6 +1,6 @@
 import type { ViewerSession } from './viewer.js';
 
-/** Toạ độ 0..1 trên hình, đã trừ viền đen khi object-fit là contain. Ngoài hình trả về null. */
+/** 0..1 coordinates on the picture, without the black bars of object-fit: contain. Null outside the picture. */
 export function toVideoPoint(video: HTMLVideoElement, clientX: number, clientY: number, clampOutside = false): { x: number; y: number } | null {
   const r = video.getBoundingClientRect();
   if (!video.videoWidth || !r.width) return null;
@@ -14,21 +14,21 @@ export function toVideoPoint(video: HTMLVideoElement, clientX: number, clientY: 
 }
 
 /**
- * Nối chuột và bàn phím vật lý vào phiên. Cảm ứng không xử lý ở đây (pointerType 'touch' được bỏ qua).
- * `surface` phải nhận được tiêu điểm (tabindex="0"). Trả về hàm gỡ.
+ * Connects the physical mouse and keyboard to a session. Touch is not handled here (pointerType 'touch' is ignored).
+ * `surface` must be focusable (tabindex="0"). Returns a function that detaches everything.
  */
 export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElement, session: ViewerSession): () => void {
   const abort = new AbortController();
   const on = <K extends keyof HTMLElementEventMap>(t: K, fn: (e: HTMLElementEventMap[K]) => void) =>
     surface.addEventListener(t, (e) => {
-      // Khi phiên không chạy thì để nguyên sự kiện cho nút bấm và phím tắt của giao diện.
+      // While no session is running, leave events to the buttons and shortcuts of the interface.
       if (session.state === 'connected' || session.state === 'unstable') fn(e);
     }, { signal: abort.signal, passive: false });
   const isMac = /Mac/.test(navigator.platform);
   const held = new Set<string>();
   const button = (b: number): 0 | 1 | 2 | null => (b === 0 || b === 1 || b === 2 ? b : null);
 
-  // pointerdown/up chỉ báo nút đầu và nút cuối; các nút giữa chừng đến qua pointermove.
+  // pointerdown/up only report the first and the last button; the ones in between arrive through pointermove.
   let buttons = 0;
   on('pointerdown', (e) => {
     if (e.pointerType === 'touch') return;
@@ -75,7 +75,7 @@ export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElemen
     if (!e.code) return;
     held.delete(e.code);
     session.key(e.code, false);
-    // macOS không gửi keyup của các phím khác khi đang giữ Cmd, nên nhả chúng cùng lúc.
+    // macOS sends no keyup for other keys while Cmd is held, so release them together.
     if (isMac && (e.code === 'MetaLeft' || e.code === 'MetaRight')) {
       for (const c of held) session.key(c, false);
       held.clear();

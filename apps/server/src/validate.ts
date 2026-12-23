@@ -26,7 +26,7 @@ export function newPassword(v: unknown): string {
   return p;
 }
 export const deviceName = (v: unknown) => {
-  // Tên hiện trong hộp thoại xin phép, nên bỏ ký tự điều khiển và ký tự đảo chiều chữ.
+  // The name appears in the consent window, so strip control and text-direction characters.
   const s = str(v, 'Tên thiết bị', 80).replace(/[\p{C}]/gu, '').trim();
   if (!s) throw bad('Tên thiết bị không hợp lệ');
   return s;

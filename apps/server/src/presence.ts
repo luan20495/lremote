@@ -6,23 +6,23 @@ export interface Conn {
   accountId: string;
   deviceId: string;
   role: 'ui' | 'host';
-  /** App xin nhận điều khiển nhưng lúc nối thì thiết bị còn chờ duyệt. */
+  /** The app asked to receive control, but its device was still pending when it connected. */
   wantsHost: boolean;
   send(m: ServerMessage): void;
   close(code: number, reason: string): void;
 }
 
-/** Ai đang nối tới máy chủ. Trong bộ nhớ, vì chỉ đúng khi máy chủ này còn chạy. */
+/** Who is connected to the server. In memory, since it only holds while this server runs. */
 @Injectable()
 export class Presence {
   private readonly conns = new Map<number, Conn>();
 
   add(c: Conn): void {
-    // Mỗi máy chỉ có một phần nhận điều khiển: nối mới thay nối cũ (mạng rớt rồi nối lại).
+    // One receiving side per machine: a new connection replaces the old one after a dropped network.
     if (c.role === 'host') for (const o of this.conns.values()) if (o.deviceId === c.deviceId && o.role === 'host') o.close(4009, 'replaced');
     this.conns.set(c.id, c);
   }
-  /** Vừa được duyệt: cho nhận điều khiển ngay, không phải nối lại. */
+  /** Just approved: allow control at once, without reconnecting. */
   promote(deviceId: string): void {
     for (const c of this.conns.values()) if (c.deviceId === deviceId && c.wantsHost) c.role = 'host';
   }

@@ -1,5 +1,5 @@
-// Bộ giả lập mạng: nối vài network namespace qua TUN, đặt độ trễ, mất gói, băng thông cho từng cặp.
-// Dùng: netsim ns1 ns2 ns3   (ns thứ i có địa chỉ 10.9.i.2). Lệnh qua stdin: "a b trễ_ms dao_động_ms mất_% kbit hàng_đợi_ms chặn"
+// Network simulator: joins network namespaces through TUN and sets delay, loss and bandwidth for each pair.
+// Usage: netsim ns1 ns2 ns3   (the i-th ns gets 10.9.i.2). Commands on stdin: "a b delay_ms jitter_ms loss_% kbit queue_ms block"
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <fcntl.h>

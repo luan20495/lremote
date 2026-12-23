@@ -6,7 +6,7 @@ import pg from 'pg';
 export type Row = Record<string, any>;
 export type Query = <T extends Row = Row>(sql: string, params?: unknown[]) => Promise<T[]>;
 
-/** Một lớp mỏng để cùng câu SQL chạy trên PostgreSQL thật và trên PGlite. */
+/** A thin layer so the same SQL runs on real PostgreSQL and on PGlite. */
 export abstract class Db {
   abstract query: Query;
   abstract transaction<T>(fn: (q: Query) => Promise<T>): Promise<T>;

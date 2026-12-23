@@ -12,7 +12,7 @@ root.querySelector('b')!.textContent = q.get('code');
 const yes = root.querySelector<HTMLButtonElement>('#yes')!;
 yes.onclick = () => api.answer(true);
 root.querySelector<HTMLButtonElement>('#no')!.onclick = () => api.answer(false);
-// Hộp vừa hiện lên thì chưa bấm được ngay, tránh cú bấm chuột đang dở.
+// Not clickable right after it appears, so a click already under way does not land on it.
 setTimeout(() => (yes.disabled = false), 700);
 let left = 30;
 setInterval(() => (root.querySelector('span')!.textContent = String(Math.max(0, --left))), 1000);

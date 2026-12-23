@@ -1,5 +1,5 @@
 #!/bin/bash
-# Gom app đã build thành một thư mục sẵn để đóng gói cho hệ máy khác: tools/stage.sh <win32-x64|darwin-arm64|darwin-x64> <thư mục koffi> <đích>
+# Collects the built app into one folder, ready to package for another platform: tools/stage.sh <win32-x64|darwin-arm64|darwin-x64> <koffi folder> <target>
 set -e
 cd "$(dirname "$0")/.."
 T=$1; K=$2; D=$3

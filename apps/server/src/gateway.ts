@@ -18,21 +18,21 @@ interface Who {
 }
 interface Session {
   id: string;
-  /** Kết nối đang phục vụ mỗi bên; null khi bên đó vừa rớt mạng và còn được chờ nối lại. */
+  /** The connection serving each side; null while that side is offline and may still come back. */
   viewer: number | null;
   viewerDevice: string;
   host: number | null;
   hostDevice: string;
-  /** Tin tới lúc một bên đang rớt mạng, giao khi nó quay lại. */
+  /** Messages that arrived while a side was offline, delivered when it returns. */
   waiting: Record<Side, ServerMessage[]>;
   timer: Partial<Record<Side, NodeJS.Timeout>>;
 }
-/** Đổi Wi-Fi sang 4G, ngủ rồi thức: chờ chừng này trước khi coi là mất hẳn. */
+/** Wi-Fi to 4G, sleep and wake: wait this long before treating a side as gone. */
 const GRACE_MS = 45_000;
 
 /**
- * Chuyển tin bắt tay giữa hai thiết bị cùng tài khoản. Máy chủ không đọc được hình hay phím:
- * chúng đi thẳng giữa hai máy qua WebRTC, hoặc qua TURN ở dạng đã mã hoá.
+ * Passes handshake messages between two devices of the same account. The server cannot read frames or keys:
+ * they go straight between the machines over WebRTC, or through TURN in encrypted form.
  */
 @Injectable()
 export class Gateway {
@@ -40,7 +40,7 @@ export class Gateway {
   private nextId = 1;
   private wss?: WebSocketServer;
   private timer?: NodeJS.Timeout;
-  /** Kênh tin qua HTTPS, theo khoá bí mật chỉ người mở kênh biết. */
+  /** Message links over HTTPS, by a secret key known only to whoever opened the link. */
   private readonly channels = new Map<string, { receive(m: unknown): void; close(): void }>();
 
   constructor(
@@ -84,8 +84,8 @@ export class Gateway {
   }
 
   /**
-   * Kênh tin dự phòng khi trình duyệt không mở được WebSocket: Safari từ chối wss với chứng chỉ tự ký
-   * dù người dùng đã chấp nhận trang, và vài proxy chặn WebSocket. Chỉ dành cho bên điều khiển.
+   * Fallback message link for browsers that cannot open a WebSocket: Safari often refuses wss with a self-signed
+   * certificate even after the person accepted the page, and some proxies block WebSocket. Viewers only.
    */
   async openChannel(req: Request, res: Response): Promise<void> {
     this.limiter.hit(`channel:${req.ip}`, 300 * this.config.ipLimitScale, 900_000);
@@ -106,7 +106,7 @@ export class Gateway {
       write({ t: 'closed', reason });
       close();
     });
-    // Vào danh sách có mặt trước, mọi tin và cả lúc rời đi đều xếp sau.
+    // Presence first; every message, and leaving too, queues behind it.
     write({ t: 'channel', key });
     let busy = this.enter(conn).catch((e: unknown) => {
       console.error('channel:', e instanceof Error ? e.message : e);
@@ -132,7 +132,7 @@ export class Gateway {
     });
   }
 
-  /** Tin gửi lên của kênh HTTPS. Khoá kênh thay cho token, và hết hiệu lực ngay khi kênh đóng. */
+  /** Upstream messages of an HTTPS link. The key stands in for the token and dies with the link. */
   receive(body: unknown): boolean {
     const b = body as { key?: unknown; messages?: unknown } | null;
     const ch = typeof b?.key === 'string' ? this.channels.get(b.key) : undefined;
@@ -174,7 +174,7 @@ export class Gateway {
 
   private originOk(req: IncomingMessage): boolean {
     const origin = req.headers.origin;
-    if (!origin) return true; // App gốc và công cụ dòng lệnh không gửi Origin.
+    if (!origin) return true; // Native apps and command-line tools send no Origin.
     if (this.config.allowedOrigins.includes(origin)) return true;
     try {
       return new URL(origin).host === req.headers.host;
@@ -203,7 +203,7 @@ export class Gateway {
       } catch {
         return ws.close(4000, 'bad message');
       }
-      // Xử lý lần lượt để tin bắt tay không đảo thứ tự.
+      // One at a time, so handshake messages keep their order.
       busy = busy.then(async () => {
         if (conn) return this.handle(conn, m);
         if (m.t !== 'auth') return ws.close(4001, 'auth first');
@@ -218,7 +218,7 @@ export class Gateway {
         conn = this.conn(who, m.role, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
-          // Không chờ một máy đã bị thu hồi đóng kết nối cho đúng phép.
+          // Do not wait for a revoked machine to close the connection politely.
           setTimeout(() => ws.terminate(), 500).unref();
         });
         await this.enter(conn);
@@ -255,7 +255,7 @@ export class Gateway {
       case 'session.resume': {
         if (!isUuid(m.sessionId)) return c.send({ t: 'error', code: 'invalid' });
         const s = this.sessions.get(m.sessionId);
-        // Chỉ đúng thiết bị của phiên mới nhận lại được chỗ của nó.
+        // Only the session's own device may take its place back.
         const side: Side | null = s?.viewerDevice === c.deviceId ? 'viewer' : s?.hostDevice === c.deviceId && c.role === 'host' ? 'host' : null;
         if (!s || !side) return c.send({ t: 'session.ended', sessionId: m.sessionId, reason: 'disconnected' });
         s[side] = c.id;

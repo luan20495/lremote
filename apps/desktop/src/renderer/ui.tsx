@@ -1,4 +1,4 @@
-import { ApiError, deviceCode, IndexedDbStore, NoiDeskClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, IndexedDbStore, NoiDeskClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@noidesk/core';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop, type LocalServer, type Status } from './desktop-api.js';
@@ -6,7 +6,7 @@ import { desktop, type LocalServer, type Status } from './desktop-api.js';
 declare const DEFAULT_SERVER: string;
 const client = new NoiDeskClient({ store: new IndexedDbStore() });
 const PLATFORM_NAME: Record<string, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux (thử nghiệm)', ios: 'iPhone, iPad', android: 'Android', web: 'Trình duyệt' };
-/** Lỗi từ tiến trình chính bị Electron thêm tiền tố tiếng Anh, nên bỏ đi. */
+/** Electron prefixes errors from the main process with English text; strip it. */
 const PASSWORD_HINT = `Ít nhất ${PASSWORD_MIN} ký tự.`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (\w*Error|\w*Exception): /, '') : 'Có lỗi xảy ra.');
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : 'chưa có');
@@ -23,7 +23,7 @@ function Dialog({ children, onClose }: { children: ReactNode; onClose: () => voi
   return <dialog ref={ref} onClose={onClose}>{children}</dialog>;
 }
 
-/** Ô mật khẩu có nút xem lại, và báo khi bộ gõ tiếng Việt lỡ chèn dấu. */
+/** Password field with a show button and a warning when a Vietnamese input method slipped accents in. */
 function Password({ label, value, onChange, create, hint }: { label: string; value: string; onChange: (v: string) => void; create?: boolean; hint?: string }) {
   const [show, setShow] = useState(false);
   return (
@@ -36,7 +36,7 @@ function Password({ label, value, onChange, create, hint }: { label: string; val
   );
 }
 
-/** Chỉ hiện trên máy đang làm máy chủ. */
+/** Shown only on the machine that runs the server. */
 function ResetPassword({ onClose, onDone }: { onClose: () => void; onDone: (email: string) => void }) {
   const [emails, setEmails] = useState<string[]>([]);
   const [email, setEmail] = useState('');
@@ -67,7 +67,7 @@ interface Cert {
   print: { fingerprint: string; code: string };
 }
 
-/** Lỗi mạng có phải do chứng chỉ tự ký chưa được tin không. */
+/** Whether a network error comes from a self-signed certificate that is not trusted yet. */
 async function untrustedCert(e: unknown, url: string): Promise<Cert | null> {
   if (!(e instanceof ApiError) || e.code !== 'network') return null;
   const origin = NoiDeskClient.normalizeUrl(url);
@@ -87,7 +87,7 @@ function CertDialog({ cert, onClose, onTrust }: { cert: Cert; onClose: () => voi
   );
 }
 
-/** Đổi địa chỉ máy chủ, hoặc đặt địa chỉ dự phòng. */
+/** Changes the server address, or sets a fallback one. */
 function ServerAddress({ as, onDone }: { as: 'main' | 'alt'; onDone?: () => void }) {
   const [url, setUrl] = useState((as === 'main' ? client.identity?.serverUrl : client.identity?.altServerUrl) ?? '');
   const [msg, setMsg] = useState('');
@@ -115,9 +115,9 @@ function ServerAddress({ as, onDone }: { as: 'main' | 'alt'; onDone?: () => void
   );
 }
 
-// --- Đăng nhập ---
+// --- Sign-in ---
 
-/** Báo lỗi nhập liệu bằng câu rõ ràng, trước khi gửi đi. */
+/** Explains input mistakes in a clear sentence before anything is sent. */
 function problem(f: { serverUrl: string; email: string; password: string; name: string }, mode: 'login' | 'register'): string | null {
   if (!f.serverUrl.trim()) return 'Nhập địa chỉ máy chủ, hoặc bấm "Dùng máy này làm máy chủ".';
   try {
@@ -185,7 +185,8 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
 
   return (
     <div className="center">
-      <h1>{mode === 'login' ? 'Đăng nhập NoiDesk' : 'Tạo tài khoản'}</h1>
+      <img className="logo big" src="logo.svg" alt={APP_NAME} />
+      <h1>{mode === 'login' ? `Đăng nhập ${APP_NAME}` : 'Tạo tài khoản'}</h1>
       <p className="muted">Mọi thiết bị dùng chung tài khoản này sẽ thấy nhau.</p>
       {!own && !f.serverUrl && <div className="card"><h2>Chưa có máy chủ?</h2><p className="muted">Để dùng trong cùng một mạng, chọn một máy làm máy chủ. Các máy khác chỉ cần nhập địa chỉ của nó.</p>
         <button disabled={busy} onClick={() => void hostHere()}>Dùng máy này làm máy chủ</button></div>}
@@ -210,11 +211,11 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
   );
 }
 
-/** Thứ người dùng cần để đưa máy thứ hai vào. */
+/** What the person needs to bring the second machine in. */
 function ServerCard({ server }: { server: LocalServer }) {
   return (
     <div className="card"><h2>Máy này đang làm máy chủ</h2>
-      <p className="muted">Trên máy khác trong cùng mạng, mở NoiDesk và nhập một địa chỉ dưới đây.</p>
+      <p className="muted">Trên máy khác trong cùng mạng, mở {APP_NAME} và nhập một địa chỉ dưới đây.</p>
       {server.addresses.map((a) => <p key={a} className="code">{a}</p>)}
       {!server.addresses.length && <p className="bad">Máy này chưa nối mạng nào.</p>}
       <p style={{ margin: 0 }}>Mã máy chủ: <b className="code">{server.code}</b></p></div>
@@ -245,7 +246,7 @@ function Pending({ me, onApproved, onSignOut }: { me: Me; onApproved: () => void
   return (
     <div className="center">
       <h1>Chờ duyệt thiết bị này</h1>
-      <p>Mở NoiDesk trên một thiết bị đã đăng nhập, kiểm tra mã giống hệt rồi bấm Duyệt.</p>
+      <p>Mở {APP_NAME} trên một thiết bị đã đăng nhập, kiểm tra mã giống hệt rồi bấm Duyệt.</p>
       <div className="card" style={{ textAlign: 'center' }}><b className="code">{code}</b></div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); client.recover(recovery).then(onApproved, (x) => setError(errorText(x))); }}>
         <label><span>Không còn thiết bị nào? Dùng mã khôi phục</span><input value={recovery} onChange={(e) => setRecovery(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
@@ -257,7 +258,7 @@ function Pending({ me, onApproved, onSignOut }: { me: Me; onApproved: () => void
   );
 }
 
-// --- Thiết lập cho điều khiển máy này ---
+// --- Settings for being controlled ---
 
 function Permissions({ s }: { s: Status }) {
   if (!s.permissions.needed) return null;
@@ -267,7 +268,7 @@ function Permissions({ s }: { s: Status }) {
   );
   return (
     <div>
-      <Row ok={s.permissions.screen} kind="screen" title="Ghi màn hình" why="Để thiết bị khác thấy màn hình. macOS có thể đòi mở lại NoiDesk." />
+      <Row ok={s.permissions.screen} kind="screen" title="Ghi màn hình" why={`Để thiết bị khác thấy màn hình. macOS có thể đòi mở lại ${APP_NAME}.`} />
       <Row ok={s.permissions.input} kind="input" title="Trợ năng" why="Để thiết bị khác dùng được chuột và bàn phím." />
     </div>
   );
@@ -286,7 +287,7 @@ function Onboarding({ s }: { s: Status }) {
   );
 }
 
-// --- Màn hình chính ---
+// --- Main screen ---
 
 function PendingCard({ d, act }: { d: DeviceView; act: (p: Promise<unknown>) => void }) {
   const code = useCode(d.publicKey);
@@ -301,7 +302,7 @@ function PendingCard({ d, act }: { d: DeviceView; act: (p: Promise<unknown>) => 
   );
 }
 
-/** Máy cài từ bản cũ chỉ được báo một lần. Chưa chọn thì vẫn hỏi như trước. */
+/** Machines updated from an old version are told once. Until they choose, they keep asking as before. */
 function AccessNotice() {
   const pick = (access: 'direct' | 'ask') => void desktop.setSettings({ access }).catch(() => undefined);
   return (
@@ -340,7 +341,7 @@ function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean;
             <label className="check"><input type="checkbox" checked={direct} disabled={!direct && !!s.controlledBy} onChange={(e) => act(desktop.setUnattended(d.id, e.target.checked ? d.publicKey : null))} />
               <span>Cho thiết bị này vào thẳng máy này khi không có ai ngồi đây<br /><span className="muted small">Máy vẫn hiện dấu hiệu đang bị điều khiển và ghi vào lịch sử.</span></span></label>
           )}
-          {direct && !(s.autostart && s.settings.keepAwake) && <div className="card warn"><p>Để chắc chắn vào được khi vắng mặt, máy này nên tự mở NoiDesk và không ngủ.</p>
+          {direct && !(s.autostart && s.settings.keepAwake) && <div className="card warn"><p>Để chắc chắn vào được khi vắng mặt, máy này nên tự mở {APP_NAME} và không ngủ.</p>
             <button onClick={() => { void desktop.setAutostart(true); void desktop.setSettings({ keepAwake: true }); }}>Bật cả hai</button></div>}
           {!self && <>
             <label className="check"><input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} /><span>Thu hồi cả những thiết bị do nó duyệt</span></label>
@@ -394,10 +395,10 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
             <label className="check" key={k}><input type="radio" name="access" checked={mode === k} onChange={() => { setAccessError(''); desktop.setSettings(k === 'off' ? { hosting: false } : { hosting: true, access: k }).catch((e) => setAccessError(errorText(e))); }} /><span>{t}</span></label>))}
           {accessError && <p className="bad" role="alert">{accessError}</p>}
           {mode === 'ask' && <p className="muted small">{Object.keys(s.settings.unattended).length ? `${Object.keys(s.settings.unattended).length} thiết bị vẫn được vào thẳng.` : 'Muốn riêng một thiết bị vào thẳng'}{Object.keys(s.settings.unattended).length ? ' Đổi ở nút ⋯ cạnh từng thiết bị.' : ', bấm nút ⋯ cạnh thiết bị đó.'}</p>}
-          {mode === 'direct' && !(s.autostart && s.settings.keepAwake) && <p className="muted small">Muốn vào được cả khi vắng mặt, bật thêm hai mục mở NoiDesk và không cho máy ngủ bên dưới.</p>}
+          {mode === 'direct' && !(s.autostart && s.settings.keepAwake) && <p className="muted small">Muốn vào được cả khi vắng mặt, bật thêm hai mục mở {APP_NAME} và không cho máy ngủ bên dưới.</p>}
         </fieldset>
         <label className="check"><input type="checkbox" checked={s.settings.clipboard} onChange={(e) => void desktop.setSettings({ clipboard: e.target.checked })} /><span>Dùng chung clipboard (chữ) khi đang điều khiển</span></label>
-        <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở NoiDesk khi đăng nhập vào máy</span></label>
+        <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở {APP_NAME} khi đăng nhập vào máy</span></label>
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
         <Permissions s={s} /></div>
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
@@ -444,7 +445,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
   const others = live.filter((d) => !d.canHost);
   return (
     <div className="app">
-      <header><b>NoiDesk</b><span className={`dot ${link === 'online' ? 'on' : ''}`} /><span className="muted small">{link === 'online' ? 'Đã nối máy chủ' : 'Đang nối lại máy chủ…'}</span>
+      <header><img className="logo" src="logo.svg" alt={APP_NAME} /><span className={`dot ${link === 'online' ? 'on' : ''}`} /><span className="muted small">{link === 'online' ? 'Đã nối máy chủ' : 'Đang nối lại máy chủ…'}</span>
         <nav>{([['devices', 'Thiết bị'], ['history', 'Lịch sử'], ['settings', 'Cài đặt']] as const).map(([k, t]) => <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t}</button>)}</nav></header>
       {s.controlledBy && <div className="card warn row"><div className="grow"><b>{s.controlledBy}</b> đang điều khiển máy này.</div><button className="danger" onClick={() => void desktop.stopSession()}>Ngắt</button></div>}
       {error && <p className="bad" role="alert">{error}</p>}
@@ -453,7 +454,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
         <div className="card"><h2>Máy tính</h2>{list ? rows(live.filter((d) => d.canHost)) : <p className="muted">Đang tải…</p>}
-          {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài NoiDesk lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
+          {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài {APP_NAME} lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
         {s.server && <ServerCard server={s.server} />}
         {others.length > 0 && <div className="card"><h2>Điện thoại và trình duyệt</h2>{rows(others)}</div>}
       </>}

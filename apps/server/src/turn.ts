@@ -11,7 +11,7 @@ export interface IceServer {
 
 const TTL = 12 * 3600;
 
-/** Danh sách STUN và TURN cho một thiết bị. Mật khẩu TURN luôn là loại tạm, không bao giờ gửi khoá gốc xuống app. */
+/** STUN and TURN list for one device. TURN passwords are always temporary; the master secret never leaves the server. */
 @Injectable()
 export class TurnService {
   private cache: { at: number; servers: IceServer[] } | null = null;
@@ -24,7 +24,7 @@ export class TurnService {
     const out: IceServer[] = [];
     if (stunUrls.length) out.push({ urls: stunUrls });
     if (turnUrls.length && turnSecret) {
-      // Chuẩn use-auth-secret của coturn.
+      // coturn's use-auth-secret scheme.
       const username = `${Math.floor(Date.now() / 1000) + TTL}:${deviceId}`;
       out.push({ urls: turnUrls, username, credential: createHmac('sha1', turnSecret).update(username).digest('base64') });
     }
@@ -38,7 +38,7 @@ export class TurnService {
     try {
       return await this.asking;
     } catch (e) {
-      // Thiếu TURN thì hai máy vẫn có thể nối thẳng, nên không chặn phiên.
+      // Without TURN the machines may still connect directly, so do not block the session.
       console.error('TURN Cloudflare:', e instanceof Error ? e.message : e);
       return this.cache && Date.now() - this.cache.at < (TTL - 3600) * 1000 ? this.cache.servers : [];
     }
@@ -50,14 +50,14 @@ export class TurnService {
       method: 'POST', headers: { authorization: `Bearer ${apiToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({ ttl: TTL }), signal: AbortSignal.timeout(5000),
     });
-    if (!r.ok) throw new Error(`trả về ${r.status}`);
+    if (!r.ok) throw new Error(`returned ${r.status}`);
     const data = (await r.json()) as { iceServers?: unknown };
     const list = Array.isArray(data.iceServers) ? data.iceServers : data.iceServers ? [data.iceServers] : [];
     const servers = (list as { urls?: string | string[]; username?: string; credential?: string }[]).flatMap((s) => {
       const urls = [s.urls ?? []].flat().filter((u) => /^(stun|turns?):/.test(u));
       return urls.length ? [{ urls, ...(s.username && s.credential ? { username: s.username, credential: s.credential } : {}) }] : [];
     });
-    if (!servers.length) throw new Error('không có máy chủ nào trong câu trả lời');
+    if (!servers.length) throw new Error('no servers in the response');
     this.cache = { at: Date.now(), servers };
     return servers;
   }

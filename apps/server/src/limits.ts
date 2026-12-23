@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 
 export const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 
-/** Đếm theo cửa sổ thời gian, trong bộ nhớ. Đủ cho một máy chủ; khi chạy nhiều máy thì chuyển sang Redis. */
+/** Fixed-window counters in memory. Enough for one server; move to Redis when running several. */
 @Injectable()
 export class RateLimiter {
   private readonly hits = new Map<string, { count: number; reset: number }>();
@@ -30,7 +30,7 @@ export interface TokenInfo {
   expiresAt: number;
 }
 
-/** Nonce dùng một lần và token truy cập ngắn hạn. Khởi động lại máy chủ thì app tự xin token mới bằng khoá thiết bị. */
+/** Single-use nonces and short-lived access tokens. After a server restart, apps get new tokens with their device key. */
 @Injectable()
 export class TokenStore {
   private readonly nonces = new Map<string, number>();

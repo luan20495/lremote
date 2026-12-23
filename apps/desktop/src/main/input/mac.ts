@@ -17,7 +17,7 @@ const FLAGS: Record<string, number> = {
 };
 const FN = 0x800000, NUMPAD = 0x200000;
 
-/** Cờ mà bàn phím thật gắn kèm các phím mũi tên, phím chức năng và phím số. */
+/** Flags a real keyboard attaches to arrow, function and keypad keys. */
 export function naturalFlags(code: string): number {
   if (code.startsWith('Arrow')) return FN | NUMPAD;
   if (code.startsWith('Numpad')) return NUMPAD;
@@ -25,7 +25,7 @@ export function naturalFlags(code: string): number {
   return 0;
 }
 
-/** macOS không tự ghép hai lần bấm thành nhấp đúp; phải tự đếm và ghi vào sự kiện. */
+/** macOS does not turn two clicks into a double click by itself; we count and write it into the event. */
 export class ClickCounter {
   private last = { at: -1e9, x: 0, y: 0, b: -1, n: 0 };
   down(b: Button, x: number, y: number, now: number): number {

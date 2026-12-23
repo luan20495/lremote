@@ -6,24 +6,24 @@ export interface Config {
   port: number;
   host: string;
   dataDir: string;
-  /** Để trống thì dùng PGlite (PostgreSQL nhúng) trong dataDir: chạy thử không cần cài gì thêm. */
+  /** Empty: PGlite (embedded PostgreSQL) in dataDir, so a trial needs no other software. */
   databaseUrl: string | null;
-  /** 'self': tự tạo chứng chỉ, dùng trong mạng LAN. null: HTTP, chỉ dùng trên localhost hoặc sau Caddy. */
+  /** 'self': own certificate, for a LAN. null: HTTP, only on localhost or behind Caddy. */
   tls: 'self' | null;
   tlsNames: string[];
   trustProxy: boolean;
-  /** Có mã thì ai có mã mới tạo được tài khoản. Không có thì chỉ tài khoản đầu tiên được tạo. */
+  /** If set, only people with the code can create an account. If not, only the first account can be created. */
   signupCode: string | null;
   stunUrls: string[];
   turnUrls: string[];
   turnSecret: string | null;
-  /** TURN của Cloudflare: máy chủ xin mật khẩu tạm qua API, không phải tự dựng TURN. */
+  /** Cloudflare TURN: the server gets temporary credentials through the API, with no TURN server to run. */
   cloudflareTurn: { keyId: string; apiToken: string } | null;
-  /** Chỉ kiểm thử mới đổi. */
+  /** Changed only by tests. */
   cloudflareUrl: string;
   webDir: string | null;
   allowedOrigins: string[];
-  /** Nhân giới hạn theo IP. Chỉ kiểm thử mới đổi. */
+  /** Multiplier for per-IP limits. Changed only by tests. */
   ipLimitScale: number;
 }
 
@@ -33,17 +33,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const dataDir = resolve(env['DATA_DIR'] ?? './data');
   const turnUrls = list(env['TURN_URLS']);
   const turnSecret = env['TURN_SECRET'] || null;
-  if (turnUrls.length && !turnSecret) throw new Error('Có TURN_URLS thì phải đặt TURN_SECRET');
-  if (turnSecret && turnSecret.length < 16) throw new Error('TURN_SECRET cần ít nhất 16 ký tự');
+  if (turnUrls.length && !turnSecret) throw new Error('TURN_URLS requires TURN_SECRET');
+  if (turnSecret && turnSecret.length < 16) throw new Error('TURN_SECRET needs at least 16 characters');
   const cfKey = env['CF_TURN_KEY_ID'] || null;
   const cfToken = env['CF_TURN_API_TOKEN'] || null;
-  if (!cfKey !== !cfToken) throw new Error('CF_TURN_KEY_ID và CF_TURN_API_TOKEN phải đi cùng nhau');
-  if (cfKey && !/^[\w-]{8,100}$/.test(cfKey)) throw new Error('CF_TURN_KEY_ID không hợp lệ');
+  if (!cfKey !== !cfToken) throw new Error('CF_TURN_KEY_ID and CF_TURN_API_TOKEN must be set together');
+  if (cfKey && !/^[\w-]{8,100}$/.test(cfKey)) throw new Error('invalid CF_TURN_KEY_ID');
   const tls = env['TLS'] === 'self' ? 'self' : null;
   const trustProxy = env['TRUST_PROXY'] === '1';
   const host = env['HOST'] ?? (tls ? '0.0.0.0' : '127.0.0.1');
   if (!tls && !trustProxy && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
-    throw new Error('Không mở HTTP trần ra mạng: mật khẩu sẽ đi không mã hoá. Đặt TLS=self, hoặc chạy sau Caddy với TRUST_PROXY=1.');
+    throw new Error('Refusing plain HTTP on the network: passwords would travel unencrypted. Set TLS=self, or run behind Caddy with TRUST_PROXY=1.');
   }
   return {
     port: Number(env['PORT'] ?? 8787),
@@ -60,13 +60,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cloudflareTurn: cfKey && cfToken ? { keyId: cfKey, apiToken: cfToken } : null,
     cloudflareUrl: 'https://rtc.live.cloudflare.com',
     webDir: env['WEB_DIR'] ? resolve(env['WEB_DIR']) : null,
-    // Bearer token chứ không phải cookie, nên cho phép các gốc cố định của app điện thoại là an toàn.
+    // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.
     allowedOrigins: ['app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     ipLimitScale: 1,
   };
 }
 
-/** Muối riêng của máy chủ, sinh một lần, để băm mã khôi phục. */
+/** The server's own secret, generated once, used to hash recovery codes. */
 export function serverSecret(dataDir: string): string {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = join(dataDir, 'server.key');

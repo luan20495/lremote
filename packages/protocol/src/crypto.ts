@@ -1,4 +1,4 @@
-/** Khoá thiết bị ECDSA P-256 qua WebCrypto. Chạy được trong trình duyệt, Electron và Node. */
+/** ECDSA P-256 device keys through WebCrypto. Works in browsers, Electron and Node. */
 
 const KEY = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const SIGN = { name: 'ECDSA', hash: 'SHA-256' } as const;
@@ -12,14 +12,14 @@ export function toBase64Url(data: ArrayBuffer | Uint8Array): string {
 }
 
 export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
-  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error('base64url không hợp lệ');
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error('invalid base64url');
   const s = atob(text.replaceAll('-', '+').replaceAll('_', '/'));
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out;
 }
 
-/** Khoá riêng được tạo ở dạng không xuất ra được: mã chạy trong app chỉ ký, không đọc được khoá. */
+/** The private key is created non-extractable: app code can sign with it but cannot read it. */
 export async function generateDeviceKey(): Promise<{ privateKey: CryptoKey; publicKey: string }> {
   const pair = await crypto.subtle.generateKey(KEY, false, ['sign', 'verify']);
   const raw = await crypto.subtle.exportKey('raw', pair.publicKey);
@@ -41,10 +41,10 @@ export async function verify(publicKey: string, message: string, signature: stri
   }
 }
 
-// Bỏ các ký tự dễ nhầm (0 O 1 I L U).
+// Leaves out characters that are easy to confuse (0 O 1 I L U).
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-/** Mã 12 ký tự để người dùng so bằng mắt giữa hai màn hình khi duyệt thiết bị. */
+/** A 12-character code that people compare by eye on two screens when approving a device. */
 export async function deviceCode(publicKey: string): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`noidesk-code-v1\n${publicKey}`)));
   let n = 0n;

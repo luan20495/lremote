@@ -18,7 +18,7 @@ export interface Principal {
   device: DeviceRow;
 }
 const ALLOW_PENDING = 'allowPending';
-/** Cho thiết bị chưa được duyệt gọi. Mặc định mọi API đều đòi thiết bị đã duyệt. */
+/** Lets a device that is not approved yet call this. By default every API requires an approved device. */
 export const AllowPending = () => SetMetadata(ALLOW_PENDING, true);
 export const Who = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().principal as Principal);
 
@@ -35,7 +35,7 @@ export class AuthGuard implements CanActivate {
     const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.headers.authorization ?? '');
     const info = m && this.tokens.check(m[1]!);
     if (!info) throw fail(401, 'unauthorized', 'Cần đăng nhập lại.');
-    // Đọc lại trạng thái mỗi lần, nên thu hồi có hiệu lực ngay.
+    // Reload the state every time, so a revocation takes effect at once.
     const device = await this.devices.row(info.accountId, info.deviceId);
     if (!device || device.status === 'revoked') throw fail(401, 'revoked', 'Thiết bị này đã bị thu hồi.');
     if (device.status !== 'approved' && !this.reflector.get<boolean>(ALLOW_PENDING, ctx.getHandler())) {
@@ -48,8 +48,8 @@ export class AuthGuard implements CanActivate {
 
 @Injectable()
 export class AuthService {
-  /** Băm giả để thời gian trả lời không lộ email nào có tài khoản. */
-  private readonly dummy = hash('mat-khau-gia-de-can-bang-thoi-gian');
+  /** A dummy hash, so response time does not reveal which emails have accounts. */
+  private readonly dummy = hash('dummy-password-to-even-out-timing');
 
   constructor(
     @Inject(Db) private readonly db: Db,
@@ -69,7 +69,7 @@ export class AuthService {
     return { ...this.tokens.issueToken(accountId, deviceId), me, ...(recoveryCodes ? { recoveryCodes } : {}) };
   }
 
-  /** Thiết bị phải ký nonce, chứng tỏ nó giữ đúng khoá riêng ứng với khoá công khai gửi lên. */
+  /** The device must sign the nonce, proving it holds the private key of the public key it sends. */
   private async proveKey(body: Record<string, unknown>, mail: string) {
     const device = registration(body['device']);
     const nonce = str(body['nonce'], 'nonce', 100);
@@ -101,7 +101,7 @@ export class AuthService {
         throw fail(409, 'email_taken', 'Email này đã có tài khoản. Hãy đăng nhập.');
       }
       await q('insert into accounts(id, email, password_hash) values ($1,$2,$3)', [accountId, mail, passwordHash]);
-      // Thiết bị đầu tiên là gốc của chuỗi tin cậy.
+      // The first device is the root of the chain of trust.
       await this.devices.insert(q, accountId, deviceId, device, 'approved');
       for (const c of recoveryCodes) await q('insert into recovery_codes(account_id, code_hash) values ($1,$2)', [accountId, this.codeHash(c)]);
       await event(q, accountId, deviceId, 'account.created', null);
@@ -130,7 +130,7 @@ export class AuthService {
         if (old['account_id'] !== accountId || old['status'] === 'revoked') throw fail(403, 'revoked', 'Khoá thiết bị này không dùng được nữa.');
         return old['id'] as string;
       }
-      // Mật khẩu đúng chỉ mới tạo được thiết bị CHỜ DUYỆT; nó chưa xem hay điều khiển được gì.
+      // A correct password only creates a PENDING device; it cannot see or control anything yet.
       await q("delete from devices where account_id = $1 and status = 'pending' and created_at < now() - interval '1 day'", [accountId]);
       const pending = await q("select count(*)::int as n from devices where account_id = $1 and status = 'pending'", [accountId]);
       if (pending[0]!['n'] >= 10) throw fail(429, 'too_many_pending', 'Có quá nhiều thiết bị đang chờ duyệt.');
@@ -172,7 +172,7 @@ export class AuthService {
     return this.me({ ...who, device: (await this.devices.row(who.accountId, who.device.id))! });
   }
 
-  /** Thay toàn bộ mã khôi phục, ví dụ khi mã cũ bị lộ. Đòi mật khẩu vì mã này cho vào thẳng tài khoản. */
+  /** Replaces all recovery codes, for example after a leak. Requires the password, since a code opens the account. */
   async renewCodes(who: Principal, body: Record<string, unknown>): Promise<{ recoveryCodes: string[] }> {
     await this.checkPassword(who, body['password']);
     const recoveryCodes = Array.from({ length: 8 }, recoveryCode);
@@ -198,7 +198,7 @@ export class AuthService {
     await event(this.db.query, who.accountId, who.device.id, 'password.changed', null);
   }
 
-  /** Chỉ dành cho chính máy chạy máy chủ, không có API nào gọi tới. Mật khẩu mới vẫn chỉ tạo được thiết bị chờ duyệt. */
+  /** Only for the machine running the server; no API calls it. The new password still only creates pending devices. */
   async resetPassword(mail: string, next: string): Promise<void> {
     const to = email(mail);
     const passwordHash = await hash(newPassword(next));

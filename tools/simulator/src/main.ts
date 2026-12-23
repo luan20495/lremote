@@ -1,6 +1,6 @@
 /**
- * Máy giả lập: một "máy tính" vẽ trên canvas, nói đúng giao thức của app thật.
- * CHỈ dùng để phát triển. Có thể tự duyệt mọi thiết bị, nên đừng trỏ vào máy chủ thật.
+ * Simulator: a "computer" drawn on a canvas that speaks the real app's protocol.
+ * For development ONLY. It can approve any device by itself, so never point it at a real server.
  */
 import { app, BrowserWindow, net, protocol } from 'electron';
 import { dirname, join, normalize } from 'node:path';
@@ -12,12 +12,12 @@ const viewer = process.argv.includes('--viewer');
 
 const server = new URL(arg('server', 'http://localhost:8787'));
 if (!viewer && !process.env['SIM_ANY'] && !['localhost', '127.0.0.1'].includes(server.hostname)) {
-  console.error('Máy giả lập chỉ chạy với máy chủ trên localhost.');
+  console.error('The simulator only runs against a server on localhost.');
   process.exit(1);
 }
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-// Giống app thật: hiện hình ngay, dùng IP thật trong mạng nội bộ.
+// Same as the real app: show frames at once and use real IPs on the local network.
 if (!process.env['SIM_NO_TUNE']) app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 if (process.getuid?.() === 0) app.commandLine.appendSwitch('no-sandbox');
@@ -33,7 +33,7 @@ void app.whenReady().then(() => {
   win.webContents.on('console-message', (e) => console.log(e.message));
   const q = new URLSearchParams({
     server: server.origin, email: arg('email', 'sim@noidesk.local'), password: arg('password', 'noidesk-sim-2026'),
-    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Máy giả lập'), platform: arg('platform', 'windows'), motion: arg('motion', '0'),
+    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Simulator'), platform: arg('platform', 'windows'), motion: arg('motion', '0'),
   });
   void win.loadURL(`app://noidesk/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
 });

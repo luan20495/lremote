@@ -158,7 +158,7 @@ try {
     await page.getByText('Máy của bạn').waitFor({ timeout: 5000 });
   });
   await step('the list shows the online computer', async () => {
-    await page.getByText('Máy giả lập').waitFor({ timeout: 5000 });
+    await page.getByText('Simulator').waitFor({ timeout: 5000 });
     await page.getByText('Sẵn sàng').waitFor({ timeout: 5000 });
     await shot('03-devices');
   });
@@ -304,7 +304,7 @@ try {
   await step('switches displays', async () => {
     await press('Màn hình');
     await shot('10-displays');
-    await page.getByRole('button', { name: /^Màn hình 2/ }).click();
+    await page.getByRole('button', { name: /^Display 2/ }).click();
     await until('display 2', async () => (await st()).shown === 'sim-2');
     await until('info', () => page.evaluate(() => session.info.active === 'sim-2'));
   });

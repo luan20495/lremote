@@ -1,9 +1,9 @@
 import { parseObject } from './control.js';
 
 /**
- * Sự kiện chuột và phím. `n` tăng dần trên cả hai kênh: di chuột đi kênh không đảm bảo (nhanh),
- * bấm và gõ đi kênh có thứ tự, nên một lần di chuột tới trễ sẽ bị bỏ thay vì kéo con trỏ lùi lại.
- * Toạ độ x, y nằm trong 0..1 của màn hình đang xem.
+ * Mouse and keyboard events. `n` increases across both channels: moves travel on the unreliable (fast)
+ * channel, clicks and keys on the ordered one, so a late move is dropped instead of dragging the pointer back.
+ * x and y are within 0..1 of the display being viewed.
  */
 export type InputEvent =
   | { t: 'm'; n: number; x: number; y: number }
@@ -16,7 +16,7 @@ export type InputEvent =
 const unit = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
 const small = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) <= 10_000;
 
-/** Kiểm tra chặt mọi thứ đến từ mạng trước khi cho chạm vào bàn phím và chuột của máy. */
+/** Strict check of everything from the network before it may touch the machine's keyboard and mouse. */
 export function parseInput(raw: unknown): InputEvent | null {
   const m = parseObject(raw);
   if (!m || !Number.isSafeInteger(m['n'])) return null;
@@ -44,16 +44,16 @@ export function parseInput(raw: unknown): InputEvent | null {
 }
 
 interface KeyMap {
-  /** Mã phím ảo macOS (kVK_*). */
+  /** macOS virtual key code (kVK_*). */
   mac: number;
-  /** Scan code Set 1 của Windows; cộng 0xE000 nếu là phím mở rộng. */
+  /** Windows Set 1 scan code; plus 0xE000 for extended keys. */
   win: number;
-  /** Keycode evdev + 8 của X11 (bản Linux chỉ dùng để kiểm thử). */
+  /** X11 evdev keycode + 8 (the Linux build is for testing only). */
   x11: number;
 }
 const k = (mac: number, win: number, x11: number): KeyMap => ({ mac, win, x11 });
 
-/** Khoá là `KeyboardEvent.code`, tức vị trí phím vật lý, nên không phụ thuộc bố cục bàn phím hay bộ gõ. */
+/** Keyed by `KeyboardEvent.code`, the physical key position, so layouts and input methods do not matter. */
 export const KEYS: Readonly<Record<string, KeyMap>> = {
   KeyA: k(0x00, 0x1e, 38), KeyB: k(0x0b, 0x30, 56), KeyC: k(0x08, 0x2e, 54), KeyD: k(0x02, 0x20, 40),
   KeyE: k(0x0e, 0x12, 26), KeyF: k(0x03, 0x21, 41), KeyG: k(0x05, 0x22, 42), KeyH: k(0x04, 0x23, 43),
@@ -88,14 +88,14 @@ export const KEYS: Readonly<Record<string, KeyMap>> = {
   NumpadEnter: k(0x4c, 0xe01c, 104), NumpadEqual: k(0x51, 0x59, 125),
 };
 
-/** Đổi phím tắt giữa Mac và Windows: Cmd bên này thành Ctrl bên kia và ngược lại. */
+/** Maps shortcut keys between Mac and Windows: Cmd on one side becomes Ctrl on the other. */
 export function remapModifier(code: string, viewerIsMac: boolean, hostIsMac: boolean): string {
   if (viewerIsMac === hostIsMac) return code;
   if (viewerIsMac) return code === 'MetaLeft' || code === 'MetaRight' ? 'ControlLeft' : code === 'ControlLeft' ? 'MetaLeft' : code;
   return code === 'ControlLeft' ? 'MetaLeft' : code === 'ControlRight' ? 'MetaRight' : code === 'MetaLeft' ? 'ControlLeft' : code;
 }
 
-/** Phím tắt riêng của từng hệ, để giao diện đưa thành nút một chạm. Tên phím là phím thật của máy kia. */
+/** Shortcuts of each system, for one-tap buttons. Codes are the real keys of the controlled machine. */
 export const SHORTCUTS: Record<'mac' | 'windows', { label: string; codes: string[] }[]> = {
   windows: [
     { label: 'Phím Windows', codes: ['MetaLeft'] },
@@ -126,9 +126,9 @@ export const SHORTCUTS: Record<'mac' | 'windows', { label: string; codes: string
 };
 
 /**
- * Đổi phím bấm ở máy này thành phím có cùng ý nghĩa ở máy kia, khi hai bên khác hệ.
- * Ctrl và Cmd đổi chỗ (Ctrl+C thành ⌘C). Riêng phím đổi ứng dụng phải nhớ trạng thái:
- * Alt+Tab từ Windows thành ⌘Tab trên Mac, và ngược lại.
+ * Turns a key pressed here into the key with the same meaning there, when the two systems differ.
+ * Ctrl and Cmd trade places (Ctrl+C becomes Cmd+C). Switching apps needs state:
+ * Alt+Tab on Windows becomes Cmd+Tab on a Mac, and the other way round.
  */
 export class KeyMapper {
   private held: string | null = null;

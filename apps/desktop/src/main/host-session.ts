@@ -1,4 +1,4 @@
-import type { Consent, DisplayInfo, InputEvent } from '@noidesk/core';
+import { APP_NAME, type Consent, type DisplayInfo, type InputEvent } from '@noidesk/core';
 import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, powerSaveBlocker, screen, systemPreferences, type Display } from 'electron';
 import { execFile } from 'node:child_process';
 import { createBackend, Injector } from './input/index.js';
@@ -6,8 +6,8 @@ import { settings } from './settings.js';
 import { pageUrl, preload } from './windows.js';
 
 /**
- * Trạng thái phiên phía máy bị điều khiển. Nằm ở tiến trình chính, vì đây là nơi duy nhất
- * chạm được vào chuột và phím: không có phiên đang hiện dấu hiệu thì mọi lệnh nhập bị bỏ.
+ * Session state on the controlled machine. It lives in the main process because this is the only place
+ * that can touch the mouse and keyboard: without a session showing its sign, every input is dropped.
  */
 export class HostControl {
   private injector: Injector | null = null;
@@ -19,7 +19,7 @@ export class HostControl {
 
   constructor(private readonly hooks: { stop(): void; changed(): void; clip(text: string): void }) {}
 
-  /** Gọi sau khi app sẵn sàng. */
+  /** Call once the app is ready. */
   watchDisplays(): void {
     screen.on('display-metrics-changed', () => this.displayId && this.setDisplay(this.displayId));
     screen.on('display-removed', (_e, d) => String(d.id) === this.displayId && this.hooks.stop());
@@ -44,7 +44,7 @@ export class HostControl {
     });
   }
 
-  /** Phần lõi đã kiểm tra chữ ký và chuỗi duyệt trước khi gọi tới đây. Hỏi người đang ngồi ở máy, trừ khi máy để chế độ vào thẳng. Đóng cửa sổ hoặc quá 30 giây đều tính là không đồng ý. */
+  /** The core has already checked the signature and the approval chain. Asks the person at the machine, unless it is in direct mode. Closing the window or 30 seconds of silence means no. */
   async consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent> {
     if (settings().access === 'direct') return 'yes';
     if (Object.hasOwn(settings().unattended, p.deviceId) && settings().unattended[p.deviceId] === p.publicKey) return 'yes';
@@ -54,7 +54,7 @@ export class HostControl {
       const win = new BrowserWindow({
         width, height, x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 3),
         resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true, show: false,
-        title: 'NoiDesk', webPreferences: { preload: preload('prompt'), sandbox: true, contextIsolation: true },
+        title: APP_NAME, webPreferences: { preload: preload('prompt'), sandbox: true, contextIsolation: true },
       });
       win.setMenuBarVisibility(false);
       win.setAlwaysOnTop(true, 'screen-saver');
@@ -74,7 +74,7 @@ export class HostControl {
       const timer = setTimeout(() => finish('timeout'), 30_000);
       ipcMain.on('prompt:answer', onAnswer);
       win.on('closed', () => finish('denied'));
-      // showInactive: cú gõ Enter đang dở của người dùng không vô tình bấm Cho phép.
+      // showInactive: an Enter the person was already typing must not press Allow by accident.
       win.once('ready-to-show', () => win.showInactive());
       void win.loadURL(pageUrl('consent', { name: p.name, code: p.code }));
     });
@@ -87,7 +87,7 @@ export class HostControl {
     this.showBanner(p.name);
     this.blocker = powerSaveBlocker.start('prevent-display-sleep');
     if (process.platform === 'darwin') execFile('/usr/bin/caffeinate', ['-u', '-t', '2'], () => undefined);
-    // Chỉ gửi thứ được chép TRONG phiên, không gửi nội dung có sẵn từ trước.
+    // Send only what is copied DURING the session, not what was there before.
     let first = true;
     this.clipTimer = setInterval(() => {
       if (!settings().clipboard) return;
@@ -101,7 +101,7 @@ export class HostControl {
   }
 
   private bounds(d: Display): Electron.Rectangle {
-    if (process.platform === 'darwin') return d.bounds; // CGEvent dùng điểm, trùng với toạ độ của Electron.
+    if (process.platform === 'darwin') return d.bounds; // CGEvent works in points, the same as Electron's coordinates.
     if (process.platform === 'win32') return screen.dipToScreenRect(null, d.bounds);
     const { x, y, width, height } = d.bounds;
     const k = d.scaleFactor;
@@ -160,7 +160,7 @@ export class HostControl {
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     this.place(win);
     win.once('ready-to-show', () => win.showInactive());
-    // Dấu hiệu mà mất thì phiên cũng phải dừng: không có chế độ điều khiển ngầm.
+    // If the sign goes away the session must stop too: there is no hidden control.
     win.on('closed', () => this.banner === win && this.hooks.stop());
     win.webContents.on('render-process-gone', () => this.banner === win && this.hooks.stop());
     win.on('hide', () => this.banner === win && this.hooks.stop());
@@ -173,7 +173,7 @@ export class HostControl {
 }
 
 export interface Permissions {
-  /** Hệ điều hành này có đòi cấp quyền không. */
+  /** Whether this operating system requires permissions. */
   needed: boolean;
   screen: boolean;
   input: boolean;
@@ -194,7 +194,7 @@ export async function requestPermission(kind: unknown): Promise<string | null> {
     systemPreferences.isTrustedAccessibilityClient(true);
     return 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
   }
-  // Gọi một lần để macOS đưa app vào danh sách ghi màn hình.
+  // Call it once so macOS lists the app under Screen Recording.
   await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
   return 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
 }

@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { Gateway } from './gateway.js';
 import { fail } from './limits.js';
 
-/** Kênh tin qua HTTPS cho trình duyệt không mở được WebSocket. */
+/** Message link over HTTPS for browsers that cannot open a WebSocket. */
 @Controller('api/v1/channel')
 export class ChannelController {
   constructor(@Inject(Gateway) private readonly gateway: Gateway) {}

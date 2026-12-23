@@ -2,12 +2,12 @@ import { KEYS } from '@noidesk/core';
 import koffi from 'koffi';
 import type { Backend, Button } from './types.js';
 
-/** Linux/X11. Chỉ để kiểm thử đầu cuối trên máy chủ CI, chưa phải bản cho người dùng. */
+/** Linux/X11. Only for end-to-end tests on CI, not a build for users. */
 export function createX11Backend(): Backend {
   const x = koffi.load('libX11.so.6');
   const t = koffi.load('libXtst.so.6');
   const dpy: unknown = x.func('void *XOpenDisplay(const char *name)')(null);
-  if (!dpy) throw new Error('Không mở được màn hình X11');
+  if (!dpy) throw new Error('cannot open the X11 display');
   const Flush = x.func('int XFlush(void *d)');
   const Sync = x.func('int XSync(void *d, int discard)');
   const Root = x.func('unsigned long XDefaultRootWindow(void *d)');
@@ -17,7 +17,9 @@ export function createX11Backend(): Backend {
   const Btn = t.func('int XTestFakeButtonEvent(void *d, unsigned int b, int down, unsigned long delay)');
   const Key = t.func('int XTestFakeKeyEvent(void *d, unsigned int code, int down, unsigned long delay)');
   const map: Record<Button, number> = { 0: 1, 1: 2, 2: 3 };
-  const SPARE = 247;
+  // Unused key codes, taken in turn: a busy app looks a key up late, so its code must not be remapped too soon.
+  const SPARE = [247, 248, 249, 250, 251, 252, 253, 254];
+  let turn = 0;
   let restX = 0;
   let restY = 0;
   const notch = (n: number, plus: number, minus: number) => {
@@ -52,13 +54,14 @@ export function createX11Backend(): Backend {
       for (const ch of s) {
         const cp = ch.codePointAt(0)!;
         const sym = ch === '\n' ? 0xff0d : cp < 0x100 ? cp : 0x01000000 | cp;
-        Remap(dpy, SPARE, 2, [sym, sym], 1);
+        const code = SPARE[turn++ % SPARE.length]!;
+        Remap(dpy, code, 2, [sym, sym], 1);
         Sync(dpy, 0);
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
-        Key(dpy, SPARE, 1, 0);
-        Key(dpy, SPARE, 0, 0);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+        Key(dpy, code, 1, 0);
+        Key(dpy, code, 0, 0);
         Sync(dpy, 0);
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
       }
     },
     cursor() {

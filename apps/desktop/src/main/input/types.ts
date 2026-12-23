@@ -2,15 +2,15 @@ import type { InputEvent } from '@noidesk/core';
 
 export type Button = 0 | 1 | 2;
 
-/** Lớp mỏng gọi thẳng API của hệ điều hành. Toạ độ theo đơn vị mà API đó dùng. */
+/** Thin layer over the operating system's API. Coordinates use whatever unit that API uses. */
 export interface Backend {
-  /** `held` là nút đang giữ, để macOS phân biệt di chuột và kéo. */
+  /** `held` is the button being held, so macOS can tell a move from a drag. */
   move(x: number, y: number, held: Button | null): void;
   button(b: Button, down: boolean, x: number, y: number): void;
   wheel(dx: number, dy: number): void;
   key(code: string, down: boolean): void;
   text(s: string): void;
-  /** Vị trí con trỏ hiện tại, dùng cho tự kiểm tra. */
+  /** Current pointer position, for the self-test. */
   cursor(): { x: number; y: number };
 }
 
@@ -21,7 +21,7 @@ export interface Rect {
   height: number;
 }
 
-/** Nhớ phím và nút đang giữ, để không bao giờ để lại một phím kẹt khi phiên đứt. */
+/** Remembers held keys and buttons, so a broken session never leaves one stuck. */
 export class Injector {
   private readonly keys = new Set<string>();
   private readonly buttons = new Set<Button>();
@@ -36,7 +36,7 @@ export class Injector {
 
   private at(x: number, y: number): { x: number; y: number } {
     const { rect: r } = this;
-    // Điểm cuối cùng là width - 1; vượt qua là sang màn hình bên cạnh.
+    // The last point is width - 1; beyond that lies the next display.
     return (this.pos = { x: r.x + x * Math.max(0, r.width - 1), y: r.y + y * Math.max(0, r.height - 1) });
   }
 
@@ -57,7 +57,7 @@ export class Injector {
       case 'w':
         return this.backend.wheel(e.dx, e.dy);
       case 'k':
-        if (e.d) this.keys.add(e.c); // Lặp phím vẫn được chuyển tiếp.
+        if (e.d) this.keys.add(e.c); // Key repeats are still passed on.
         else if (!this.keys.delete(e.c)) return;
         return this.backend.key(e.c, e.d);
       case 'x':

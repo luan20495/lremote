@@ -1,4 +1,4 @@
-# Máy chủ thuê có IP công khai: docker compose --env-file .env up -d --build
+# Rented server with a public IP: docker compose --env-file .env up -d --build
 services:
   server:
     build: { context: .., dockerfile: deploy/Dockerfile }

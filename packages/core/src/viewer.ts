@@ -1,11 +1,11 @@
 import {
-  MAX_CLIPBOARD, parseObject, KeyMapper, SignalSigner, SignalVerifier,
+  MAX_CLIPBOARD, parseObject, APP_NAME, KeyMapper, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@noidesk/protocol';
 import type { NoiDeskClient } from './client.js';
 import { Emitter } from './emitter.js';
 
-/** waiting: đang chờ người ngồi ở máy kia đồng ý. */
+/** waiting: calling the other machine, which may be asking the person there. */
 export type ViewerState = 'waiting' | 'connecting' | 'connected' | 'unstable' | 'ended';
 
 export interface HostInfo {
@@ -14,9 +14,9 @@ export interface HostInfo {
   displays: DisplayInfo[];
   active: string;
   clipboard: boolean;
-  /** false: máy kia chưa cấp quyền điều khiển, chỉ xem được. */
+  /** false: the other machine has not granted control, so this is view-only. */
   canInput: boolean;
-  /** Máy kia đang ở màn hình khoá, có thể không thấy hình hoặc không gõ được. */
+  /** The other machine is at its lock screen; there may be no picture or no way to type. */
   locked?: boolean;
 }
 
@@ -27,20 +27,20 @@ export interface LinkStats {
   width: number | null;
   height: number | null;
   codec: string | null;
-  /** direct: hai máy nối thẳng. relay: đi qua TURN. */
+  /** direct: the two machines talk directly. relay: through TURN. */
   route: 'direct' | 'relay' | null;
-  /** lan: cùng mạng. internet: nối thẳng qua internet. relay: qua TURN. */
+  /** lan: same network. internet: direct over the internet. relay: through TURN. */
   network: 'lan' | 'internet' | 'relay' | null;
-  /** Thời gian một hình nằm chờ ghép và giải mã ở máy này. */
+  /** Time a frame spends being assembled and decoded on this machine. */
   receiveMs: number | null;
-  /** Thời gian nén một hình ở máy kia, và có dùng phần cứng không. */
+  /** Time to encode a frame on the other machine, and whether hardware does it. */
   encodeMs: number | null;
   hardware: boolean | null;
-  /** Điều gì đang giữ chất lượng lại ở máy kia. */
+  /** What is holding quality back on the other machine. */
   limitedBy: 'none' | 'cpu' | 'bandwidth' | null;
-  /** Ước tính từ lúc màn hình kia đổi tới lúc hình tới tay: nén + nửa vòng mạng + nhận. Không gồm lúc quay và lúc hiện hình. */
+  /** Estimate from a change on the remote screen to the frame being ready here: encoding + half a round trip + receiving. Excludes capture and display. */
   latencyMs: number | null;
-  /** Tỷ lệ gói mất trong giây vừa rồi, 0..1. */
+  /** Share of packets lost in the last second, 0..1. */
   loss: number | null;
 }
 
@@ -57,7 +57,7 @@ const REASONS: Record<string, string> = {
   timeout: 'Không ai bấm đồng ý trên máy kia.',
   busy: 'Máy kia đang được một thiết bị khác điều khiển.',
   untrusted: 'Máy kia chưa tin thiết bị này. Hãy xác nhận trên chính máy đó.',
-  'no-permission': 'Máy kia chưa cấp quyền ghi màn hình cho NoiDesk.',
+  'no-permission': `Máy kia chưa cấp quyền ghi màn hình cho ${APP_NAME}.`,
   'host-stopped': 'Người ở máy kia đã ngắt phiên.',
   host_offline: 'Máy kia không trực tuyến.',
   same_device: 'Không thể điều khiển chính máy này.',
@@ -69,12 +69,12 @@ const REASONS: Record<string, string> = {
 };
 export const reasonText = (r: string | undefined) => (r ? (REASONS[r] ?? 'Phiên đã kết thúc.') : '');
 
-/** Một phiên điều khiển, nhìn từ phía người điều khiển. */
+/** One control session, seen from the controlling side. */
 export class ViewerSession extends Emitter<Events> {
   readonly id = crypto.randomUUID();
   state: ViewerState = 'waiting';
   info: HostInfo | null = null;
-  /** Đổi Cmd và Ctrl khi hai bên khác hệ điều hành. */
+  /** Swap Cmd and Ctrl when the two systems differ. */
   swapModifiers = true;
   private readonly keys = new KeyMapper();
   private pc: RTCPeerConnection | null = null;
@@ -117,7 +117,7 @@ export class ViewerSession extends Emitter<Events> {
     this.verifier = new SignalVerifier(host.publicKey, this.id, host.id, id.deviceId);
     this.off = this.client.on('message', (m) => {
       this.chain = this.chain.then(() => this.onMessage(m)).catch((e: unknown) => {
-        console.error('NoiDesk viewer:', e);
+        console.error('viewer:', e);
         this.end('bad-signature');
       });
     });
@@ -136,7 +136,7 @@ export class ViewerSession extends Emitter<Events> {
     if (this.state === 'ended' || !('sessionId' in m) || m.sessionId !== this.id) return;
     if (m.t === 'error') return this.finish(m.code);
     if (m.t === 'session.ended') {
-      // Mất kênh tới máy chủ không làm đứt phiên đang chạy thẳng giữa hai máy.
+      // Losing the server link does not end a session that runs directly between the two machines.
       if (m.reason === 'disconnected' && this.pc?.connectionState === 'connected') return;
       return this.finish(m.reason);
     }
@@ -149,7 +149,7 @@ export class ViewerSession extends Emitter<Events> {
     }
   }
 
-  /** Nhờ máy kia tìm lại đường truyền. Hình và phím vẫn chạy trên đường cũ cho tới khi có đường mới. */
+  /** Asks the other machine to find a new route. Picture and keys keep using the old route until then. */
   private reroute(): void {
     if (!this.pc || this.state === 'ended' || performance.now() - this.lastReroute < 6000) return;
     this.lastReroute = performance.now();
@@ -164,7 +164,7 @@ export class ViewerSession extends Emitter<Events> {
       this.set('connecting');
       pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
       pc.ontrack = (e) => {
-        // Không giữ đệm: với điều khiển từ xa, hình mới quan trọng hơn hình mượt.
+        // No buffering: for remote control a fresh frame matters more than a smooth one.
         if ('jitterBufferTarget' in e.receiver) (e.receiver as { jitterBufferTarget: number | null }).jitterBufferTarget = 0;
         this.emit('stream', e.streams[0] ?? new MediaStream([e.track]));
       };
@@ -223,7 +223,7 @@ export class ViewerSession extends Emitter<Events> {
     this.emit('state', { state, ...(reason ? { reason } : {}) });
   }
 
-  // --- Điều khiển. x và y trong 0..1 của màn hình đang xem. ---
+  // --- Control. x and y are within 0..1 of the display being viewed. ---
 
   private event(ch: RTCDataChannel | null, e: InputEvent): void {
     if (ch?.readyState === 'open') ch.send(JSON.stringify(e));
@@ -232,7 +232,7 @@ export class ViewerSession extends Emitter<Events> {
   move(x: number, y: number): void {
     this.lastMove = { x: clamp(x), y: clamp(y) };
     if (this.moveTimer) return;
-    // Lần đầu gửi ngay, các lần dồn dập sau đó gộp lại còn khoảng 125 lần mỗi giây.
+    // The first one goes out at once; bursts after that are merged to about 125 per second.
     const wait = this.movedAt + 8 - performance.now();
     if (wait <= 0) return this.flushMove();
     this.moveTimer = setTimeout(() => {
@@ -254,12 +254,12 @@ export class ViewerSession extends Emitter<Events> {
     this.button(b, true, x, y);
     this.button(b, false, x, y);
   }
-  /** Theo pixel, dương là cuộn xuống hoặc sang phải, giống WheelEvent. */
+  /** In pixels; positive scrolls down or right, like WheelEvent. */
   wheel(dx: number, dy: number): void {
     const c = (v: number) => Math.max(-10_000, Math.min(10_000, v));
     if (dx || dy) this.event(this.input, { t: 'w', n: ++this.n, dx: c(dx), dy: c(dy) });
   }
-  /** `code` là KeyboardEvent.code. */
+  /** `code` is KeyboardEvent.code. */
   key(code: string, down: boolean): void {
     const keys = this.swapModifiers ? this.keys.map(code, down, this.opts.viewerIsMac, this.info?.platform === 'mac') : [{ code, down }];
     for (const k of keys) this.event(this.input, { t: 'k', n: ++this.n, c: k.code, d: k.down });
@@ -268,7 +268,7 @@ export class ViewerSession extends Emitter<Events> {
     for (const c of codes) this.key(c, true);
     for (const c of [...codes].reverse()) this.key(c, false);
   }
-  /** Gõ chữ đã hoàn chỉnh, ví dụ từ bàn phím cảm ứng hoặc bộ gõ tiếng Việt. */
+  /** Types finished text, for example from a touch keyboard or a Vietnamese input method. */
   text(s: string): void {
     for (let i = 0; i < s.length; ) {
       let end = Math.min(i + 500, s.length);
@@ -277,7 +277,7 @@ export class ViewerSession extends Emitter<Events> {
       i = end;
     }
   }
-  /** Nhả mọi phím và nút đang giữ. Gọi khi cửa sổ mất tiêu điểm. */
+  /** Releases every held key and button. Call when the window loses focus. */
   releaseAll(): void {
     this.keys.reset();
     this.event(this.input, { t: 'r', n: ++this.n });
@@ -310,7 +310,7 @@ export class ViewerSession extends Emitter<Events> {
         if (l) {
           out.kbps = Math.round(((s.bytesReceived - l.bytesReceived) * 8) / (s.timestamp - l.timestamp));
           const frames = s.framesDecoded - l.framesDecoded;
-          // Từ gói đầu tiên của hình tới khi giải mã xong, gồm cả lúc chờ trong bộ đệm.
+          // From the frame's first packet to the end of decoding, including time in the buffer.
           if (frames > 0) out.receiveMs = round(((s.totalProcessingDelay - l.totalProcessingDelay) / frames) * 1000);
           const lost = Math.max(0, s.packetsLost - l.packetsLost);
           const got = s.packetsReceived - l.packetsReceived;
@@ -350,7 +350,7 @@ export class ViewerSession extends Emitter<Events> {
     clearTimeout(this.failTimer);
     if (this.moveTimer) clearTimeout(this.moveTimer);
     this.set('ended', reason);
-    // Cho kênh kịp gửi nốt lệnh nhả phím.
+    // Give the channel time to send the final key releases.
     const pc = this.pc;
     setTimeout(() => pc?.close(), 100);
   }
@@ -359,13 +359,13 @@ export class ViewerSession extends Emitter<Events> {
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const round = (v: number) => Math.round(v * 10) / 10;
 
-/** Địa chỉ trong mạng nội bộ, gồm cả IPv6 nội bộ và tên .local mà trình duyệt dùng để che IP. */
+/** Private network address, including local IPv6 and the .local names browsers use to hide IPs. */
 export function isPrivate(a: string | null | undefined): boolean {
   if (!a) return false;
   return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^(::1$|f[cd]|fe[89ab])|\.local$/i.test(a);
 }
 
-/** Cùng một router có thể nối bằng IPv6 công khai; khi đó 64 bit đầu giống nhau. */
+/** Behind one router the link may use public IPv6; the first 64 bits are then the same. */
 export function sameSubnet(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
   if (a.includes(':') !== b.includes(':')) return false;

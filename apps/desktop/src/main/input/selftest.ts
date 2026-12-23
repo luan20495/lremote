@@ -1,6 +1,6 @@
 /**
- * Tự kiểm tra phần điều khiển trên máy thật: npm run selftest -w @noidesk/desktop
- * Di chuột quanh vài điểm rồi đọc lại vị trí. Không bấm và không gõ gì.
+ * Self-test of input on a real machine: npm run selftest -w @noidesk/desktop
+ * Moves the pointer to a few points and reads it back. It clicks and types nothing.
  */
 import { createBackend } from './index.js';
 
@@ -13,8 +13,8 @@ for (const [x, y] of [[200, 200], [333, 257], [101, 402], [640, 360]] as const) 
   const p = b.cursor();
   const ok = Math.abs(p.x - x) <= 1 && Math.abs(p.y - y) <= 1;
   if (!ok) bad++;
-  console.log(`${ok ? 'đạt ' : 'HỎNG'}  yêu cầu ${x},${y}  đọc lại ${p.x},${p.y}`);
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  asked ${x},${y}  read ${p.x},${p.y}`);
 }
 b.move(start.x, start.y, null);
-if (bad && process.platform === 'darwin') console.log('Trên Mac: cấp quyền Trợ năng (Accessibility) cho ứng dụng Terminal đang chạy lệnh này rồi thử lại.');
+if (bad && process.platform === 'darwin') console.log('On a Mac: grant Accessibility to the terminal running this command, then try again.');
 process.exit(bad ? 1 : 0);

@@ -5,9 +5,9 @@ import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
 
-/** TEST_DATABASE_URL: chạy cùng bộ kiểm thử trên PostgreSQL thật. */
+/** TEST_DATABASE_URL: run the same tests against a real PostgreSQL. */
 const DATABASE_URL = process.env['TEST_DATABASE_URL'] ?? '';
-const PASS = 'mat khau rat dai 2026';
+const PASS = 'a rather long password 2026';
 const run = randomUUID().slice(0, 8);
 const mail = (n: string) => `${n}-${run}@example.test`;
 let server: Running;
@@ -15,7 +15,7 @@ const clients: NoiDeskClient[] = [];
 
 before(async () => {
   server = await start({
-    ...loadConfig({ PORT: '0', DATABASE_URL, SIGNUP_CODE: 'moi-ban', TURN_URLS: 'turn:turn.test:3478', TURN_SECRET: 'x'.repeat(32) }),
+    ...loadConfig({ PORT: '0', DATABASE_URL, SIGNUP_CODE: 'invite-me', TURN_URLS: 'turn:turn.test:3478', TURN_SECRET: 'x'.repeat(32) }),
     dataDir: ':memory:',
     ipLimitScale: 100,
   });
@@ -31,7 +31,7 @@ const make = (role: 'ui' | 'host' = 'ui', store = new MemoryStore()) => {
   return Object.assign(c, { store });
 };
 const p = (email: string, extra = {}) => ({
-  serverUrl: server.url, email, password: PASS, name: 'Máy A', platform: 'mac' as const, canHost: true, signupCode: 'moi-ban', ...extra,
+  serverUrl: server.url, email, password: PASS, name: 'Machine A', platform: 'mac' as const, canHost: true, signupCode: 'invite-me', ...extra,
 });
 const code = (c: string) => (e: unknown) => e instanceof ApiError && e.code === c;
 const until = async <T>(fn: () => T | Promise<T>, what: string): Promise<NonNullable<T>> => {
@@ -40,20 +40,20 @@ const until = async <T>(fn: () => T | Promise<T>, what: string): Promise<NonNull
     if (v) return v as NonNullable<T>;
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error(`Chờ quá lâu: ${what}`);
+  throw new Error(`Timed out: ${what}`);
 };
 
 async function pair(name: string) {
   const a = make();
   await a.register(p(mail(name)));
   const b = make();
-  await b.login(p(mail(name), { name: 'Điện thoại', platform: 'ios' }));
+  await b.login(p(mail(name), { name: 'Phone', platform: 'ios' }));
   await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
   await b.reloadMe();
   return { a, b };
 }
 
-test('đăng ký, đăng nhập, duyệt, thu hồi', async () => {
+test('sign up, sign in, approve, revoke', async () => {
   const a = make();
   const { me, recoveryCodes } = await a.register(p(mail('flow')));
   assert.equal(me.device.status, 'approved');
@@ -68,7 +68,7 @@ test('đăng ký, đăng nhập, duyệt, thu hồi', async () => {
 
   const list = await a.devices();
   const pending = list.find((d) => d.status === 'pending')!;
-  assert.equal(pending.canHost, false, 'iPad không được khai là máy cho điều khiển');
+  assert.equal(pending.canHost, false, 'an iPad cannot claim to be controllable');
   assert.equal(await a.trusts(pending.id, list), false);
   await a.approve(pending);
   await b.reloadMe();
@@ -78,34 +78,34 @@ test('đăng ký, đăng nhập, duyệt, thu hồi', async () => {
 
   await a.revoke(pending.id);
   await assert.rejects(b.devices(), code('revoked'));
-  assert.equal(b.identity, null, 'khoá trên máy bị thu hồi phải được xoá');
+  assert.equal(b.identity, null, 'the key on a revoked machine must be erased');
   assert.ok((await a.history()).some((h) => h.kind === 'device.revoked'));
 });
 
-test('token mới lấy bằng khoá thiết bị, không cần mật khẩu', async () => {
+test('new tokens come from the device key, without a password', async () => {
   const { a } = await pair('restore');
   const again = make('ui', a.store);
   assert.equal((await again.restore())?.email, mail('restore'));
   assert.ok((await again.devices()).length === 2);
 });
 
-test('sai mật khẩu, sai mã mời, mật khẩu yếu, email trùng', async () => {
+test('wrong password, wrong invite code, weak password, duplicate email', async () => {
   await make().register(p(mail('neg')));
-  await assert.rejects(make().login(p(mail('neg'), { password: 'sai mat khau roi nhe' })), code('bad_credentials'));
-  await assert.rejects(make().login(p(mail('khong-co'))), code('bad_credentials'));
+  await assert.rejects(make().login(p(mail('neg'), { password: 'not the right password' })), code('bad_credentials'));
+  await assert.rejects(make().login(p(mail('missing'))), code('bad_credentials'));
   await assert.rejects(make().register(p(mail('neg'))), code('email_taken'));
-  await assert.rejects(make().register(p(mail('neg2'), { signupCode: 'sai' })), code('signup_code'));
-  for (const password of ['ngan1', '123456', 'aaaaaaaa']) await assert.rejects(make().register(p(mail('neg2'), { password })), code('weak_password'));
-  await make().register(p(mail('neg2'), { password: 'meo9ka' }));
+  await assert.rejects(make().register(p(mail('neg2'), { signupCode: 'wrong' })), code('signup_code'));
+  for (const password of ['sho1t', '123456', 'aaaaaaaa']) await assert.rejects(make().register(p(mail('neg2'), { password })), code('weak_password'));
+  await make().register(p(mail('neg2'), { password: 'cat9ka' }));
 });
 
-test('dò mật khẩu bị chặn sau 10 lần', async () => {
+test('password guessing is blocked after 10 tries', async () => {
   await make().register(p(mail('brute')));
-  for (let i = 0; i < 10; i++) await assert.rejects(make().login(p(mail('brute'), { password: `sai mat khau ${i} nhe` })), code('bad_credentials'));
+  for (let i = 0; i < 10; i++) await assert.rejects(make().login(p(mail('brute'), { password: `wrong password ${i}` })), code('bad_credentials'));
   await assert.rejects(make().login(p(mail('brute'))), code('rate_limited'));
 });
 
-test('nonce dùng một lần và phải do đúng khoá ký', async () => {
+test('a nonce works once and must be signed by the right key', async () => {
   const post = async (path: string, body: unknown) => {
     const r = await fetch(`${server.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return (await r.json()) as any;
@@ -113,7 +113,7 @@ test('nonce dùng một lần và phải do đúng khoá ký', async () => {
   const [k, other] = [await generateDeviceKey(), await generateDeviceKey()];
   const email = mail('nonce');
   const body = async (nonce: string, key: CryptoKey) => ({
-    email, password: PASS, signupCode: 'moi-ban', nonce, signature: await sign(key, loginMessage(nonce, email)),
+    email, password: PASS, signupCode: 'invite-me', nonce, signature: await sign(key, loginMessage(nonce, email)),
     device: { name: 'x', platform: 'web', canHost: false, publicKey: k.publicKey },
   });
   const { nonce } = await post('/auth/nonce', {});
@@ -121,23 +121,23 @@ test('nonce dùng một lần và phải do đúng khoá ký', async () => {
   assert.equal((await post('/auth/register', await body(nonce, k.privateKey))).code, 'bad_nonce');
 });
 
-test('tài khoản này không chạm được thiết bị của tài khoản khác', async () => {
+test("one account cannot touch another account's devices", async () => {
   const { a } = await pair('iso1');
   const { a: x, b: y } = await pair('iso2');
   const z = make();
-  await z.login(p(mail('iso2'), { name: 'chờ', platform: 'web' }));
+  await z.login(p(mail('iso2'), { name: 'pending one', platform: 'web' }));
   const pending = (await x.devices()).find((d) => d.status === 'pending')!;
   await assert.rejects(a.approve(pending), code('not_pending'));
   await assert.rejects(a.revoke(y.identity!.deviceId), code('not_found'));
-  await a.rename(y.identity!.deviceId, 'bị đổi tên');
-  assert.ok((await x.devices()).every((d) => d.name !== 'bị đổi tên'));
+  await a.rename(y.identity!.deviceId, 'renamed');
+  assert.ok((await x.devices()).every((d) => d.name !== 'renamed'));
   assert.ok((await a.devices()).every((d) => d.id !== y.identity!.deviceId));
 });
 
-test('chữ ký duyệt giả bị máy chủ từ chối', async () => {
+test('the server rejects a forged approval signature', async () => {
   const { a, b } = await pair('sig');
   const c = make();
-  await c.login(p(mail('sig'), { name: 'mới', platform: 'web' }));
+  await c.login(p(mail('sig'), { name: 'new one', platform: 'web' }));
   const pending = (await a.devices()).find((d) => d.status === 'pending')!;
   const real = a.identity!.privateKey;
   a.identity!.privateKey = b.identity!.privateKey;
@@ -146,7 +146,7 @@ test('chữ ký duyệt giả bị máy chủ từ chối', async () => {
   assert.ok(approvalMessage('a', 'b', 'c').includes('b'));
 });
 
-test('mã khôi phục cũng bị chặn sau 10 lần thử, kể cả từ thiết bị khác', async () => {
+test('recovery codes are blocked after 10 tries, even across devices', async () => {
   const a = make();
   const { recoveryCodes } = await a.register(p(mail('recbrute')));
   const [b, c] = [make(), make()];
@@ -157,11 +157,11 @@ test('mã khôi phục cũng bị chặn sau 10 lần thử, kể cả từ thi�
   await assert.rejects(b.devices(), code('device_pending'));
 });
 
-test('mã khôi phục: vào được một lần, nhưng máy cũ chưa tin cho tới khi người dùng xác nhận tại chỗ', async () => {
+test('recovery code: works once, but old machines do not trust it until someone confirms there', async () => {
   const a = make();
   const { recoveryCodes } = await a.register(p(mail('rec')));
   const b = make();
-  await b.login(p(mail('rec'), { name: 'máy mới', platform: 'windows' }));
+  await b.login(p(mail('rec'), { name: 'new machine', platform: 'windows' }));
   await assert.rejects(b.recover('AAAA-BBBB-CCCC-DDDD'), code('bad_code'));
   assert.equal((await b.recover(recoveryCodes[0]!.toLowerCase())).device.status, 'approved');
   const list = await a.devices();
@@ -170,20 +170,20 @@ test('mã khôi phục: vào được một lần, nhưng máy cũ chưa tin cho
   await a.trustLocally(bView);
   assert.equal(await a.trusts(bView.id, list), true);
   const c = make();
-  await c.login(p(mail('rec'), { name: 'máy 3', platform: 'web' }));
+  await c.login(p(mail('rec'), { name: 'machine 3', platform: 'web' }));
   await assert.rejects(c.recover(recoveryCodes[0]!), code('bad_code'));
-  // Mã bị lộ: tạo lại thì mọi mã cũ hết tác dụng, và phải có mật khẩu.
-  await assert.rejects(a.renewRecoveryCodes('sai mat khau nhe'), code('bad_credentials'));
+  // Codes leaked: after renewing, every old code is dead, and it takes the password.
+  await assert.rejects(a.renewRecoveryCodes('wrong password'), code('bad_credentials'));
   const fresh = await a.renewRecoveryCodes(PASS);
   assert.equal(fresh.length, 8);
   await assert.rejects(c.recover(recoveryCodes[1]!), code('bad_code'));
   assert.equal((await c.recover(fresh[0]!)).device.status, 'approved');
 });
 
-test('thu hồi kéo theo các thiết bị do nó duyệt', async () => {
+test('revoking can cascade to the devices it approved', async () => {
   const { a, b } = await pair('cas');
   const c = make();
-  await c.login(p(mail('cas'), { name: 'do B duyệt', platform: 'web' }));
+  await c.login(p(mail('cas'), { name: 'approved by B', platform: 'web' }));
   await b.approve((await b.devices()).find((d) => d.status === 'pending')!);
   await c.reloadMe();
   assert.equal(await a.trusts(c.identity!.deviceId, await a.devices()), true);
@@ -192,21 +192,21 @@ test('thu hồi kéo theo các thiết bị do nó duyệt', async () => {
   assert.equal(list.filter((d) => d.status === 'revoked').length, 2);
 });
 
-test('đổi mật khẩu', async () => {
+test('change password', async () => {
   const { a } = await pair('pw');
-  await assert.rejects(a.changePassword('sai', 'mat khau moi 12345'), code('bad_credentials'));
-  await a.changePassword(PASS, 'mat khau moi 12345');
+  await assert.rejects(a.changePassword('wrong', 'new password 12345'), code('bad_credentials'));
+  await a.changePassword(PASS, 'new password 12345');
   await assert.rejects(make().login(p(mail('pw'))), code('bad_credentials'));
 });
 
-test('TURN trả mật khẩu tạm', async () => {
+test('TURN returns temporary credentials', async () => {
   const { a } = await pair('ice');
   const s = (await a.ice()).iceServers.at(-1)!;
   assert.match(s.username!, /^\d{10}:[0-9a-f-]{36}$/);
   assert.ok(s.credential);
 });
 
-test('kênh tin: hiện trạng thái, chuyển tin bắt tay, báo kết thúc, ngắt khi thu hồi', async () => {
+test('message link: presence, handshake relay, end notice, cut on revocation', async () => {
   const a = make('host');
   await a.register(p(mail('ws')));
   const b = make();
@@ -220,18 +220,18 @@ test('kênh tin: hiện trạng thái, chuyển tin bắt tay, báo kết thúc,
   const hostId = a.identity!.deviceId;
 
   b.send({ t: 'session.open', sessionId: randomUUID(), hostId });
-  await until(() => got.b.some((m) => m.t === 'error' && m.code === 'device_pending'), 'thiết bị chờ duyệt bị từ chối');
+  await until(() => got.b.some((m) => m.t === 'error' && m.code === 'device_pending'), 'pending device refused');
   await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
   await b.reloadMe();
   assert.equal((await b.devices()).find((d) => d.id === hostId)!.hosting, true);
 
   const sessionId = randomUUID();
   b.send({ t: 'session.open', sessionId, hostId });
-  b.send({ t: 'signal', sessionId, body: 'xin chào', sig: 's' });
-  await until(() => got.a.some((m) => m.t === 'signal' && m.body === 'xin chào' && m.from === b.identity!.deviceId), 'signal');
+  b.send({ t: 'signal', sessionId, body: 'hello', sig: 's' });
+  await until(() => got.a.some((m) => m.t === 'signal' && m.body === 'hello' && m.from === b.identity!.deviceId), 'signal');
   assert.ok(got.a.findIndex((m) => m.t === 'session.incoming') < got.a.findIndex((m) => m.t === 'signal'));
 
-  // Tài khoản khác biết mã phiên cũng không chen vào được.
+  // Another account that knows the session id cannot cut in.
   const { a: x } = await pair('ws-la');
   x.connect();
   await until(() => x.link === 'online', 'x online');
@@ -240,15 +240,15 @@ test('kênh tin: hiện trạng thái, chuyển tin bắt tay, báo kết thúc,
   x.send({ t: 'session.open', sessionId: randomUUID(), hostId });
   const xs: ServerMessage[] = [];
   x.on('message', (m) => xs.push(m));
-  await until(() => xs.some((m) => m.t === 'error' && m.code === 'host_offline'), 'x bị từ chối');
+  await until(() => xs.some((m) => m.t === 'error' && m.code === 'host_offline'), 'x refused');
   assert.ok(!got.a.some((m) => (m.t === 'signal' && m.body === 'chen ngang') || m.t === 'session.ended'));
 
   await a.revoke(b.identity!.deviceId);
-  await until(() => got.a.some((m) => m.t === 'session.ended' && m.reason === 'revoked'), 'phiên ngắt');
-  await until(() => b.identity === null, 'b bị đăng xuất');
+  await until(() => got.a.some((m) => m.t === 'session.ended' && m.reason === 'revoked'), 'session cut');
+  await until(() => b.identity === null, 'b signed out');
 });
 
-test('máy vừa được duyệt nhận điều khiển được ngay, không phải nối lại', async () => {
+test('a machine that was just approved can be controlled at once, without reconnecting', async () => {
   const a = make();
   const { recoveryCodes } = await a.register(p(mail('promote')));
   for (const how of ['approve', 'recover'] as const) {
@@ -262,7 +262,7 @@ test('máy vừa được duyệt nhận điều khiển được ngay, không p
     else await h.recover(recoveryCodes[0]!);
     assert.equal((await find()).hosting, true, how);
   }
-  // Trình duyệt xin vai trò host thì không bao giờ được.
+  // A browser asking for the host role never gets it.
   const w = make('host');
   await w.login(p(mail('promote'), { name: 'web', platform: 'web' }));
   w.connect();
@@ -271,7 +271,7 @@ test('máy vừa được duyệt nhận điều khiển được ngay, không p
   assert.equal((await a.devices()).find((d) => d.id === w.identity!.deviceId)!.hosting, false);
 });
 
-test('rớt kênh tin giữa phiên: nối lại thì nhận lại phiên và các tin đã lỡ, máy khác không cướp được', async () => {
+test('link lost mid-session: reconnecting brings back the session and missed messages, and no other machine can steal it', async () => {
   const a = make('host');
   await a.register(p(mail('resume')));
   const b = make();
@@ -291,19 +291,19 @@ test('rớt kênh tin giữa phiên: nối lại thì nhận lại phiên và c�
   a.on('message', (m) => (opened ||= m.t === 'session.incoming'));
   b.keep(sessionId, true);
   b.send({ t: 'session.open', sessionId, hostId: a.identity!.deviceId });
-  await until(() => opened, 'mở phiên');
+  await until(() => opened, 'session open');
   b.disconnect();
-  await until(async () => !(await a.devices()).find((d) => d.id === b.identity!.deviceId)!.online, 'b rời');
-  a.send({ t: 'signal', sessionId, body: 'lỡ', sig: 's' });
+  await until(async () => !(await a.devices()).find((d) => d.id === b.identity!.deviceId)!.online, 'b gone');
+  a.send({ t: 'signal', sessionId, body: 'missed', sig: 's' });
   c.send({ t: 'session.resume', sessionId });
-  await until(() => cs.some((m) => m.t === 'session.ended'), 'c bị từ chối');
+  await until(() => cs.some((m) => m.t === 'session.ended'), 'c refused');
   assert.ok(!cs.some((m) => m.t === 'signal'));
   b.connect();
-  await until(() => got.some((m) => m.t === 'signal' && m.body === 'lỡ'), 'tin đã lỡ');
+  await until(() => got.some((m) => m.t === 'signal' && m.body === 'missed'), 'missed message');
   assert.ok(!got.some((m) => m.t === 'session.ended'));
 });
 
-test('địa chỉ dự phòng: tự chuyển khi địa chỉ chính không tới được, và từ chối máy chủ khác', async () => {
+test('fallback address: used when the main one is unreachable, and a different server is refused', async () => {
   const { a } = await pair('alt');
   const good = server.url;
   await a.setServer(good.replace('localhost', '127.0.0.1'), 'alt');
@@ -315,10 +315,10 @@ test('địa chỉ dự phòng: tự chuyển khi địa chỉ chính không t�
   const other = await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:' });
   await assert.rejects(a.setServer(other.url, 'main'), code('revoked'));
   await other.close();
-  assert.equal((await a.devices()).length, 2, 'khoá không bị xoá vì một máy chủ lạ');
+  assert.equal((await a.devices()).length, 2, 'a strange server must not erase the key');
 });
 
-test('TURN của Cloudflare: xin mật khẩu qua API, nhớ lại, và không chặn phiên khi API hỏng', async () => {
+test('Cloudflare TURN: credentials through the API, cached, and an API failure does not block sessions', async () => {
   const { createServer } = await import('node:http');
   let calls = 0;
   let broken = false;
@@ -349,7 +349,55 @@ test('TURN của Cloudflare: xin mật khẩu qua API, nhớ lại, và không c
   api.close();
 });
 
-/** Như Safari trên iPhone với chứng chỉ tự ký: trang và API chạy, WebSocket thì không. */
+test('a pending retry must not disturb a link that was reopened by hand', async () => {
+  const { a } = await pair('retry');
+  a.connect();
+  await until(() => a.link === 'online', 'online');
+  const inner = a as unknown as { ws: { close(): void } | null; retry: number };
+  inner.retry = 1;
+  inner.ws!.close();
+  await until(() => !inner.ws, 'dropped');
+  a.connect();
+  await until(() => a.link === 'online', 'back online');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(a.link, 'online');
+});
+
+test('a session opened while the link is coming back reaches the other machine', async () => {
+  const { a: host, b } = await pair('early');
+  host.disconnect();
+  const h = new NoiDeskClient({ store: host.store, role: 'host' });
+  clients.push(h);
+  await h.restore();
+  h.connect();
+  b.connect();
+  await until(() => h.link === 'online' && b.link === 'online', 'both online');
+  const incoming: string[] = [];
+  const ended: string[] = [];
+  h.on('message', (m) => { if (m.t === 'session.incoming') incoming.push(m.sessionId); });
+  b.on('message', (m) => { if (m.t === 'session.ended') ended.push(m.reason); });
+  const inner = b as unknown as { ws: { close(): void } | null };
+  inner.ws!.close();
+  await until(() => !inner.ws, 'dropped');
+  const sessionId = randomUUID();
+  b.keep(sessionId, true);
+  b.send({ t: 'session.open', sessionId, hostId: h.identity!.deviceId });
+  await until(() => incoming.includes(sessionId), 'the host hears about it');
+  assert.deepEqual(ended, []);
+});
+
+test('a server that is only down does not switch to the HTTPS channel', async () => {
+  const { a } = await pair('down');
+  const urls: string[] = [];
+  const spy = new NoiDeskClient({ store: a.store, fetch: async (u, i) => { urls.push(String(u)); if (String(u).endsWith('/health')) throw new TypeError('offline'); return fetch(u, i); }, WebSocket: NoWebSocket as unknown as typeof WebSocket });
+  clients.push(spy);
+  await spy.restore();
+  spy.connect();
+  await until(() => urls.filter((u) => u.endsWith('/health')).length >= 3, 'three failed tries');
+  assert.ok(!urls.some((u) => u.endsWith('/channel')));
+});
+
+/** Like Safari on an iPhone with a self-signed certificate: page and API work, WebSocket does not. */
 class NoWebSocket {
   onclose?: (e: { code: number }) => void;
   readyState = 3;
@@ -359,14 +407,14 @@ class NoWebSocket {
   close() {}
 }
 
-test('trình duyệt không mở được WebSocket vẫn điều khiển được qua kênh HTTPS', async () => {
+test('a browser without WebSocket can still control through the HTTPS channel', async () => {
   const { a: host } = await pair('httpch');
   host.disconnect();
   const h = new NoiDeskClient({ store: host.store, role: 'host' });
   clients.push(h);
   await h.restore();
   h.connect();
-  await until(() => h.link === 'online', 'host lên mạng');
+  await until(() => h.link === 'online', 'host online');
 
   const web = new NoiDeskClient({ store: new MemoryStore(), WebSocket: NoWebSocket as unknown as typeof WebSocket });
   clients.push(web);
@@ -374,10 +422,10 @@ test('trình duyệt không mở được WebSocket vẫn điều khiển đư�
   let changed = 0;
   web.on('devices', () => changed++);
   web.connect();
-  await until(() => web.link === 'online', 'kênh HTTPS mở');
+  await until(() => web.link === 'online', 'HTTPS channel open');
   const seen = changed;
   await h.approve((await h.devices()).find((d) => d.status === 'pending')!);
-  await until(() => changed > seen, 'được báo là đã duyệt');
+  await until(() => changed > seen, 'told about the approval');
 
   const atHost: ServerMessage[] = [];
   const atWeb: ServerMessage[] = [];
@@ -386,44 +434,44 @@ test('trình duyệt không mở được WebSocket vẫn điều khiển đư�
   const sessionId = randomUUID();
   web.send({ t: 'session.open', sessionId, hostId: h.identity!.deviceId });
   for (let i = 0; i < 60; i++) web.send({ t: 'signal', sessionId, body: `b${i}`, sig: 's' });
-  await until(() => atHost.length === 61, 'máy kia nhận đủ tin');
-  assert.deepEqual(atHost.slice(1).map((m) => m.t === 'signal' && m.body), Array.from({ length: 60 }, (_, i) => `b${i}`), 'đúng thứ tự');
+  await until(() => atHost.length === 61, 'host got every message');
+  assert.deepEqual(atHost.slice(1).map((m) => m.t === 'signal' && m.body), Array.from({ length: 60 }, (_, i) => `b${i}`), 'in order');
   h.send({ t: 'signal', sessionId, body: 'x'.repeat(60_000), sig: 's' });
   h.send({ t: 'signal', sessionId, body: 'tiếng Việt', sig: 's' });
-  await until(() => atWeb.length === 2, 'tin về tới trình duyệt');
+  await until(() => atWeb.length === 2, 'messages reach the browser');
   assert.equal(atWeb[1]!.t === 'signal' && atWeb[1]!.body, 'tiếng Việt');
 
   let out = false;
   web.on('signedOut', () => (out = true));
   await h.revoke(web.identity!.deviceId);
-  await until(() => atHost.some((m) => m.t === 'session.ended'), 'phiên kết thúc khi thu hồi');
-  await until(() => out || web.link !== 'online', 'trình duyệt bị ngắt');
+  await until(() => atHost.some((m) => m.t === 'session.ended'), 'session ends on revocation');
+  await until(() => out || web.link !== 'online', 'browser disconnected');
 
   const post = (body: unknown) => fetch(`${server.url}/api/v1/channel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
-  assert.equal(await post({ key: 'doan-bua', messages: [{ t: 'ping' }] }), 404);
+  assert.equal(await post({ key: 'a-guess', messages: [{ t: 'ping' }] }), 404);
   assert.equal(await post({}), 404);
   assert.equal((await fetch(`${server.url}/api/v1/channel`)).status, 401);
 });
 
-test('mật khẩu có dấu: gõ bằng hệ nào cũng khớp; đặt lại ngay trên máy chủ', async () => {
+test('accented passwords match from any system; reset on the server machine', async () => {
   const a = make();
   const pass = 'mật khẩu có dấu';
-  await a.register(p(mail('dau'), { password: pass.normalize('NFD') }));
-  await make().login(p(mail('dau'), { password: pass.normalize('NFC') }));
-  await make().login(p(mail('dau'), { password: pass.normalize('NFD') }));
+  await a.register(p(mail('accents'), { password: pass.normalize('NFD') }));
+  await make().login(p(mail('accents'), { password: pass.normalize('NFC') }));
+  await make().login(p(mail('accents'), { password: pass.normalize('NFD') }));
 
-  for (let i = 0; i < 9; i++) await make().login(p(mail('dau'), { password: 'sai' })).catch(() => undefined);
-  await assert.rejects(server.resetPassword(mail('dau'), 'ngan'));
-  await assert.rejects(server.resetPassword(mail('khong-co'), 'mat khau hoan toan moi'));
-  await server.resetPassword(mail('dau').toUpperCase(), 'mat khau hoan toan moi');
-  assert.ok((await server.emails()).includes(mail('dau')));
-  await assert.rejects(make().login(p(mail('dau'), { password: pass })), code('bad_credentials'));
+  for (let i = 0; i < 9; i++) await make().login(p(mail('accents'), { password: 'wrong' })).catch(() => undefined);
+  await assert.rejects(server.resetPassword(mail('accents'), 'short'));
+  await assert.rejects(server.resetPassword(mail('missing'), 'an entirely new password'));
+  await server.resetPassword(mail('accents').toUpperCase(), 'an entirely new password');
+  assert.ok((await server.emails()).includes(mail('accents')));
+  await assert.rejects(make().login(p(mail('accents'), { password: pass })), code('bad_credentials'));
   const b = make();
-  assert.equal((await b.login(p(mail('dau'), { password: 'mat khau hoan toan moi' }))).device.status, 'pending', 'vẫn phải duyệt');
+  assert.equal((await b.login(p(mail('accents'), { password: 'an entirely new password' }))).device.status, 'pending', 'still needs approval');
   assert.ok((await a.history()).some((h) => h.kind === 'password.reset'));
 });
 
-test('địa chỉ cho máy khác nhập: bỏ card ảo, mạng thật đứng trước', () => {
+test('addresses for other machines: no virtual adapters, real network first', () => {
   const i = (address: string, internal = false) => [{ address, internal, family: 'IPv4' }] as any;
   assert.deepEqual(lanAddresses({ 'vEthernet (WSL)': i('172.22.0.1'), 'Loopback Pseudo-Interface 1': i('127.0.0.1', true), Ethernet: i('10.0.0.5'), 'Wi-Fi': i('192.168.1.20') }), ['192.168.1.20', '10.0.0.5']);
   assert.deepEqual(lanAddresses({ en0: i('192.168.1.3'), utun3: i('10.8.0.2'), bridge100: i('192.168.64.1') }), ['192.168.1.3']);
@@ -431,18 +479,18 @@ test('địa chỉ cho máy khác nhập: bỏ card ảo, mạng thật đứng 
   assert.deepEqual(lanAddresses({ eth0: i('169.254.3.4') }), []);
 });
 
-test('không mở HTTP trần ra mạng', () => {
-  assert.throws(() => loadConfig({ HOST: '0.0.0.0' }), /HTTP trần/);
+test('refuses plain HTTP on the network', () => {
+  assert.throws(() => loadConfig({ HOST: '0.0.0.0' }), /plain HTTP/);
   assert.equal(loadConfig({ TLS: 'self' }).host, '0.0.0.0');
   assert.throws(() => NoiDeskClient.normalizeUrl('http://192.168.1.5:8787'), code('insecure'));
 });
 
-test('kênh tin từ chối trang web lạ và phiên bản cũ', async () => {
+test('the message link refuses foreign websites and old versions', async () => {
   const ws = await import('ws');
   const s1 = new ws.WebSocket(`${server.url.replace('http', 'ws')}/ws`, { origin: 'https://evil.test' });
   await new Promise<void>((ok, no) => {
     s1.on('error', () => ok());
-    s1.on('open', () => no(new Error('đáng ra phải bị chặn')));
+    s1.on('open', () => no(new Error('should have been blocked')));
   });
   const s2 = new ws.WebSocket(`${server.url.replace('http', 'ws')}/ws`);
   s2.on('open', () => s2.send(JSON.stringify({ t: 'auth', token: 'x', role: 'ui', v: 999 })));

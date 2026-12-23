@@ -1,4 +1,4 @@
-/** Mở máy giả lập. Tự thêm màn hình ảo khi chạy trên máy Linux không có màn hình (ví dụ máy chủ CI). */
+/** Opens the simulator. Adds a virtual display on Linux machines without one, such as CI servers. */
 import { spawn } from 'node:child_process';
 import electron from 'electron';
 

@@ -18,11 +18,11 @@ export interface DesktopApi {
   setSettings(p: Partial<Status['settings']>): Promise<Status>;
   setAutostart(on: boolean): Promise<Status>;
   requestPermission(kind: 'screen' | 'input'): Promise<void>;
-  /** null để tắt. */
+  /** null turns it off. */
   setUnattended(id: string, publicKey: string | null): Promise<Status>;
   startServer(): Promise<LocalServer>;
   serverConfig(): Promise<string>;
-  /** Hai lệnh này chỉ chạy trên máy đang làm máy chủ. false: người dùng bấm Huỷ. */
+  /** These two only work on the machine that runs the server. false: the person pressed Cancel. */
   serverEmails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<boolean>;
   stopServer(): Promise<void>;

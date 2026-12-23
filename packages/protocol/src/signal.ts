@@ -2,10 +2,10 @@ import { sign, signalMessage, verify } from './crypto.js';
 
 export type SignalPayload =
   | { kind: 'request'; name: string }
-  /** `n` tăng mỗi lần thương lượng lại đường truyền; answer nên gửi lại đúng số đó. */
+  /** `n` increases with every renegotiation of the route; the answer should send the same number back. */
   | { kind: 'offer'; sdp: string; n?: number }
   | { kind: 'answer'; sdp: string; n?: number }
-  /** Bên điều khiển nhờ máy đích tìm lại đường truyền, ví dụ khi vừa đổi mạng. */
+  /** The viewer asks the host to look for a new route, for example right after changing networks. */
   | { kind: 'restart' }
   | { kind: 'ice'; candidate: unknown };
 
@@ -18,8 +18,8 @@ interface Envelope {
 }
 
 /**
- * Ký mọi tin bắt tay bằng khoá thiết bị. SDP chứa vân tay DTLS, nên chữ ký này khoá phiên mã hoá
- * vào đúng hai thiết bị: máy chủ hay TURN đứng giữa không thay được vân tay để nghe lén.
+ * Signs every handshake message with the device key. The SDP holds the DTLS fingerprint, so this signature
+ * ties the encrypted session to exactly these two devices: a server or TURN in the middle cannot swap it to listen in.
  */
 export class SignalSigner {
   private seq = 0;
@@ -46,15 +46,15 @@ export class SignalVerifier {
     private readonly selfId: string,
   ) {}
 
-  /** Trả về nội dung nếu chữ ký, người gửi, người nhận và phiên đều khớp; ngược lại ném lỗi. */
+  /** Returns the payload if signature, sender, recipient and session all match; otherwise throws. */
   async open(body: string, sig: string): Promise<SignalPayload> {
-    if (body.length > 200_000) throw new Error('Tin bắt tay quá lớn');
-    if (!(await verify(this.peerPublicKey, signalMessage(body), sig))) throw new Error('Chữ ký bắt tay không đúng');
+    if (body.length > 200_000) throw new Error('handshake message too large');
+    if (!(await verify(this.peerPublicKey, signalMessage(body), sig))) throw new Error('bad handshake signature');
     const env = JSON.parse(body) as Envelope;
     if (env.sessionId !== this.sessionId || env.from !== this.peerId || env.to !== this.selfId) {
-      throw new Error('Tin bắt tay không thuộc phiên này');
+      throw new Error('handshake message does not belong to this session');
     }
-    if (!Number.isSafeInteger(env.seq) || this.seen.has(env.seq)) throw new Error('Tin bắt tay bị phát lại');
+    if (!Number.isSafeInteger(env.seq) || this.seen.has(env.seq)) throw new Error('replayed handshake message');
     this.seen.add(env.seq);
     return env.payload;
   }

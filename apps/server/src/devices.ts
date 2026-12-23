@@ -27,7 +27,7 @@ export class DeviceService {
     @Inject(TokenStore) private readonly tokens: TokenStore,
   ) {}
 
-  /** Thiết bị vừa vào tài khoản được nhận điều khiển ngay trên kết nối đang có. */
+  /** A device that was just approved can receive control at once on its existing connection. */
   promoted(id: string): void {
     this.presence.promote(id);
   }
@@ -55,7 +55,7 @@ export class DeviceService {
     return this.toView(r);
   }
 
-  /** Gồm cả thiết bị đã thu hồi: app cần khoá của chúng để kiểm tra chuỗi chữ ký. */
+  /** Includes revoked devices: apps need their keys to check the signature chain. */
   async list(accountId: string): Promise<DeviceView[]> {
     return (await this.db.query('select * from devices where account_id = $1 order by created_at', [accountId])).map((r) => this.toView(r as DeviceRow));
   }

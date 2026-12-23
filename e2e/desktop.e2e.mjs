@@ -1,7 +1,7 @@
 /**
- * Kiểm thử đầu cuối app máy tính trên Linux/X11: hai app thật, hai màn hình ảo riêng.
- * App A cho điều khiển: quay màn hình thật và bơm chuột, phím thật vào một xterm. App B điều khiển.
- * Cần: Xvfb, openbox, xterm. Chạy: npm run e2e:desktop
+ * End-to-end test of the desktop app on Linux/X11: two real apps, each on its own virtual display.
+ * App A is controlled: it captures a real screen and injects real mouse and keys into an xterm. App B controls it.
+ * Needs: Xvfb, openbox, xterm. Run: npm run e2e:desktop
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -13,6 +13,9 @@ import { _electron } from 'playwright-core';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
+/** First virtual display, so several runs can go side by side. */
+const BASE = Number(process.env.E2E_DISPLAY ?? 81);
+const [DA, DB] = [`:${BASE}`, `:${BASE + 1}`];
 const root = join(import.meta.dirname, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'noidesk-desk-'));
 const shots = process.env.E2E_SHOTS;
@@ -24,13 +27,13 @@ const run = (cmd, args, display) => {
   procs.push(p);
   return p;
 };
-for (const d of [':81', ':82']) run('Xvfb', [d, '-screen', '0', '1280x800x24'], d);
+for (const d of [DA, DB]) run('Xvfb', [d, '-screen', '0', '1280x800x24'], d);
 await sleep(700);
-for (const d of [':81', ':82']) run('openbox', [], d);
+for (const d of [DA, DB]) run('openbox', [], d);
 const typed = join(tmp, 'typed.txt');
-run('xterm', ['-u8', '-geometry', '70x14+40+420', '-fa', 'DejaVu Sans Mono', '-fs', '12', '-e', `cat > ${typed}`], ':81');
+run('xterm', ['-u8', '-geometry', '70x14+40+420', '-fa', 'DejaVu Sans Mono', '-fs', '12', '-e', `cat > ${typed}`], DA);
 
-/** E2E_LOCAL=1: không chạy máy chủ riêng, mà bấm nút "Dùng máy này làm máy chủ" như người dùng thật. */
+/** E2E_LOCAL=1: no separate server; press the "use this machine as the server" button like a real person. */
 const LOCAL = process.env.E2E_LOCAL === '1';
 const PORT = String(20000 + (process.pid % 20000));
 const server = LOCAL ? { url: '', close: async () => undefined } : await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
@@ -42,7 +45,7 @@ const launch = async (name, display, extra = []) => {
   });
   apps.push(app);
   if (process.env.E2E_LOG) app.on('window', (w) => w.on('console', (m) => console.log(`[${name}]`, m.text())));
-  const win = async (part) => until(`cửa sổ ${part}`, () => app.windows().find((w) => w.url().includes(`/${part}.html`)));
+  const win = async (part) => until(`window ${part}`, () => app.windows().find((w) => w.url().includes(`/${part}.html`)));
   return { app, win, ui: await win('ui') };
 };
 const until = async (what, fn, ms = 15_000) => {
@@ -55,7 +58,7 @@ const until = async (what, fn, ms = 15_000) => {
     } catch (e) { last = e; }
     await sleep(50);
   }
-  throw new Error(`Chờ quá lâu: ${what}${last ? ` (${last.message})` : ''}`);
+  throw new Error(`Timed out: ${what}${last ? ` (${last.message})` : ''}`);
 };
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, `${name}.png`) });
 const screenShot = (display, name) => shots && new Promise((ok) => spawn('import', ['-window', 'root', join(shots, `${name}.png`)], { env: { ...process.env, DISPLAY: display } }).on('exit', ok));
@@ -72,13 +75,13 @@ const step = async (name, fn) => {
   }
 };
 const EMAIL = 'luan@example.test';
-const PASS = 'mat khau rat dai 2026';
+const PASS = 'a rather long password 2026';
 
 try {
-  let A = await launch('A', ':81');
+  let A = await launch('A', DA);
   let B;
   let serverCode;
-  await step('A tạo tài khoản, lưu mã khôi phục, cho phép điều khiển', async () => {
+  await step('A creates the account, saves recovery codes and allows control', async () => {
     const { ui } = A;
     ui.setDefaultTimeout(8000);
     if (LOCAL) {
@@ -86,7 +89,7 @@ try {
       serverCode = await ui.locator('.card b.code').textContent({ timeout: 20_000 });
       const ip = (await ui.locator('.card p.code').first().textContent()).trim();
       server.url = ip;
-      await until('điền sẵn địa chỉ', () => ui.getByLabel('Máy chủ').inputValue().then((v) => v === `https://localhost:${PORT}`));
+      await until('address filled in', () => ui.getByLabel('Máy chủ').inputValue().then((v) => v === `https://localhost:${PORT}`));
     } else {
       await ui.getByText('Chưa có tài khoản?').click();
       await ui.getByLabel('Máy chủ').fill(server.url);
@@ -105,28 +108,28 @@ try {
     await ui.getByText('chữ có dấu').waitFor();
     await ui.getByRole('button', { name: 'Hiện' }).click();
     assert.equal(await ui.getByLabel('Mật khẩu').getAttribute('type'), 'text');
-    await shot(ui, '1a-canh-bao-co-dau');
+    await shot(ui, '01a-accent-warning');
     await ui.getByRole('button', { name: 'Ẩn' }).click();
-    // Bản LOCAL: tạo bằng mật khẩu khác, rồi đặt lại trên máy chủ ở bước sau.
-    await ui.getByLabel('Mật khẩu').fill(LOCAL ? 'mat khau bi quen 1' : PASS);
+    // LOCAL: create with another password, then reset it on the server in the next step.
+    await ui.getByLabel('Mật khẩu').fill(LOCAL ? 'forgotten password 1' : PASS);
     assert.equal(await ui.getByText('chữ có dấu').count(), 0);
     await ui.getByLabel('Tên máy này').fill('Máy văn phòng');
-    await shot(ui, '1-tao-tai-khoan');
+    await shot(ui, '01-sign-up');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
     assert.equal(await ui.locator('.codes span').count().then(async (n) => n || (await ui.locator('.codes span').first().waitFor(), ui.locator('.codes span').count())), 8);
     await ui.getByRole('button', { name: 'Đã lưu' }).click();
-    await shot(ui, '2-cho-phep');
+    await shot(ui, '02-allow-control');
     await ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
-    await until('A sẵn sàng', () => ui.getByText('Máy này').first().isVisible());
-    assert.equal(await ui.evaluate(async () => (await desktop.status()).settings.access), 'direct', 'máy mới cài: thiết bị cùng tài khoản vào thẳng');
-    // Phần đầu thử chế độ hỏi mỗi lần, phần sau thử vào thẳng.
+    await until('A ready', () => ui.getByText('Máy này').first().isVisible());
+    assert.equal(await ui.evaluate(async () => (await desktop.status()).settings.access), 'direct', 'new install: devices of the account connect directly');
+    // The first part tests asking every time, the later part direct mode.
     await ui.getByRole('button', { name: 'Cài đặt' }).click();
-    await ui.getByLabel('Hỏi mỗi lần').check();
-    await until('đổi sang hỏi', () => ui.evaluate(async () => (await desktop.status()).settings.access === 'ask'));
+    await ui.getByLabel('Hỏi mỗi lần').click();
+    await until('switched to asking', () => ui.evaluate(async () => (await desktop.status()).settings.access === 'ask'));
     await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
-  if (LOCAL) await step('quên mật khẩu: đặt lại ngay trên máy chủ, có hỏi lại', async () => {
+  if (LOCAL) await step('forgotten password: reset on the server machine, with a confirmation', async () => {
     const { ui, app } = A;
     const answer = (response) => app.evaluate(({ dialog }, response) => { dialog.showMessageBox = async (_w, o) => ((globalThis.asked = o.message), { response }); }, response);
     await ui.getByRole('button', { name: 'Cài đặt' }).click();
@@ -144,8 +147,8 @@ try {
     await answer(1);
     await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
     await sleep(300);
-    assert.ok(await box.isVisible(), 'bấm Huỷ thì không đổi gì');
-    await shot(ui, '2a-dat-lai');
+    assert.ok(await box.isVisible(), 'Cancel changes nothing');
+    await shot(ui, '02a-reset-password');
     await answer(0);
     await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
     await ui.getByText(`Đã đặt lại mật khẩu của ${EMAIL}`).waitFor();
@@ -153,8 +156,8 @@ try {
     await ui.getByRole('button', { name: 'Thiết bị' }).click();
   });
 
-  await step('B đăng nhập, A so mã và duyệt', async () => {
-    B = await launch('B', ':82');
+  await step('B signs in, A compares the code and approves', async () => {
+    B = await launch('B', DB);
     const { ui } = B;
     ui.setDefaultTimeout(8000);
     await ui.getByLabel('Máy chủ').fill(server.url);
@@ -164,22 +167,22 @@ try {
     await ui.getByRole('button', { name: 'Đăng nhập' }).click();
     if (LOCAL) {
       assert.equal(await ui.locator('dialog b.code').textContent(), serverCode);
-      await shot(ui, '3a-so-ma-may-chu');
+      await shot(ui, '03a-server-code');
       await ui.getByRole('button', { name: 'Giống hệt, tin máy chủ này' }).click();
     }
     await ui.getByText('Chờ duyệt thiết bị này').waitFor();
-    const code = await until('mã trên B', async () => (await ui.locator('b.code').textContent()) || null);
-    const seen = await until('mã trên A', async () => (await A.ui.locator('.card.warn b.code').textContent({ timeout: 500 })) || null);
+    const code = await until('code on B', async () => (await ui.locator('b.code').textContent()) || null);
+    const seen = await until('code on A', async () => (await A.ui.locator('.card.warn b.code').textContent({ timeout: 500 })) || null);
     assert.equal(seen, code);
-    await shot(A.ui, '3-duyet-thiet-bi');
+    await shot(A.ui, '03-approve-device');
     await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
     await ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
-    await until('B thấy A sẵn sàng', () => ui.getByRole('button', { name: 'Điều khiển' }).isEnabled());
-    await shot(ui, '4-danh-sach');
+    await until('B sees A ready', () => ui.getByRole('button', { name: 'Điều khiển' }).isEnabled());
+    await shot(ui, '04-device-list');
     return code;
   });
 
-  // Thu cửa sổ của A để thấy xterm phía sau.
+  // Hide A's window to reveal the xterm behind it.
   await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/ui.html')).hide());
 
   let remote;
@@ -188,29 +191,29 @@ try {
     remote = await B.win('remote');
     remote.setDefaultTimeout(8000);
   };
-  await step('A từ chối thì B được báo', async () => {
+  await step('A refuses and B is told', async () => {
     await connect();
     const ask = await A.win('consent');
-    await until('nút mở', () => ask.getByRole('button', { name: 'Cho phép' }).isEnabled());
+    await until('button enabled', () => ask.getByRole('button', { name: 'Cho phép' }).isEnabled());
     assert.match(await ask.locator('h1').textContent(), /Laptop ở nhà muốn điều khiển máy này/);
-    await shot(ask, '5-xin-phep');
+    await shot(ask, '05-consent');
     await ask.getByRole('button', { name: 'Từ chối' }).click().catch(() => undefined);
-    await until('B thấy từ chối', () => remote.getByText('Máy kia đã từ chối.').isVisible());
+    await until('B sees the refusal', () => remote.getByText('Máy kia đã từ chối.').isVisible());
   });
 
-  await step('A đồng ý, hình hiện ở B, dấu hiệu hiện ở A', async () => {
+  await step('A accepts, the picture shows on B and the sign on A', async () => {
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
-    const ask = await until('hộp xin phép', () => A.app.windows().find((w) => w.url().includes('/consent.html') && !w.isClosed()));
-    await until('nút mở', () => ask.getByRole('button', { name: 'Cho phép' }).isEnabled());
+    const ask = await until('consent window', () => A.app.windows().find((w) => w.url().includes('/consent.html') && !w.isClosed()));
+    await until('button enabled', () => ask.getByRole('button', { name: 'Cho phép' }).isEnabled());
     await ask.getByRole('button', { name: 'Cho phép' }).click().catch(() => undefined);
-    const size = await until('hình', () => remote.evaluate(() => { const v = document.querySelector('video'); return v.videoWidth && `${v.videoWidth}×${v.videoHeight}`; }));
+    const size = await until('picture', () => remote.evaluate(() => { const v = document.querySelector('video'); return v.videoWidth && `${v.videoWidth}×${v.videoHeight}`; }));
     const banner = await A.win('banner');
     assert.match(await banner.locator('span').textContent(), /Laptop ở nhà đang điều khiển máy này/);
     assert.equal(size, '1280×800');
     return size;
   });
 
-  await step('B bấm vào xterm của A và gõ chữ', async () => {
+  await step('B clicks into the xterm on A and types', async () => {
     await until('connected', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput));
     const at = (x, y) => remote.evaluate(([x, y]) => {
       const v = document.querySelector('video');
@@ -220,126 +223,142 @@ try {
     }, [x, y]);
     await remote.mouse.click(...(await at(300, 560)));
     await sleep(200);
-    // Playwright gõ chữ hoa mà không kèm phím Shift, nên bấm tổ hợp như bàn phím thật.
+    // Playwright types capitals without Shift, so press the combination like a real keyboard.
     await remote.keyboard.press('Shift+KeyX');
     await remote.keyboard.type('in chao tu xa 123');
     await remote.keyboard.press('Shift+Digit1');
     await remote.evaluate(() => session.text(' Tiếng Việt'));
     await sleep(700);
     await remote.keyboard.press('Enter');
-    const text = await until('chữ trong tệp', () => existsSync(typed) && readFileSync(typed, 'utf8'));
+    const text = await until('text in the file', () => existsSync(typed) && readFileSync(typed, 'utf8'));
     assert.equal(text, 'Xin chao tu xa 123! Tiếng Việt\n');
     await sleep(400);
-    await screenShot(':82', '6-dang-dieu-khien');
-    await screenShot(':81', '7-may-bi-dieu-khien');
+    await screenShot(DB, '06-controlling');
+    await screenShot(DA, '07-controlled');
     return JSON.stringify(text);
   });
 
-  await step('toàn màn hình: hình kín màn hình, thanh ẩn, giữ mép trên thì hiện, có lối ra', async () => {
+  await step('full screen: the picture fills the display, the toolbar hides, resting at the top edge shows it, and there is a way out', async () => {
     const box = () => remote.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return `${r.x},${r.y} ${r.width}×${r.height}`; });
     const visible = () => remote.evaluate(() => getComputedStyle(document.querySelector('.bar')).visibility === 'visible');
     const keys = () => remote.evaluate(() => window.sent.length);
     await remote.getByRole('button', { name: 'Toàn màn hình' }).click();
-    await until('kín màn hình', async () => (await box()) === '0,0 1280×800');
-    await shot(remote, '9-toan-man-hinh');
+    await until('fills the display', async () => (await box()) === '0,0 1280×800');
+    await shot(remote, '09-full-screen');
     await remote.mouse.move(600, 400);
-    await until('thanh tự ẩn', async () => !(await visible()), 5000);
+    await until('toolbar hides', async () => !(await visible()), 5000);
     await remote.mouse.move(600, 1);
     await remote.mouse.move(600, 300, { steps: 3 });
     await sleep(500);
-    assert.equal(await visible(), false, 'lướt qua mép trên thì không hiện');
+    assert.equal(await visible(), false, 'passing the top edge does not show it');
     await remote.mouse.move(600, 0);
-    await until('thanh hiện', visible);
+    await until('toolbar shows', visible);
     await remote.mouse.move(600, 20);
     await sleep(600);
-    assert.equal(await visible(), true, 'chuột ở trên thanh thì không ẩn');
+    assert.equal(await visible(), true, 'it stays while the pointer is on it');
     await remote.getByRole('button', { name: 'Thoát toàn màn hình' }).click();
-    await until('đã thoát', async () => (await box()) !== '0,0 1280×800');
+    await until('left full screen', async () => (await box()) !== '0,0 1280×800');
     await remote.evaluate(() => { window.sent = []; const k = session.key.bind(session); session.key = (c, d) => (sent.push(c), k(c, d)); });
+    await sleep(500); // The window is still shrinking; the browser drops a request made during that.
     await remote.keyboard.press('Control+Alt+Enter');
-    await until('vào bằng phím', async () => (await box()) === '0,0 1280×800');
+    await until('entered by key', async () => (await box()) === '0,0 1280×800');
     await remote.keyboard.press('Control+Alt+Enter');
-    await until('ra bằng phím', async () => (await box()) !== '0,0 1280×800');
-    assert.ok((await keys()) > 0 && !(await remote.evaluate(() => sent.includes('Enter'))), 'Enter của phím tắt không sang máy kia');
+    await until('left by key', async () => (await box()) !== '0,0 1280×800');
+    assert.ok((await keys()) > 0 && !(await remote.evaluate(() => sent.includes('Enter'))), "the shortcut's Enter does not reach the other machine");
   });
 
-  await step('dấu hiệu bị tắt thì phiên cũng dừng, không để phím kẹt', async () => {
+  await step('closing the sign ends the session and leaves no key stuck', async () => {
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
     await banner.getByRole('button', { name: 'Ngắt' }).click().catch(() => undefined);
-    await until('B được báo', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
+    await until('B is told', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
     await remote.keyboard.up('Shift');
     assert.ok(!A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()));
   });
 
-  await step('máy cài từ bản cũ: báo một lần, chưa chọn thì vẫn hỏi, chọn rồi thì vào thẳng', async () => {
+  await step('updated from an old version: told once, keeps asking until someone chooses, then connects directly', async () => {
     await A.app.evaluate(({ app }) => app.quit()).catch(() => undefined);
     await sleep(1000);
     const file = join(tmp, 'A', 'settings.json');
     const old = JSON.parse(readFileSync(file, 'utf8'));
     delete old.access;
     writeFileSync(file, JSON.stringify(old));
-    A = await launch('A', ':81', ['--hidden']);
+    A = await launch('A', DA, ['--hidden']);
     A.ui.setDefaultTimeout(8000);
     await A.ui.getByText('thiết bị cùng tài khoản vào thẳng được').waitFor();
-    await shot(A.ui, '10-bao-thay-doi');
-    await until('B thấy A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
+    await shot(A.ui, '10-direct-notice');
+    await until('B sees A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
     const ask = await A.win('consent');
-    await until('nút mở', () => ask.getByRole('button', { name: 'Từ chối' }).isEnabled());
+    await until('button enabled', () => ask.getByRole('button', { name: 'Từ chối' }).isEnabled());
     await ask.getByRole('button', { name: 'Từ chối' }).click().catch(() => undefined);
-    await until('B thấy từ chối', () => remote.getByText('Máy kia đã từ chối.').isVisible());
+    await until('B sees the refusal', () => remote.getByText('Máy kia đã từ chối.').isVisible());
     await A.ui.getByRole('button', { name: 'Cho vào thẳng' }).click();
-    await until('hết báo', async () => !(await A.ui.getByText('thiết bị cùng tài khoản vào thẳng được').count()));
+    await until('notice gone', async () => !(await A.ui.getByText('thiết bị cùng tài khoản vào thẳng được').count()));
     const t = Date.now();
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
-    await until('vào thẳng', () => remote.evaluate(() => session.state === 'connected'));
+    await until('direct connection', () => remote.evaluate(() => session.state === 'connected'));
     const ms = Date.now() - t;
     await A.win('banner');
     assert.ok(!A.app.windows().some((w) => w.url().includes('/consent.html') && !w.isClosed()));
+    // E2E_REPEAT: end and reconnect many times to catch rare failures.
+    for (let i = 0; i < Number(process.env.E2E_REPEAT ?? 0); i++) {
+      await remote.evaluate(() => session.end());
+      if (i % 3 === 0) {
+        await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
+        await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+        const again = await until('consent again', () => A.app.windows().find((w) => w.url().includes('/consent.html') && !w.isClosed()));
+        await again.getByRole('button', { name: 'Từ chối' }).click().catch(() => undefined);
+        await until('refused again', () => remote.getByText('Máy kia đã từ chối.').isVisible());
+        await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }));
+      }
+      await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+      await until(`reconnect ${i}`, () => remote.evaluate(() => session.state === 'connected'));
+    }
     await remote.evaluate(() => session.end());
     await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
-    return `nối trong ${ms} ms`;
+    return `connected in ${ms} ms`;
   });
 
-  await step('cho riêng B vào thẳng, rồi thu hồi B giữa phiên', async () => {
+  await step('B alone connects directly, then is revoked mid-session', async () => {
     const menu = () => A.ui.evaluate(() => document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]').click());
     await menu();
     await A.ui.getByLabel(/vào thẳng máy này/).evaluate((b) => b.click());
-    await until('đã bật', () => A.ui.evaluate(async () => Object.keys((await desktop.status()).settings.unattended).length === 1));
+    await until('turned on', () => A.ui.evaluate(async () => Object.keys((await desktop.status()).settings.unattended).length === 1));
     await A.ui.getByRole('button', { name: 'Bật cả hai' }).evaluate((b) => b.click());
-    await until('không ngủ', () => A.ui.evaluate(async () => (await desktop.status()).settings.keepAwake));
+    await until('kept awake', () => A.ui.evaluate(async () => (await desktop.status()).settings.keepAwake));
     await A.ui.getByRole('button', { name: 'Đóng' }).evaluate((b) => b.click());
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
     await until('connected', () => remote.evaluate(() => session.state === 'connected'));
     await A.win('banner');
-    const denied = await A.ui.evaluate(() => desktop.setUnattended('x', 'y').then(() => 'được', (e) => e.message));
+    const denied = await A.ui.evaluate(() => desktop.setUnattended('x', 'y').then(() => 'allowed', (e) => e.message));
     assert.match(denied, /đang bị điều khiển/);
-    const st = await until('thông số', () => remote.evaluate(() => /Cùng mạng/.test(document.querySelector('.stats').textContent) && /trễ/.test(document.querySelector('.stats').textContent) && document.querySelector('.stats').textContent));
+    const st = await until('stats', () => remote.evaluate(() => /Cùng mạng/.test(document.querySelector('.stats').textContent) && /trễ/.test(document.querySelector('.stats').textContent) && document.querySelector('.stats').textContent));
     console.log('     ', st);
     if (shots) {
       await A.ui.getByRole('button', { name: 'Cài đặt' }).evaluate((b) => b.click());
       await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/ui.html')).showInactive());
-      await A.ui.screenshot({ path: join(shots, '8-cai-dat.png'), fullPage: true });
+      await A.ui.screenshot({ path: join(shots, '08-settings.png'), fullPage: true });
       await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).evaluate((b) => b.click());
-      await until('danh sách', () => A.ui.evaluate(() => !!document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]')));
+      await until('list', () => A.ui.evaluate(() => !!document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]')));
     }
-    // Một phiên từ xa không tự nới quyền cho nó được.
-    assert.match(await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }).then(() => 'được', (e) => e.message)), /đang bị điều khiển/);
+    // A remote session cannot widen its own rights.
+    assert.match(await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }).then(() => 'allowed', (e) => e.message)), /đang bị điều khiển/);
     await menu();
     await A.ui.getByRole('button', { name: 'Thu hồi thiết bị' }).evaluate((b) => b.click());
-    await until('dấu hiệu tắt', () => !A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()), 5000);
-    await until('B về màn hình đăng nhập', () => B.ui.getByText('Đăng nhập NoiDesk').isVisible(), 5000);
+    await until('sign gone', () => !A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()), 5000);
+    await until('B is back at sign-in', () => B.ui.getByText('Đăng nhập LRemote').isVisible(), 5000);
   });
 } catch (e) {
+  for (const a of apps) for (const w of a.windows()) console.log('     ', w.url().slice(0, 70), await w.evaluate(() => document.body.innerText.slice(0, 200).replace(/\n+/g, ' | ') + (window.session ? ` [${window.session.state} ${window.session.reason ?? window.session.endReason ?? ''}] ${[...document.querySelectorAll('p,h1,h2')].map((x) => x.innerText).join(' | ')}` : '')).catch((x) => x.message));
   if (!failed) { failed++; console.log('FAIL', e); }
-  await screenShot(':81', 'loi-A');
-  await screenShot(':82', 'loi-B');
+  await screenShot(DA, 'failure-A');
+  await screenShot(DB, 'failure-B');
 } finally {
   await Promise.allSettled(apps.map((a) => Promise.race([a.close(), sleep(3000).then(() => a.process().kill('SIGKILL'))])));
   await server.close();
   for (const p of procs.reverse()) p.kill();
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(failed ? 'HỎNG' : 'Tất cả các bước đều đạt');
+console.log(failed ? 'FAILED' : 'All steps passed');
 process.exit(failed ? 1 : 0);
