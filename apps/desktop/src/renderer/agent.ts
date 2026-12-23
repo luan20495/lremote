@@ -1,0 +1,63 @@
+import { HostAgent, IndexedDbStore, NoiDeskClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent } from '@noidesk/core';
+
+interface Bridge {
+  displays(): Promise<(DisplayInfo & { sourceId: string })[]>;
+  consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
+  begin(p: { name: string; displayId: string }): Promise<void>;
+  setDisplay(id: string): Promise<void>;
+  end(): Promise<void>;
+  canInput(): Promise<boolean>;
+  clipboardEnabled(): Promise<boolean>;
+  input(e: InputEvent[]): void;
+  writeClipboard(t: string): void;
+  state(s: { signedIn: boolean; link: string }): void;
+  onStop(fn: () => void): void;
+  onClip(fn: (t: string) => void): void;
+  onPermissions(fn: () => void): void;
+}
+const native = (window as unknown as { host: Bridge }).host;
+
+const bridge: HostBridge = {
+  async displays() {
+    return (await native.displays()).map(({ sourceId: _s, ...d }) => d);
+  },
+  async capture(displayId, fps) {
+    const d = (await native.displays()).find((x) => x.id === displayId);
+    if (!d) throw new Error('Không quay được màn hình');
+    return navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: d.sourceId, maxFrameRate: fps, maxWidth: 7680, maxHeight: 4320 } } as MediaTrackConstraints,
+    });
+  },
+  consent: (p) => native.consent(p),
+  begin: (p) => native.begin(p),
+  setDisplay: (id) => native.setDisplay(id),
+  end: () => native.end(),
+  input: (e) => native.input(e),
+  canInput: () => native.canInput(),
+  clipboardEnabled: () => native.clipboardEnabled(),
+  writeClipboard: (t) => native.writeClipboard(t),
+};
+
+const client = new NoiDeskClient({ store: new IndexedDbStore(), role: 'host' });
+const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
+native.onStop(() => agent.stop());
+native.onClip((t) => agent.pushClipboard(t));
+native.onPermissions(() => void agent.refreshInfo());
+const report = () => native.state({ signedIn: !!client.identity, link: client.link });
+client.on('link', report);
+client.on('signedOut', report);
+
+async function boot(): Promise<void> {
+  try {
+    const me = await client.restore();
+    if (me?.device.status === 'approved') client.connect();
+    report();
+  } catch (e) {
+    report();
+    // Mất mạng lúc mở máy: thử lại cho tới khi được.
+    if (client.identity) setTimeout(() => void boot(), 5000);
+    else console.warn(e);
+  }
+}
+void boot();

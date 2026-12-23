@@ -27,6 +27,19 @@ export interface LinkStats {
   codec: string | null;
   /** direct: hai máy nối thẳng. relay: đi qua TURN. */
   route: 'direct' | 'relay' | null;
+  /** lan: cùng mạng. internet: nối thẳng qua internet. relay: qua TURN. */
+  network: 'lan' | 'internet' | 'relay' | null;
+  /** Thời gian một hình nằm chờ ghép và giải mã ở máy này. */
+  receiveMs: number | null;
+  /** Thời gian nén một hình ở máy kia, và có dùng phần cứng không. */
+  encodeMs: number | null;
+  hardware: boolean | null;
+  /** Điều gì đang giữ chất lượng lại ở máy kia. */
+  limitedBy: 'none' | 'cpu' | 'bandwidth' | null;
+  /** Ước tính từ lúc màn hình kia đổi tới lúc hình tới tay: nén + nửa vòng mạng + nhận. Không gồm lúc quay và lúc hiện hình. */
+  latencyMs: number | null;
+  /** Tỷ lệ gói mất trong giây vừa rồi, 0..1. */
+  loss: number | null;
 }
 
 interface Events {
@@ -73,7 +86,9 @@ export class ViewerSession extends Emitter<Events> {
   private moveTimer: ReturnType<typeof setTimeout> | null = null;
   private statsTimer?: ReturnType<typeof setInterval>;
   private failTimer?: ReturnType<typeof setTimeout>;
-  private lastBytes: { at: number; bytes: number } | null = null;
+  private movedAt = 0;
+  private last: any = null;
+  private hostStats: Extract<HostControl, { t: 'stats' }> | null = null;
   private off: () => void = () => {};
   private chain: Promise<void> = Promise.resolve();
 
@@ -165,7 +180,8 @@ export class ViewerSession extends Emitter<Events> {
         if (m?.t === 'info') {
           this.info = m;
           this.emit('info', m);
-        } else if (m?.t === 'clip' && typeof m.text === 'string' && m.text.length <= MAX_CLIPBOARD) this.emit('clipboard', m.text);
+        } else if (m?.t === 'stats') this.hostStats = m;
+        else if (m?.t === 'clip' && typeof m.text === 'string' && m.text.length <= MAX_CLIPBOARD) this.emit('clipboard', m.text);
       };
     }
   }
@@ -184,15 +200,19 @@ export class ViewerSession extends Emitter<Events> {
 
   move(x: number, y: number): void {
     this.lastMove = { x: clamp(x), y: clamp(y) };
-    // Gộp còn tối đa khoảng 125 lần mỗi giây.
-    this.moveTimer ??= setTimeout(() => {
+    if (this.moveTimer) return;
+    // Lần đầu gửi ngay, các lần dồn dập sau đó gộp lại còn khoảng 125 lần mỗi giây.
+    const wait = this.movedAt + 8 - performance.now();
+    if (wait <= 0) return this.flushMove();
+    this.moveTimer = setTimeout(() => {
       this.moveTimer = null;
       this.flushMove();
-    }, 8);
+    }, wait);
   }
   private flushMove(): void {
     const p = this.lastMove;
     this.lastMove = null;
+    this.movedAt = performance.now();
     if (p && (this.moves?.bufferedAmount ?? 0) < 32_768) this.event(this.moves, { t: 'm', n: ++this.n, ...p });
   }
   button(b: 0 | 1 | 2, down: boolean, x: number, y: number): void {
@@ -240,25 +260,43 @@ export class ViewerSession extends Emitter<Events> {
 
   private async stats(): Promise<void> {
     if (!this.pc) return;
-    const out: LinkStats = { rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null };
+    const h = this.hostStats;
+    const out: LinkStats = {
+      rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null,
+      receiveMs: null, encodeMs: h?.encodeMs ?? null, hardware: h?.hardware ?? null, limitedBy: h?.limitedBy ?? null, latencyMs: null, loss: null,
+    };
     const report = await this.pc.getStats();
     const all = new Map<string, any>();
     report.forEach((s) => all.set(s.id, s));
     for (const s of all.values()) {
       if (s.type === 'inbound-rtp' && s.kind === 'video') {
-        out.fps = s.framesPerSecond ?? null;
+        const l = this.last;
+        out.fps = s.framesPerSecond ?? 0;
         out.width = s.frameWidth ?? null;
         out.height = s.frameHeight ?? null;
         out.codec = all.get(s.codecId)?.mimeType?.replace('video/', '') ?? null;
-        if (this.lastBytes) out.kbps = Math.round(((s.bytesReceived - this.lastBytes.bytes) * 8) / (s.timestamp - this.lastBytes.at));
-        this.lastBytes = { at: s.timestamp, bytes: s.bytesReceived };
+        if (l) {
+          out.kbps = Math.round(((s.bytesReceived - l.bytesReceived) * 8) / (s.timestamp - l.timestamp));
+          const frames = s.framesDecoded - l.framesDecoded;
+          // Từ gói đầu tiên của hình tới khi giải mã xong, gồm cả lúc chờ trong bộ đệm.
+          if (frames > 0) out.receiveMs = round(((s.totalProcessingDelay - l.totalProcessingDelay) / frames) * 1000);
+          const lost = Math.max(0, s.packetsLost - l.packetsLost);
+          const got = s.packetsReceived - l.packetsReceived;
+          if (got + lost > 0) out.loss = lost / (got + lost);
+        }
+        this.last = s;
       }
-      if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') {
-        out.rttMs = s.currentRoundTripTime != null ? Math.round(s.currentRoundTripTime * 1000) : null;
-        const types = [all.get(s.localCandidateId)?.candidateType, all.get(s.remoteCandidateId)?.candidateType];
-        out.route = types.includes('relay') ? 'relay' : 'direct';
+      if (s.type === 'transport' && s.selectedCandidatePairId) {
+        const pair = all.get(s.selectedCandidatePairId);
+        if (!pair) continue;
+        if (pair.currentRoundTripTime != null) out.rttMs = round(pair.currentRoundTripTime * 1000);
+        const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
+        const relay = mine?.candidateType === 'relay' || theirs?.candidateType === 'relay';
+        out.route = relay ? 'relay' : 'direct';
+        out.network = relay ? 'relay' : isPrivate(theirs?.address) || sameSubnet(mine?.address, theirs?.address) ? 'lan' : 'internet';
       }
     }
+    if (out.rttMs != null && out.receiveMs != null && out.encodeMs != null) out.latencyMs = round(out.encodeMs + out.rttMs / 2 + out.receiveMs);
     this.emit('stats', out);
   }
 
@@ -283,3 +321,25 @@ export class ViewerSession extends Emitter<Events> {
 }
 
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
+const round = (v: number) => Math.round(v * 10) / 10;
+
+/** Địa chỉ trong mạng nội bộ, gồm cả IPv6 nội bộ và tên .local mà trình duyệt dùng để che IP. */
+export function isPrivate(a: string | null | undefined): boolean {
+  if (!a) return false;
+  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^(::1$|f[cd]|fe[89ab])|\.local$/i.test(a);
+}
+
+/** Cùng một router có thể nối bằng IPv6 công khai; khi đó 64 bit đầu giống nhau. */
+export function sameSubnet(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.includes(':') !== b.includes(':')) return false;
+  if (!a.includes(':')) return a.split('.').slice(0, 3).join() === b.split('.').slice(0, 3).join();
+  const head = (ip: string) => {
+    const [l = '', r = ''] = ip.replace(/%.*/, '').split('::');
+    const left = l ? l.split(':') : [];
+    const right = r ? r.split(':') : [];
+    const full = ip.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+    return full.slice(0, 4).map((x) => parseInt(x, 16)).join();
+  };
+  return head(a) === head(b);
+}

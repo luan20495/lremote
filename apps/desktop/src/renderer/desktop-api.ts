@@ -1,0 +1,33 @@
+export interface Status {
+  settings: { hosting: boolean; unattended: Record<string, string>; clipboard: boolean; onboarded: boolean };
+  permissions: { needed: boolean; screen: boolean; input: boolean };
+  controlledBy: string | null;
+  agent: { signedIn: boolean; link: string };
+  autostart: boolean;
+  server: LocalServer | null;
+}
+export interface LocalServer {
+  port: number;
+  code: string;
+  addresses: string[];
+}
+export interface DesktopApi {
+  info(): Promise<{ platform: 'mac' | 'windows' | 'linux'; name: string; version: string }>;
+  status(): Promise<Status>;
+  onStatus(fn: (s: Status) => void): void;
+  setSettings(p: Partial<Status['settings']>): Promise<Status>;
+  setAutostart(on: boolean): Promise<Status>;
+  requestPermission(kind: 'screen' | 'input'): Promise<void>;
+  /** null để tắt. */
+  setUnattended(id: string, publicKey: string | null): Promise<Status>;
+  startServer(): Promise<LocalServer>;
+  stopServer(): Promise<void>;
+  identityChanged(): Promise<void>;
+  stopSession(): Promise<void>;
+  connect(id: string, name: string): Promise<void>;
+  checkCert(origin: string): Promise<{ fingerprint: string; code: string } | null>;
+  pinCert(origin: string, fingerprint: string): Promise<boolean>;
+  readClipboard(): Promise<string>;
+  writeClipboard(t: string): Promise<void>;
+}
+export const desktop = (window as unknown as { desktop: DesktopApi }).desktop;

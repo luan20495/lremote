@@ -50,7 +50,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     turnUrls,
     turnSecret,
     webDir: env['WEB_DIR'] ? resolve(env['WEB_DIR']) : null,
-    allowedOrigins: ['app://noidesk', ...list(env['ALLOWED_ORIGINS'])],
+    // Bearer token chứ không phải cookie, nên cho phép các gốc cố định của app điện thoại là an toàn.
+    allowedOrigins: ['app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     ipLimitScale: 1,
   };
 }

@@ -18,10 +18,12 @@
     "typescript": "5.9"
   },
   "scripts": {
-    "build": "npm run build -w @noidesk/protocol && npm run build -w @noidesk/core && npm run build -w @noidesk/server && npm run build -w @noidesk/simulator",
+    "build": "npm run build -w @noidesk/protocol && npm run build -w @noidesk/core && npm run build -w @noidesk/server && npm run build -w @noidesk/simulator && npm run build -w @noidesk/web && npm run build -w @noidesk/desktop",
     "server": "npm start -w @noidesk/server",
     "test": "npm run build && npm test -w @noidesk/protocol && npm test -w @noidesk/server",
     "sim": "npm start -w @noidesk/simulator --",
-    "e2e:sim": "node e2e/simulator.e2e.mjs"
+    "e2e:sim": "node e2e/simulator.e2e.mjs",
+    "desktop": "npm start -w @noidesk/desktop --",
+    "e2e:desktop": "node e2e/desktop.e2e.mjs"
   }
 }

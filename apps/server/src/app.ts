@@ -24,7 +24,10 @@ export interface Running {
   close(): Promise<void>;
 }
 
-const lanAddresses = () =>
+/** 16 chữ số đầu của vân tay, đủ để so bằng mắt mà không ai làm giả nổi trong thực tế. */
+export const shortPrint = (fingerprint: string) => fingerprint.replaceAll(':', '').slice(0, 16).replace(/(.{4})(?=.)/g, '$1 ');
+
+export const lanAddresses = () =>
   Object.values(networkInterfaces()).flat().filter((i) => i && !i.internal && i.family === 'IPv4').map((i) => i!.address);
 
 async function selfSigned(config: Config): Promise<{ key: string; cert: string }> {

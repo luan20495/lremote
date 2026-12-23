@@ -27,6 +27,11 @@ export class DeviceService {
     @Inject(TokenStore) private readonly tokens: TokenStore,
   ) {}
 
+  /** Thiết bị vừa vào tài khoản được nhận điều khiển ngay trên kết nối đang có. */
+  promoted(id: string): void {
+    this.presence.promote(id);
+  }
+
   changed(accountId: string): void {
     this.presence.toAccount(accountId, { t: 'devices' });
   }
@@ -69,6 +74,7 @@ export class DeviceService {
     const done = await this.db.query(
       "update devices set status = 'approved', approved_by = $2, approval_sig = $3 where id = $1 and status = 'pending' returning id", [id, approver.id, signature]);
     if (!done.length) throw fail(409, 'not_pending', 'Thiết bị này không còn chờ duyệt.');
+    this.promoted(id);
     await this.log(accountId, approver.id, 'device.approved', target.name);
     this.changed(accountId);
   }

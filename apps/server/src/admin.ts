@@ -1,8 +1,8 @@
 /** Lệnh quản trị, chạy trên chính máy chủ. Với PGlite phải tắt máy chủ trước. */
-import { hash } from '@node-rs/argon2';
 import { randomBytes } from 'node:crypto';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
+import { hash } from './password.js';
 
 const [cmd, mail] = process.argv.slice(2);
 if (cmd !== 'reset-password' || !mail) {

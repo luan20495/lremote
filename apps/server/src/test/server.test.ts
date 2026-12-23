@@ -230,6 +230,29 @@ test('kênh tin: hiện trạng thái, chuyển tin bắt tay, báo kết thúc,
   await until(() => b.identity === null, 'b bị đăng xuất');
 });
 
+test('máy vừa được duyệt nhận điều khiển được ngay, không phải nối lại', async () => {
+  const a = make();
+  const { recoveryCodes } = await a.register(p(mail('promote')));
+  for (const how of ['approve', 'recover'] as const) {
+    const h = make('host');
+    await h.login(p(mail('promote'), { name: how, platform: 'windows' }));
+    h.connect();
+    await until(() => h.link === 'online', 'online');
+    const find = async () => (await a.devices()).find((d) => d.id === h.identity!.deviceId)!;
+    assert.equal((await find()).hosting, false);
+    if (how === 'approve') await a.approve(await find());
+    else await h.recover(recoveryCodes[0]!);
+    assert.equal((await find()).hosting, true, how);
+  }
+  // Trình duyệt xin vai trò host thì không bao giờ được.
+  const w = make('host');
+  await w.login(p(mail('promote'), { name: 'web', platform: 'web' }));
+  w.connect();
+  await until(() => w.link === 'online', 'online');
+  await a.approve((await a.devices()).find((d) => d.id === w.identity!.deviceId)!);
+  assert.equal((await a.devices()).find((d) => d.id === w.identity!.deviceId)!.hosting, false);
+});
+
 test('không mở HTTP trần ra mạng', () => {
   assert.throws(() => loadConfig({ HOST: '0.0.0.0' }), /HTTP trần/);
   assert.equal(loadConfig({ TLS: 'self' }).host, '0.0.0.0');

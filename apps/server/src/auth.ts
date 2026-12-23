@@ -1,6 +1,5 @@
 import { Body, CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Inject, Injectable, Ip, Post, SetMetadata, UseGuards } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { hash, verify as verifyHash } from '@node-rs/argon2';
 import { loginMessage, PROTOCOL_VERSION, tokenMessage, verify, type AuthResult, type Me } from '@noidesk/protocol';
 import type { Request } from 'express';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
@@ -8,6 +7,7 @@ import type { Config } from './config.js';
 import { Db, type Query } from './db.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
+import { hash, verifyHash } from './password.js';
 import { email, newPassword, registration, str, uuid } from './validate.js';
 
 export const CONFIG = Symbol('CONFIG');
@@ -167,6 +167,7 @@ export class AuthService {
       await event(q, who.accountId, who.device.id, 'device.recovered', who.device.name);
     });
     this.limiter.clear(`recover:${who.accountId}`);
+    this.devices.promoted(who.device.id);
     this.devices.changed(who.accountId);
     return this.me({ ...who, device: (await this.devices.row(who.accountId, who.device.id))! });
   }

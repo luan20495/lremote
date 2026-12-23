@@ -12,7 +12,7 @@ export interface HostBridge {
   displays(): Promise<DisplayInfo[]>;
   /** Ném lỗi nếu chưa có quyền ghi màn hình. */
   capture(displayId: string, fps: number): Promise<MediaStream>;
-  consent(p: { name: string; code: string }): Promise<Consent>;
+  consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
   /** Bật dấu hiệu "đang được điều khiển". Từ đây input() mới được phép có tác dụng. */
   begin(p: { name: string; displayId: string }): Promise<void>;
   setDisplay(displayId: string): Promise<void>;
@@ -29,8 +29,8 @@ interface Events {
 }
 
 const QUALITY: Record<QualityMode, { fps: number; bitrate: number; maxHeight: number; hint: string; prefer: RTCDegradationPreference }> = {
-  auto: { fps: 30, bitrate: 8_000_000, maxHeight: 1440, hint: 'detail', prefer: 'balanced' },
-  sharp: { fps: 30, bitrate: 20_000_000, maxHeight: 4320, hint: 'text', prefer: 'maintain-resolution' },
+  auto: { fps: 60, bitrate: 15_000_000, maxHeight: 1440, hint: 'motion', prefer: 'maintain-framerate' },
+  sharp: { fps: 60, bitrate: 30_000_000, maxHeight: 4320, hint: 'detail', prefer: 'maintain-resolution' },
   smooth: { fps: 60, bitrate: 12_000_000, maxHeight: 1080, hint: 'motion', prefer: 'maintain-framerate' },
 };
 
@@ -101,6 +101,8 @@ class HostSession {
   private pendingIce: RTCIceCandidateInit[] = [];
   private failTimer?: ReturnType<typeof setTimeout>;
   private lastClip: string | null = null;
+  private statsTimer?: ReturnType<typeof setInterval>;
+  private lastOut: any = null;
 
   constructor(private readonly agent: HostAgent, readonly id: string, readonly peerId: string) {}
 
@@ -152,7 +154,7 @@ class HostSession {
         this.end('no-permission');
       });
     } else if (p.kind === 'answer' && this.pc) {
-      await this.pc.setRemoteDescription({ type: 'answer', sdp: p.sdp });
+      await this.pc.setRemoteDescription({ type: 'answer', sdp: startFast(p.sdp) });
       for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c);
     } else if (p.kind === 'ice' && p.candidate) {
       if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit);
@@ -162,7 +164,7 @@ class HostSession {
 
   private async accept(): Promise<void> {
     const { bridge, client } = this.agent;
-    const answer = await bridge.consent({ name: this.peer.name, code: await deviceCode(this.peer.publicKey) });
+    const answer = await bridge.consent({ deviceId: this.peer.id, publicKey: this.peer.publicKey, name: this.peer.name, code: await deviceCode(this.peer.publicKey) });
     if (this.ended) return;
     if (answer !== 'yes') return this.end(answer);
     const displays = await bridge.displays();
@@ -192,6 +194,8 @@ class HostSession {
     input.onmessage = moves.onmessage = (e) => this.onInput(e.data);
     this.control = pc.createDataChannel('control');
     this.control.onopen = () => void this.sendInfo();
+    // Bên kia đóng WebRTC là đã ngắt, kể cả khi máy chủ không còn nhớ phiên để báo.
+    this.control.onclose = () => this.end('viewer-ended');
     this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('NoiDesk control:', x));
     await pc.setLocalDescription();
     await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp });
@@ -204,7 +208,10 @@ class HostSession {
 
   private onConnection(s: RTCPeerConnectionState): void {
     clearTimeout(this.failTimer);
-    if (s === 'connected') void this.applyQuality();
+    if (s === 'connected') {
+      void this.applyQuality();
+      this.statsTimer ??= setInterval(() => void this.sendStats(), 2000);
+    }
     else if (s === 'disconnected') this.failTimer = setTimeout(() => this.end('link-failed'), 15_000);
     else if (s === 'failed') this.end('link-failed');
   }
@@ -255,6 +262,24 @@ class HostSession {
     this.control.send(JSON.stringify(info));
   }
 
+  private async sendStats(): Promise<void> {
+    if (this.control?.readyState !== 'open' || !this.sender) return;
+    let o: any = null;
+    (await this.sender.getStats()).forEach((s: any) => {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') o = s;
+    });
+    if (!o || this.control?.readyState !== 'open') return;
+    const l = this.lastOut ?? { framesEncoded: 0, totalEncodeTime: 0 };
+    this.lastOut = o;
+    const frames = o.framesEncoded - l.framesEncoded;
+    const limit = o.qualityLimitationReason;
+    this.control.send(JSON.stringify({
+      t: 'stats', encodeMs: frames > 0 ? Math.round(((o.totalEncodeTime - l.totalEncodeTime) / frames) * 10_000) / 10 : null,
+      hardware: o.powerEfficientEncoder ?? null, encoder: o.encoderImplementation ?? null,
+      limitedBy: limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
+    } satisfies HostControl));
+  }
+
   sendClipboard(text: string): void {
     if (text === this.lastClip || text.length > MAX_CLIPBOARD || this.control?.readyState !== 'open') return;
     this.lastClip = text;
@@ -299,6 +324,7 @@ class HostSession {
     if (this.ended) return;
     this.ended = true;
     clearTimeout(this.failTimer);
+    clearInterval(this.statsTimer);
     if (this.stream) this.stopStream(this.stream);
     this.pc?.close();
     if (this.began) void this.agent.bridge.end();
@@ -316,4 +342,14 @@ function preferCodec(tr: RTCRtpTransceiver): void {
   } catch (e) {
     console.warn('setCodecPreferences:', e);
   }
+}
+
+/** Bắt đầu ở 6 Mb/s thay vì 0,3 Mb/s mặc định, để hình nét ngay từ giây đầu. Mạng yếu thì WebRTC tự hạ. */
+export function startFast(sdp: string): string {
+  const video = sdp.indexOf('m=video');
+  if (video < 0) return sdp;
+  const next = sdp.indexOf('\nm=', video);
+  const part = sdp.slice(video, next < 0 ? undefined : next);
+  const fast = part.replace(/^(a=fmtp:\d+ )(?!apt=)(.*?)(\r?)$/gm, '$1$2;x-google-start-bitrate=6000$3');
+  return sdp.slice(0, video) + fast + (next < 0 ? '' : sdp.slice(next));
 }

@@ -111,7 +111,7 @@ export class Gateway {
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
         const role = m.role === 'host' && device.status === 'approved' && device.can_host ? 'host' : 'ui';
-        conn = { id: this.nextId++, accountId: info.accountId, deviceId: device.id, role, send, close: (code, r) => {
+        conn = { id: this.nextId++, accountId: info.accountId, deviceId: device.id, role, wantsHost: m.role === 'host' && device.can_host, send, close: (code, r) => {
           endReason = r;
           ws.close(code, r);
           // Không chờ một máy đã bị thu hồi đóng kết nối cho đúng phép.

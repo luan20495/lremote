@@ -186,6 +186,17 @@ try {
     assert.equal((await simState()).controlled, null);
   });
 
+  await step('ngắt khi kênh tới máy chủ từng đứt: máy kia vẫn biết ngay', async () => {
+    await open();
+    await until('connected', () => viewer.evaluate(() => s.state === 'connected' && s.info));
+    await viewer.evaluate(() => { c.disconnect(); });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal((await simState()).controlled, 'Web thử', 'mất kênh máy chủ không được làm đứt phiên');
+    await viewer.evaluate(() => { s.end(); c.connect(); });
+    await until('sim ngắt', async () => (await simState()).controlled === null, 3000);
+    await until('nối lại', () => viewer.evaluate(() => c.link === 'online'));
+  });
+
   await step('thu hồi thiết bị giữa phiên thì ngắt và đăng xuất', async () => {
     await open();
     await until('connected', () => viewer.evaluate(() => s.state === 'connected'));

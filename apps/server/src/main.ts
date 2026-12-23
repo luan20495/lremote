@@ -1,15 +1,12 @@
-import { networkInterfaces } from 'node:os';
-import { start } from './app.js';
+import { lanAddresses, shortPrint, start } from './app.js';
 import { loadConfig } from './config.js';
 
 const config = loadConfig();
 const running = await start(config);
 console.log(`NoiDesk đang chạy: ${running.url}`);
 if (running.fingerprint) {
-  for (const i of Object.values(networkInterfaces()).flat()) {
-    if (i && !i.internal && i.family === 'IPv4') console.log(`  Trong mạng LAN:  https://${i.address}:${running.port}`);
-  }
-  console.log(`  Vân tay chứng chỉ (so với hộp thoại trong app):\n  ${running.fingerprint}`);
+  for (const ip of lanAddresses()) console.log(`  Trong mạng LAN:  https://${ip}:${running.port}`);
+  console.log(`  Mã máy chủ (so với hộp thoại trong app): ${shortPrint(running.fingerprint)}`);
 }
 console.log(config.databaseUrl ? '  Dữ liệu: PostgreSQL' : `  Dữ liệu: PGlite trong ${config.dataDir}`);
 if (!config.turnUrls.length) console.log('  Chưa có TURN: hai máy khác mạng có thể không nối được với nhau.');

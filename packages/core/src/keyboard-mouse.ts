@@ -20,7 +20,10 @@ export function toVideoPoint(video: HTMLVideoElement, clientX: number, clientY: 
 export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElement, session: ViewerSession): () => void {
   const abort = new AbortController();
   const on = <K extends keyof HTMLElementEventMap>(t: K, fn: (e: HTMLElementEventMap[K]) => void) =>
-    surface.addEventListener(t, fn, { signal: abort.signal, passive: false });
+    surface.addEventListener(t, (e) => {
+      // Khi phiên không chạy thì để nguyên sự kiện cho nút bấm và phím tắt của giao diện.
+      if (session.state === 'connected' || session.state === 'unstable') fn(e);
+    }, { signal: abort.signal, passive: false });
   const isMac = /Mac/.test(navigator.platform);
   const held = new Set<string>();
   const button = (b: number): 0 | 1 | 2 | null => (b === 0 || b === 1 || b === 2 ? b : null);

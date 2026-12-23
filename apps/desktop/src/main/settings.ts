@@ -1,0 +1,52 @@
+import { app } from 'electron';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export interface Settings {
+  /** Cho các thiết bị khác điều khiển máy này. */
+  hosting: boolean;
+  /**
+   * Thiết bị được vào thẳng khi không có ai ngồi ở máy: id -> khoá công khai. Ghi cả khoá để
+   * máy chủ không thể gán id đó cho một thiết bị khác. Mọi thiết bị còn lại phải hỏi từng phiên.
+   */
+  unattended: Record<string, string>;
+  clipboard: boolean;
+  /** Đã qua màn hình thiết lập ban đầu. */
+  onboarded: boolean;
+  /** Chứng chỉ tự ký mà người dùng đã xác nhận: "host:port" -> vân tay SHA-256. */
+  pins: Record<string, string>;
+  /** Máy này đang làm máy chủ cho mạng nội bộ. */
+  runServer: boolean;
+}
+
+const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, onboarded: false, pins: {}, runServer: false };
+const file = () => join(app.getPath('userData'), 'settings.json');
+let cache: Settings | null = null;
+
+export function settings(): Settings {
+  if (cache) return cache;
+  try {
+    cache = { ...DEFAULTS, ...(JSON.parse(readFileSync(file(), 'utf8')) as Partial<Settings>) };
+  } catch {
+    cache = { ...DEFAULTS };
+  }
+  return cache;
+}
+
+export function saveSettings(patch: Partial<Settings>): Settings {
+  cache = { ...settings(), ...patch };
+  mkdirSync(dirname(file()), { recursive: true });
+  writeFileSync(`${file()}.tmp`, JSON.stringify(cache, null, 2));
+  renameSync(`${file()}.tmp`, file());
+  return cache;
+}
+
+/** Nhận từ giao diện: chỉ lấy đúng những khoá được phép, đúng kiểu. */
+export function cleanPatch(v: unknown): Partial<Settings> {
+  const p = (v ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof p['hosting'] === 'boolean' ? { hosting: p['hosting'] } : {}),
+    ...(typeof p['clipboard'] === 'boolean' ? { clipboard: p['clipboard'] } : {}),
+    ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),
+  };
+}

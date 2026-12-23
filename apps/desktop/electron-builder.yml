@@ -1,0 +1,32 @@
+appId: com.noidesk.app
+productName: NoiDesk
+directories: { output: release, buildResources: build }
+files:
+  - dist/**/*
+  - '!dist/**/*.map'
+  - '!dist/{selftest,input.test,wincheck}.mjs'
+  - package.json
+  # koffi: chỉ giữ thư viện đã dịch của hệ máy đang đóng gói.
+  - '!**/node_modules/koffi/{doc,src/**/*.cc,vendor}/**'
+  - '!**/node_modules/@electric-sql/pglite/dist/{contrib,*.map,*.cjs,*.tar.gz}'
+asarUnpack: ['**/*.node', '**/node_modules/@electric-sql/pglite/**']
+artifactName: NoiDesk-${version}-${os}-${arch}.${ext}
+mac:
+  category: public.app-category.utilities
+  target: [dmg, zip]
+  icon: build/icon.png
+  # Chưa có chứng chỉ thì ký tạm (ad-hoc) để chạy được trên chip Apple. Có Developer ID thì xoá dòng identity.
+  identity: '-'
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSLocalNetworkUsageDescription: NoiDesk nối thẳng tới các máy tính của bạn trong cùng mạng.
+win:
+  target: [nsis]
+  icon: build/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: true
+publish: null

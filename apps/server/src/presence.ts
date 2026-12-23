@@ -6,6 +6,8 @@ export interface Conn {
   accountId: string;
   deviceId: string;
   role: 'ui' | 'host';
+  /** App xin nhận điều khiển nhưng lúc nối thì thiết bị còn chờ duyệt. */
+  wantsHost: boolean;
   send(m: ServerMessage): void;
   close(code: number, reason: string): void;
 }
@@ -19,6 +21,10 @@ export class Presence {
     // Mỗi máy chỉ có một phần nhận điều khiển: nối mới thay nối cũ (mạng rớt rồi nối lại).
     if (c.role === 'host') for (const o of this.conns.values()) if (o.deviceId === c.deviceId && o.role === 'host') o.close(4009, 'replaced');
     this.conns.set(c.id, c);
+  }
+  /** Vừa được duyệt: cho nhận điều khiển ngay, không phải nối lại. */
+  promote(deviceId: string): void {
+    for (const c of this.conns.values()) if (c.deviceId === deviceId && c.wantsHost) c.role = 'host';
   }
   remove(id: number): void {
     this.conns.delete(id);

@@ -142,9 +142,17 @@ export class NoiDeskClient extends Emitter<Events> {
 
   // --- Thiết bị ---
 
+  /** App máy tính có nhiều cửa sổ dùng chung một kho khoá, nên đọc lại trước khi xét hay sửa phần đã ghim. */
+  private async sync(): Promise<Identity> {
+    const id = this.need();
+    const fresh = await this.opts.store.load();
+    if (fresh?.deviceId === id.deviceId && this.identity === id) this.identity = fresh;
+    return this.need();
+  }
+
   async devices(): Promise<DeviceView[]> {
     const list = await this.call<DeviceView[]>('GET', '/devices');
-    const id = this.need();
+    const id = await this.sync();
     const mine = list.find((d) => d.id === id.deviceId);
     if (mine && this.me) this.me = { ...this.me, device: mine };
     // Nhớ việc thu hồi ngay trên máy, để máy chủ không âm thầm khôi phục một thiết bị đã bỏ.
@@ -165,8 +173,8 @@ export class NoiDeskClient extends Emitter<Events> {
 
   /** Ghim chính máy này và thiết bị gốc của tài khoản, một lần, ngay sau khi được duyệt. */
   private async pinRoot(list?: DeviceView[]): Promise<void> {
-    const id = this.need();
     const certs = list ?? (await this.call<DeviceView[]>('GET', '/devices'));
+    const id = await this.sync();
     id.anchors[id.deviceId] = id.publicKey;
     const root = await findRoot(id.accountId, id.deviceId, certs);
     if (root) id.anchors[root.id] = root.publicKey;
@@ -175,14 +183,14 @@ export class NoiDeskClient extends Emitter<Events> {
 
   /** Thiết bị này có chữ ký duyệt dẫn về một khoá đã ghim trên máy không. */
   async trusts(deviceId: string, list: DeviceView[]): Promise<boolean> {
-    const id = this.need();
+    const id = await this.sync();
     if (list.find((d) => d.id === deviceId)?.status !== 'approved') return false;
     return isTrusted(id.accountId, deviceId, list, id.anchors, new Set(id.revoked));
   }
 
   /** Người dùng tự xác nhận trên máy này, sau khi so mã. Cần khi một thiết bị vào bằng mã khôi phục. */
   async trustLocally(d: DeviceView): Promise<void> {
-    const id = this.need();
+    const id = await this.sync();
     id.anchors[d.id] = d.publicKey;
     await this.opts.store.save(id);
   }
