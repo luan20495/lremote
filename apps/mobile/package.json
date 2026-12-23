@@ -1,0 +1,33 @@
+{
+  "name": "@noidesk/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && vite build",
+    "test": "node --test 'test/*.test.ts'",
+    "e2e": "node e2e/mobile.e2e.mjs",
+    "sync": "npm run build && cap sync",
+    "ios": "npm run sync && cap open ios",
+    "android": "npm run sync && cap open android"
+  },
+  "dependencies": {
+    "@capacitor-community/keep-awake": "^9.0.0",
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/clipboard": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/keyboard": "^9.0.0",
+    "@noidesk/core": "0.1.0",
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "typescript": "5.9",
+    "vite": "^8.4.5"
+  }
+}

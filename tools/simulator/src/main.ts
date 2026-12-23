@@ -1,0 +1,37 @@
+/**
+ * Máy giả lập: một "máy tính" vẽ trên canvas, nói đúng giao thức của app thật.
+ * CHỈ dùng để phát triển. Có thể tự duyệt mọi thiết bị, nên đừng trỏ vào máy chủ thật.
+ */
+import { app, BrowserWindow, net, protocol } from 'electron';
+import { dirname, join, normalize } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const arg = (name: string, fallback: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=') ?? process.env[`SIM_${name.toUpperCase()}`] ?? fallback;
+const viewer = process.argv.includes('--viewer');
+
+const server = new URL(arg('server', 'http://localhost:8787'));
+if (!viewer && !['localhost', '127.0.0.1'].includes(server.hostname)) {
+  console.error('Máy giả lập chỉ chạy với máy chủ trên localhost.');
+  process.exit(1);
+}
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+if (process.getuid?.() === 0) app.commandLine.appendSwitch('no-sandbox');
+app.setPath('userData', arg('data', join(app.getPath('appData'), viewer ? 'noidesk-test-viewer' : 'noidesk-sim')));
+
+void app.whenReady().then(() => {
+  protocol.handle('app', (req) => {
+    const file = normalize(new URL(req.url).pathname).replace(/^[\\/]+/, '');
+    if (!/^[\w.-]+$/.test(file)) return new Response(null, { status: 404 });
+    return net.fetch(pathToFileURL(join(dir, file)).toString());
+  });
+  const win = new BrowserWindow({ width: 1000, height: 700, webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  win.webContents.on('console-message', (e) => console.log(e.message));
+  const q = new URLSearchParams({
+    server: server.origin, email: arg('email', 'sim@noidesk.local'), password: arg('password', 'noidesk-sim-2026'),
+    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Máy giả lập'), platform: arg('platform', 'windows'),
+  });
+  void win.loadURL(`app://noidesk/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
+});
+app.on('window-all-closed', () => app.quit());

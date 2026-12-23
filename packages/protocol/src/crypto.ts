@@ -1,0 +1,65 @@
+/** Khoá thiết bị ECDSA P-256 qua WebCrypto. Chạy được trong trình duyệt, Electron và Node. */
+
+const KEY = { name: 'ECDSA', namedCurve: 'P-256' } as const;
+const SIGN = { name: 'ECDSA', hash: 'SHA-256' } as const;
+const enc = new TextEncoder();
+
+export function toBase64Url(data: ArrayBuffer | Uint8Array): string {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error('base64url không hợp lệ');
+  const s = atob(text.replaceAll('-', '+').replaceAll('_', '/'));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/** Khoá riêng được tạo ở dạng không xuất ra được: mã chạy trong app chỉ ký, không đọc được khoá. */
+export async function generateDeviceKey(): Promise<{ privateKey: CryptoKey; publicKey: string }> {
+  const pair = await crypto.subtle.generateKey(KEY, false, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('raw', pair.publicKey);
+  return { privateKey: pair.privateKey, publicKey: toBase64Url(raw) };
+}
+
+export async function sign(privateKey: CryptoKey, message: string): Promise<string> {
+  return toBase64Url(await crypto.subtle.sign(SIGN, privateKey, enc.encode(message)));
+}
+
+export async function verify(publicKey: string, message: string, signature: string): Promise<boolean> {
+  try {
+    const raw = fromBase64Url(publicKey);
+    if (raw.length !== 65) return false;
+    const key = await crypto.subtle.importKey('raw', raw, KEY, false, ['verify']);
+    return await crypto.subtle.verify(SIGN, key, fromBase64Url(signature), enc.encode(message));
+  } catch {
+    return false;
+  }
+}
+
+// Bỏ các ký tự dễ nhầm (0 O 1 I L U).
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** Mã 12 ký tự để người dùng so bằng mắt giữa hai màn hình khi duyệt thiết bị. */
+export async function deviceCode(publicKey: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`noidesk-code-v1\n${publicKey}`)));
+  let n = 0n;
+  for (const b of hash) n = (n << 8n) | BigInt(b);
+  let out = '';
+  for (let i = 0; i < 12; i++) {
+    if (i && i % 4 === 0) out += '-';
+    out += ALPHABET[Number(n % BigInt(ALPHABET.length))];
+    n /= BigInt(ALPHABET.length);
+  }
+  return out;
+}
+
+export const loginMessage = (nonce: string, email: string) => `noidesk-login-v1\n${nonce}\n${email}`;
+export const tokenMessage = (nonce: string, deviceId: string) => `noidesk-token-v1\n${nonce}\n${deviceId}`;
+export const approvalMessage = (accountId: string, deviceId: string, publicKey: string) =>
+  `noidesk-approve-v1\n${accountId}\n${deviceId}\n${publicKey}`;
+export const signalMessage = (body: string) => `noidesk-signal-v1\n${body}`;

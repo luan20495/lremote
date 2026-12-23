@@ -1,0 +1,518 @@
+import type { ComponentChildren } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type NoiDeskClient, type QualityMode, type ViewerState } from '@noidesk/core';
+import { Gestures, type Button as MouseButton, type Mode } from '../lib/gestures.ts';
+import { charToKey, EXTRA_KEYS, MOD_CODE, MOD_ORDER, modLabel, shortcuts, type Mod } from '../lib/keys.ts';
+import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
+import { prefs, usePref } from '../lib/prefs.ts';
+import { PAD, TypeBuffer } from '../lib/typing.ts';
+import { View } from '../lib/view.ts';
+import { Button, Icon, Sheet, type IconName } from '../ui.tsx';
+
+type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | null;
+/** Chỉ những lý do do app xuống nền hoặc mạng chập chờn mới tự nối lại. */
+const RETRY = new Set(['link-failed', 'disconnected']);
+
+export function Session({ client, device, onExit }: { client: NoiDeskClient; device: DeviceView; onExit: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const session = useMemo(() => new ViewerSession(client, device, { viewerIsMac: isApple }), [attempt]);
+  const [state, setState] = useState<{ state: ViewerState; reason?: string }>({ state: 'waiting' });
+  const [info, setInfo] = useState<HostInfo | null>(null);
+  const [stats, setStats] = useState<LinkStats | null>(null);
+  const [hasPicture, setHasPicture] = useState(false);
+  const [panel, setPanel] = useState<Panel>(prefs.hintSeen ? null : 'gestures');
+  const [typing, setTyping] = useState(false);
+  const [mods, setMods] = useState<ReadonlySet<Mod>>(new Set());
+  const [toast, setToast] = useState('');
+  const [remoteClip, setRemoteClip] = useState('');
+  const [savedMode, setMode] = usePref('mode');
+  const [quality, setQuality] = usePref('quality');
+  const [, setHintSeen] = usePref('hintSeen');
+  const mode: Mode = savedMode || (isTablet ? 'touch' : 'pointer');
+
+  const stage = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const arrow = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const view = useRef(new View()).current;
+  const buffer = useRef(new TypeBuffer()).current;
+  const cursor = useRef({ x: 0.5, y: 0.5 }).current;
+  // Các hàm dưới đây chạy từ sự kiện của DOM, nên đọc giá trị mới nhất qua live thay vì bản chụp lúc render.
+  const live = useRef({ session, mode, mods, typing });
+  live.current = { session, mode, mods, typing };
+  const mac = info ? info.platform === 'mac' : device.platform === 'mac';
+
+  const say = useCallback((s: string) => setToast(s), []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const paint = useCallback(() => {
+    const v = video.current;
+    if (!v) return;
+    v.style.width = `${view.video.w}px`;
+    v.style.height = `${view.video.h}px`;
+    v.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+    const p = view.toBox(cursor.x, cursor.y);
+    if (arrow.current) arrow.current.style.transform = `translate(${p.x}px, ${p.y}px)`;
+  }, []);
+
+  // --- Phiên ---
+  useEffect(() => {
+    setState({ state: 'waiting' });
+    setInfo(null);
+    setHasPicture(false);
+    const offs = [
+      session.on('state', (s) => {
+        setState(s);
+        if (s.state === 'connected') session.setQuality(prefs.quality);
+      }),
+      session.on('stream', (st) => {
+        const v = video.current!;
+        v.srcObject = st;
+        void v.play().catch(() => undefined);
+      }),
+      session.on('info', (i) => {
+        setInfo(i);
+        // Kênh điều khiển mở sau khi nối được, nên báo lại độ nét ở đây cho chắc.
+        session.setQuality(prefs.quality);
+      }),
+      session.on('stats', setStats),
+      session.on('clipboard', (t) => {
+        setRemoteClip(t);
+        say('Máy kia vừa chép chữ. Lấy về trong mục Thêm.');
+      }),
+    ];
+    session.start().catch(() => setState({ state: 'ended', reason: 'disconnected' }));
+    const v = video.current!;
+    const detach = attachKeyboardMouse(surface.current!, v, session);
+    if (import.meta.env.MODE === 'e2e') Object.assign(window, { session, view });
+    return () => {
+      detach();
+      offs.forEach((f) => f());
+      session.end();
+      v.srcObject = null;
+    };
+  }, [session]);
+
+  const ended = state.state === 'ended';
+  useEffect(() => {
+    if (ended) return;
+    keepAwake(true);
+    return () => keepAwake(false);
+  }, [ended]);
+
+  // --- App xuống nền ---
+  useEffect(() => {
+    let slept = false;
+    const onChange = () => {
+      const s = live.current.session;
+      if (document.hidden) {
+        slept = true;
+        gestures.cancel();
+        s.releaseAll();
+        field.current?.blur();
+      } else if (slept) {
+        void video.current?.play().catch(() => undefined);
+        // Cho WebRTC một nhịp để nhận ra kết nối đã đứt trong lúc ngủ.
+        setTimeout(() => {
+          if (live.current.session.state === 'ended' && wake.current) setAttempt((n) => n + 1);
+        }, 800);
+      }
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  const wake = useRef(false);
+  wake.current = state.state === 'ended' && RETRY.has(state.reason ?? '');
+
+  // --- Phím bổ trợ một lần: bật Ctrl, Alt... rồi gõ, bấm phím hoặc bấm chuột ---
+  const raw = useCallback((fn: (s: ViewerSession) => void) => {
+    const s = live.current.session;
+    // Phím trên màn hình đã ghi đúng tên phím của máy kia, nên không đổi Cmd và Ctrl nữa.
+    const swap = s.swapModifiers;
+    s.swapModifiers = false;
+    fn(s);
+    s.swapModifiers = swap;
+  }, []);
+  const held = () => MOD_ORDER.filter((m) => live.current.mods.has(m)).map((m) => MOD_CODE[m]);
+  const dropMods = () => {
+    if (live.current.mods.size) setMods((live.current.mods = new Set()));
+  };
+  const tapKeys = useCallback((codes: string[]) => {
+    const all = [...new Set([...held(), ...codes])];
+    raw((s) => s.combo(...all));
+    dropMods();
+  }, []);
+
+  // --- Cảm ứng ---
+  const gestures = useMemo(() => {
+    let modsDown: string[] = [];
+    const place = (x: number, y: number) => {
+      cursor.x = Math.max(0, Math.min(1, x));
+      cursor.y = Math.max(0, Math.min(1, y));
+    };
+    return new Gestures({
+      mode: () => live.current.mode,
+      moveBy(dx, dy) {
+        if (!view.video.w) return;
+        place(cursor.x + dx / (view.video.w * view.scale), cursor.y + dy / (view.video.h * view.scale));
+        view.reveal(cursor.x, cursor.y);
+        live.current.session.move(cursor.x, cursor.y);
+        paint();
+      },
+      moveTo(px, py) {
+        const p = view.toVideo(px, py);
+        place(p.x, p.y);
+        live.current.session.move(cursor.x, cursor.y);
+        paint();
+      },
+      press(b: MouseButton) {
+        modsDown = held();
+        raw((s) => {
+          for (const c of modsDown) s.key(c, true);
+          s.button(b, true, cursor.x, cursor.y);
+        });
+        arrow.current?.classList.add('down');
+      },
+      release(b: MouseButton) {
+        raw((s) => {
+          s.button(b, false, cursor.x, cursor.y);
+          for (const c of modsDown.splice(0).reverse()) s.key(c, false);
+        });
+        arrow.current?.classList.remove('down');
+        dropMods();
+      },
+      scroll(dx, dy) {
+        // Nội dung đi theo ngón tay: vuốt lên là cuộn xuống. Hình càng thu nhỏ thì cuộn càng nhiều.
+        const k = Math.max(1, Math.min(3, 1 / view.scale));
+        live.current.session.wheel(-dx * k, -dy * k);
+      },
+      zoom(x, y, f) {
+        view.zoomAt(x, y, f);
+        paint();
+      },
+      pan(dx, dy) {
+        view.pan(dx, dy);
+        paint();
+      },
+      held: buzz,
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = surface.current!;
+    const at = (e: PointerEvent): [number, number, number] => {
+      const r = el.getBoundingClientRect();
+      return [e.pointerId, e.clientX - r.left, e.clientY - r.top];
+    };
+    const abort = new AbortController();
+    const on = (t: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void) =>
+      el.addEventListener(t, (e) => {
+        if (e.pointerType !== 'touch') return;
+        e.preventDefault();
+        fn(e);
+      }, { signal: abort.signal });
+    on('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId);
+      gestures.down(...at(e));
+    });
+    on('pointermove', (e) => gestures.move(...at(e)));
+    on('pointerup', (e) => gestures.up(e.pointerId));
+    on('pointercancel', () => gestures.cancel());
+    // Chạm vào hình không được làm bàn phím ảo tụt xuống.
+    el.addEventListener('mousedown', (e) => e.preventDefault(), { signal: abort.signal });
+    // iOS: chặn cuộn, phóng to và menu của hệ thống trên hình.
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { signal: abort.signal, passive: false });
+    // Con trỏ vẽ tại chỗ đi theo chuột thật cắm vào iPad.
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const p = toVideoPoint(video.current!, e.clientX, e.clientY);
+      if (!p) return;
+      Object.assign(cursor, p);
+      paint();
+    }, { signal: abort.signal });
+    return () => {
+      abort.abort();
+      gestures.cancel();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = stage.current!;
+    const ro = new ResizeObserver(() => {
+      const keyboard = live.current.typing;
+      view.resize(el.clientWidth, el.clientHeight, keyboard);
+      if (keyboard) view.reveal(cursor.x, cursor.y);
+      paint();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const onVideoSize = () => {
+    const v = video.current!;
+    view.setVideo(v.videoWidth, v.videoHeight);
+    setHasPicture(v.videoWidth > 0);
+    paint();
+  };
+
+  // --- Bàn phím ảo ---
+  const wasFit = useRef(true);
+  const refill = () => {
+    const f = field.current;
+    if (!f) return;
+    f.value = buffer.reset();
+    f.setSelectionRange(PAD.length, PAD.length);
+  };
+  const openKeyboard = () => {
+    refill();
+    // iOS chỉ mở bàn phím khi focus() nằm ngay trong cú chạm của người dùng.
+    field.current?.focus({ preventScroll: true });
+  };
+  const closeKeyboard = () => field.current?.blur();
+  const sendText = (text: string) => {
+    const [first, ...more] = Array.from(text);
+    if (live.current.mods.size && first !== undefined && !more.length) {
+      const k = charToKey(first);
+      if (k) return tapKeys(k.shift ? ['ShiftLeft', k.code] : [k.code]);
+    }
+    live.current.session.text(text);
+  };
+  const onInput = (e: InputEvent) => {
+    const f = field.current!;
+    const armed = live.current.mods.size > 0;
+    for (const t of buffer.input(f.value)) {
+      if ('text' in t) sendText(t.text);
+      else for (let i = 0; i < t.times; i++) tapKeys([t.key]);
+    }
+    if (armed || (!e.isComposing && buffer.shouldReset(f.value))) refill();
+  };
+  // Phím vật lý khi ô nhập đang mở: chữ đi qua onInput để bộ gõ vẫn chạy, còn phím chức năng và tổ hợp đi thẳng.
+  const down = useRef(new Set<string>()).current;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || !e.code || !Object.hasOwn(KEYS, e.code)) return;
+    const special = /^(Arrow|F\d|Escape|Tab|Home|End|Page|Delete|Insert)/.test(e.code);
+    const modifier = /^(Control|Alt|Meta)/.test(e.code);
+    if (!special && !modifier && !e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    down.add(e.code);
+    live.current.session.key(e.code, true);
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (!down.delete(e.code)) return;
+    live.current.session.key(e.code, false);
+    if (/^Meta/.test(e.code)) {
+      for (const c of down) live.current.session.key(c, false);
+      down.clear();
+    }
+  };
+  useEffect(() => onKeyboardHidden(closeKeyboard), []);
+
+  const leave = () => {
+    session.end();
+    onExit();
+  };
+  const back = useRef(() => {});
+  back.current = () => {
+    if (typing) closeKeyboard();
+    else if (state.state === 'ended') onExit();
+    else setPanel('leave');
+  };
+  useEffect(() => onBack(() => back.current()), []);
+
+  const switchMode = () => {
+    const next = mode === 'pointer' ? 'touch' : 'pointer';
+    setMode(next);
+    if (next === 'pointer') {
+      const mid = view.toVideo(view.box.w / 2, view.box.h / 2);
+      Object.assign(cursor, mid);
+      paint();
+    }
+    say(next === 'pointer' ? 'Di chuột: vuốt để đưa con trỏ, chạm để bấm.' : 'Chạm thẳng: chạm đâu bấm đó, giữ để bấm chuột phải.');
+  };
+  const running = state.state === 'connected' || state.state === 'unstable';
+  const shown = running && hasPicture;
+  const viewOnly = info?.canInput === false;
+  const close = () => setPanel(null);
+
+  return (
+    <main class={`session ${typing ? 'typing' : ''}`}>
+      <div class="stage" ref={stage}>
+        <div class="surface" ref={surface} tabIndex={0} aria-label={`Màn hình của ${device.name}`}>
+          <video ref={video} class={shown ? '' : 'off'} muted autoplay playsInline disablePictureInPicture onResize={onVideoSize} onLoadedMetadata={onVideoSize} />
+          <div class="arrow" ref={arrow} hidden={!shown || mode !== 'pointer' || viewOnly}>
+            <svg width="22" height="26" viewBox="0 0 22 26" aria-hidden="true"><path d="M1.500 1.500v19l5-4.600 3.200 7.300 3.600-1.600-3.200-7.100h7z" fill="#fff" stroke="#101614" stroke-width="1.600" stroke-linejoin="round" /></svg>
+          </div>
+        </div>
+        {state.state !== 'ended' && !shown && (
+          <div class="cover" role="status">
+            <h1>{device.name}</h1>
+            <p>{state.state === 'waiting' ? 'Đang chờ máy kia nhận phiên. Nếu có hộp thoại trên máy đó, hãy bấm đồng ý.' : 'Đang nối hình ảnh…'}</p>
+            <Button kind="plain" onClick={leave}>Huỷ</Button>
+          </div>
+        )}
+        {state.state === 'ended' && (
+          <div class="cover">
+            <h1>Phiên đã kết thúc</h1>
+            <p role="alert">{reasonText(state.reason)}</p>
+            <Button onClick={() => setAttempt((n) => n + 1)}>Kết nối lại</Button>
+            <Button kind="plain" onClick={onExit}>Về danh sách máy</Button>
+          </div>
+        )}
+        {state.state === 'unstable' && <p class="strip" role="status">Mạng chập chờn, đang giữ phiên…</p>}
+        {shown && viewOnly && <p class="strip">Máy kia chưa cấp quyền điều khiển, nên chỉ xem được.</p>}
+        {toast && <p class="toast" role="status">{toast}</p>}
+      </div>
+
+      <textarea ref={field} class="field" aria-label="Gõ sang máy kia" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false}
+        onInput={(e) => onInput(e as unknown as InputEvent)} onCompositionEnd={() => setTimeout(() => field.current && buffer.shouldReset(field.current.value) && refill())}
+        onKeyDown={onKeyDown} onKeyUp={onKeyUp}
+        onFocus={() => {
+          wasFit.current = view.zoom < 1.01;
+          setTyping((live.current.typing = true));
+        }}
+        onBlur={() => {
+          setTyping((live.current.typing = false));
+          down.clear();
+          dropMods();
+          session.releaseAll();
+          // Trước khi mở bàn phím đang vừa khung thì cất bàn phím xong cũng về vừa khung.
+          if (wasFit.current) view.reset();
+          paint();
+        }} />
+
+      {typing ? (
+        // Chặn mousedown để chạm vào hàng phím không làm mất tiêu điểm của ô nhập.
+        <div class="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
+          <button type="button" class="hide" aria-label="Cất bàn phím" onClick={closeKeyboard}><Icon name="down" size={20} /></button>
+          <div class="row">
+            {MOD_ORDER.map((m) => (
+              <button type="button" key={m} class="mod" aria-pressed={mods.has(m)} onClick={() => {
+                const next = new Set(live.current.mods);
+                if (!next.delete(m)) next.add(m);
+                setMods((live.current.mods = next));
+              }}>{modLabel(m, mac)}</button>
+            ))}
+            {EXTRA_KEYS.map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
+          </div>
+        </div>
+      ) : running && (
+        <nav class="bar" aria-label="Công cụ điều khiển">
+          <Tool icon="keyboard" onClick={openKeyboard} disabled={viewOnly}>Bàn phím</Tool>
+          <Tool icon={mode === 'pointer' ? 'pointer' : 'finger'} onClick={switchMode} disabled={viewOnly}>{mode === 'pointer' ? 'Di chuột' : 'Chạm thẳng'}</Tool>
+          <Tool icon="command" onClick={() => setPanel('keys')} disabled={viewOnly}>Phím tắt</Tool>
+          {(info?.displays.length ?? 0) > 1 && <Tool icon="screens" onClick={() => setPanel('screens')}>Màn hình</Tool>}
+          <Tool icon="more" onClick={() => setPanel('more')}>Thêm</Tool>
+          <Tool icon="end" danger onClick={leave}>Ngắt</Tool>
+        </nav>
+      )}
+
+      {panel === 'keys' && (
+        <Sheet title="Phím tắt" onClose={close}>
+          <div class="grid">
+            {shortcuts(mac).map((s) => (
+              <button type="button" key={s.label} onClick={() => { tapKeys(s.codes); close(); }}><strong>{s.label}</strong><span>{s.hint}</span></button>
+            ))}
+          </div>
+          <p class="muted small">Tổ hợp khác: mở bàn phím, bấm Ctrl, Alt hoặc Shift rồi gõ phím.</p>
+        </Sheet>
+      )}
+      {panel === 'screens' && info && (
+        <Sheet title="Chọn màn hình" onClose={close}>
+          <div class="grid wide">
+            {info.displays.map((d) => (
+              <button type="button" key={d.id} aria-pressed={d.id === info.active} onClick={() => {
+                session.setDisplay(d.id);
+                Object.assign(cursor, { x: 0.5, y: 0.5 });
+                close();
+              }}><strong>{d.label}</strong><span>{d.width} × {d.height}{d.primary ? ', màn hình chính' : ''}</span></button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+      {panel === 'more' && (
+        <Sheet title={device.name} onClose={close}>
+          <h3>Độ nét</h3>
+          <div class="pick" role="group" aria-label="Độ nét">
+            {([['auto', 'Tự động'], ['sharp', 'Nét chữ'], ['smooth', 'Mượt']] as [QualityMode, string][]).map(([q, label]) => (
+              <button type="button" key={q} aria-pressed={quality === q} onClick={() => { setQuality(q); session.setQuality(q); }}>{label}</button>
+            ))}
+          </div>
+          <div class="list">
+            <button type="button" onClick={() => setPanel('compose')}>Soạn cả đoạn rồi gửi</button>
+            <button type="button" disabled={info?.clipboard === false} onClick={() => {
+              close();
+              readClipboard().then((t) => {
+                if (!t) return say('Clipboard của thiết bị này đang trống.');
+                say(session.sendClipboard(t) === false ? 'Đoạn chữ quá dài để gửi.' : 'Đã gửi clipboard. Bấm Dán trên máy kia.');
+              }).catch(() => say('Chưa được phép đọc clipboard.'));
+            }}>Gửi clipboard sang máy kia</button>
+            <button type="button" disabled={!remoteClip} onClick={() => {
+              close();
+              writeClipboard(remoteClip).then(() => say('Đã chép về thiết bị này.')).catch(() => say('Không chép được.'));
+            }}>Lấy clipboard của máy kia</button>
+            <button type="button" onClick={() => { view.reset(); paint(); close(); }}>Thu về vừa màn hình</button>
+            <button type="button" onClick={() => setPanel('gestures')}>Xem lại cử chỉ</button>
+          </div>
+          {stats && <p class="muted small stats">{[
+            stats.width && `${stats.width} × ${stats.height}`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`,
+            stats.rttMs !== null && `trễ ${stats.rttMs} ms`, stats.route && (stats.route === 'relay' ? 'qua máy chuyển tiếp' : 'nối thẳng'),
+          ].filter(Boolean).join(' · ')}</p>}
+        </Sheet>
+      )}
+      {panel === 'gestures' && <Guide mode={mode} onMode={setMode} onClose={() => { setHintSeen(true); close(); }} />}
+      {panel === 'compose' && <Compose onClose={close} onSend={(t, enter) => {
+        for (const [i, line] of t.split('\n').entries()) {
+          if (i) session.combo('Enter');
+          if (line) session.text(line);
+        }
+        if (enter) session.combo('Enter');
+        close();
+      }} />}
+      {panel === 'leave' && (
+        <Sheet title="Ngắt điều khiển?" onClose={close}>
+          <div class="pair"><Button kind="danger" onClick={leave}>Ngắt</Button><Button kind="plain" onClick={close}>Ở lại</Button></div>
+        </Sheet>
+      )}
+    </main>
+  );
+}
+
+function Tool({ icon, danger, children, ...p }: { icon: IconName; danger?: boolean; disabled?: boolean; onClick: () => void; children: ComponentChildren }) {
+  return <button type="button" class={danger ? 'danger' : ''} {...p}><Icon name={icon} /><span>{children}</span></button>;
+}
+
+const GUIDE: Record<Mode, [string, string][]> = {
+  pointer: [['Vuốt một ngón', 'đưa con trỏ'], ['Chạm', 'bấm chuột trái'], ['Chạm hai ngón', 'bấm chuột phải'], ['Giữ rồi vuốt', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
+  touch: [['Chạm', 'bấm chuột trái tại đó'], ['Giữ', 'bấm chuột phải'], ['Vuốt một ngón', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
+};
+function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => void; onClose: () => void }) {
+  return (
+    <Sheet title="Cách điều khiển" onClose={onClose}>
+      <div class="pick" role="group" aria-label="Kiểu cảm ứng">
+        <button type="button" aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Di chuột</button>
+        <button type="button" aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Chạm thẳng</button>
+      </div>
+      <dl class="guide">{GUIDE[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+      <Button onClick={onClose}>Bắt đầu</Button>
+    </Sheet>
+  );
+}
+
+/** Ô soạn đầy đủ: thấy chữ trước khi gửi, hợp với đoạn dài và những app tự điền làm lệch phím xoá. */
+function Compose({ onClose, onSend }: { onClose: () => void; onSend: (text: string, enter: boolean) => void }) {
+  const [text, setText] = useState('');
+  return (
+    <Sheet title="Soạn rồi gửi" onClose={onClose}>
+      <textarea class="compose" rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label="Nội dung gửi" />
+      <div class="pair">
+        <Button disabled={!text} onClick={() => onSend(text.normalize('NFC'), false)}>Gửi</Button>
+        <Button kind="plain" disabled={!text} onClick={() => onSend(text.normalize('NFC'), true)}>Gửi và Enter</Button>
+      </div>
+    </Sheet>
+  );
+}

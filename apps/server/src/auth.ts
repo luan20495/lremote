@@ -1,0 +1,251 @@
+import { Body, CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Inject, Injectable, Ip, Post, SetMetadata, UseGuards } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { hash, verify as verifyHash } from '@node-rs/argon2';
+import { loginMessage, PROTOCOL_VERSION, tokenMessage, verify, type AuthResult, type Me } from '@noidesk/protocol';
+import type { Request } from 'express';
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import type { Config } from './config.js';
+import { Db, type Query } from './db.js';
+import { DeviceService, type DeviceRow } from './devices.js';
+import { fail, RateLimiter, TokenStore } from './limits.js';
+import { email, newPassword, registration, str, uuid } from './validate.js';
+
+export const CONFIG = Symbol('CONFIG');
+export const SECRET = Symbol('SECRET');
+
+export interface Principal {
+  accountId: string;
+  device: DeviceRow;
+}
+const ALLOW_PENDING = 'allowPending';
+/** Cho thiết bị chưa được duyệt gọi. Mặc định mọi API đều đòi thiết bị đã duyệt. */
+export const AllowPending = () => SetMetadata(ALLOW_PENDING, true);
+export const Who = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().principal as Principal);
+
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(
+    @Inject(TokenStore) private readonly tokens: TokenStore,
+    @Inject(DeviceService) private readonly devices: DeviceService,
+    @Inject(Reflector) private readonly reflector: Reflector,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<Request & { principal: Principal }>();
+    const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(req.headers.authorization ?? '');
+    const info = m && this.tokens.check(m[1]!);
+    if (!info) throw fail(401, 'unauthorized', 'Cần đăng nhập lại.');
+    // Đọc lại trạng thái mỗi lần, nên thu hồi có hiệu lực ngay.
+    const device = await this.devices.row(info.accountId, info.deviceId);
+    if (!device || device.status === 'revoked') throw fail(401, 'revoked', 'Thiết bị này đã bị thu hồi.');
+    if (device.status !== 'approved' && !this.reflector.get<boolean>(ALLOW_PENDING, ctx.getHandler())) {
+      throw fail(403, 'device_pending', 'Thiết bị này đang chờ duyệt.');
+    }
+    req.principal = { accountId: info.accountId, device };
+    return true;
+  }
+}
+
+@Injectable()
+export class AuthService {
+  /** Băm giả để thời gian trả lời không lộ email nào có tài khoản. */
+  private readonly dummy = hash('mat-khau-gia-de-can-bang-thoi-gian');
+
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(CONFIG) private readonly config: Config,
+    @Inject(SECRET) private readonly secret: string,
+    @Inject(TokenStore) private readonly tokens: TokenStore,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(DeviceService) private readonly devices: DeviceService,
+  ) {}
+
+  private codeHash(code: string): string {
+    return createHmac('sha256', this.secret).update(code.toUpperCase().replace(/[^0-9A-Z]/g, '')).digest('hex');
+  }
+
+  private async result(accountId: string, mail: string, deviceId: string, recoveryCodes?: string[]): Promise<AuthResult> {
+    const me: Me = { accountId, email: mail, device: await this.devices.view(accountId, deviceId) };
+    return { ...this.tokens.issueToken(accountId, deviceId), me, ...(recoveryCodes ? { recoveryCodes } : {}) };
+  }
+
+  /** Thiết bị phải ký nonce, chứng tỏ nó giữ đúng khoá riêng ứng với khoá công khai gửi lên. */
+  private async proveKey(body: Record<string, unknown>, mail: string) {
+    const device = registration(body['device']);
+    const nonce = str(body['nonce'], 'nonce', 100);
+    this.tokens.useNonce(nonce);
+    if (!(await verify(device.publicKey, loginMessage(nonce, mail), str(body['signature'], 'signature', 200)))) {
+      throw fail(401, 'bad_signature', 'Thiết bị không chứng minh được khoá của nó.');
+    }
+    return device;
+  }
+
+  async register(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+    this.limiter.hit(`register:${ip}`, 10 * this.config.ipLimitScale, 3_600_000);
+    const mail = email(body['email']);
+    const password = newPassword(body['password']);
+    const device = await this.proveKey(body, mail);
+    if (this.config.signupCode && body['signupCode'] !== this.config.signupCode) {
+      throw fail(403, 'signup_code', 'Cần đúng mã mời để tạo tài khoản.');
+    }
+    const passwordHash = await hash(password);
+    const accountId = randomUUID();
+    const deviceId = randomUUID();
+    const recoveryCodes = Array.from({ length: 8 }, recoveryCode);
+    await this.db.transaction(async (q) => {
+      await q('lock table accounts in exclusive mode');
+      if (!this.config.signupCode && (await q('select 1 from accounts limit 1')).length) {
+        throw fail(403, 'signup_closed', 'Máy chủ này không mở đăng ký. Hỏi người quản trị mã mời.');
+      }
+      if ((await q('select 1 from accounts where email = $1', [mail])).length) {
+        throw fail(409, 'email_taken', 'Email này đã có tài khoản. Hãy đăng nhập.');
+      }
+      await q('insert into accounts(id, email, password_hash) values ($1,$2,$3)', [accountId, mail, passwordHash]);
+      // Thiết bị đầu tiên là gốc của chuỗi tin cậy.
+      await this.devices.insert(q, accountId, deviceId, device, 'approved');
+      for (const c of recoveryCodes) await q('insert into recovery_codes(account_id, code_hash) values ($1,$2)', [accountId, this.codeHash(c)]);
+      await event(q, accountId, deviceId, 'account.created', null);
+    });
+    return this.result(accountId, mail, deviceId, recoveryCodes);
+  }
+
+  async login(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+    const mail = email(body['email']);
+    this.limiter.hit(`login-ip:${ip}`, 30 * this.config.ipLimitScale, 900_000);
+    this.limiter.hit(`login:${mail}`, 10, 900_000);
+    const password = str(body['password'], 'Mật khẩu', 200);
+    const device = await this.proveKey(body, mail);
+    const acc = (await this.db.query('select id, password_hash from accounts where email = $1', [mail]))[0];
+    const ok = await verifyHash(acc?.['password_hash'] ?? (await this.dummy), password);
+    if (!acc || !ok) {
+      if (acc) await event(this.db.query, acc['id'], null, 'login.failed', ip);
+      throw fail(401, 'bad_credentials', 'Email hoặc mật khẩu không đúng.');
+    }
+    this.limiter.clear(`login:${mail}`);
+    const accountId = acc['id'] as string;
+    const deviceId = await this.db.transaction(async (q) => {
+      await q('select id from accounts where id = $1 for update', [accountId]);
+      const old = (await q('select id, account_id, status from devices where public_key = $1', [device.publicKey]))[0];
+      if (old) {
+        if (old['account_id'] !== accountId || old['status'] === 'revoked') throw fail(403, 'revoked', 'Khoá thiết bị này không dùng được nữa.');
+        return old['id'] as string;
+      }
+      // Mật khẩu đúng chỉ mới tạo được thiết bị CHỜ DUYỆT; nó chưa xem hay điều khiển được gì.
+      await q("delete from devices where account_id = $1 and status = 'pending' and created_at < now() - interval '1 day'", [accountId]);
+      const pending = await q("select count(*)::int as n from devices where account_id = $1 and status = 'pending'", [accountId]);
+      if (pending[0]!['n'] >= 10) throw fail(429, 'too_many_pending', 'Có quá nhiều thiết bị đang chờ duyệt.');
+      const id = randomUUID();
+      await this.devices.insert(q, accountId, id, device, 'pending');
+      await event(q, accountId, id, 'device.requested', device.name);
+      return id;
+    });
+    this.devices.changed(accountId);
+    return this.result(accountId, mail, deviceId);
+  }
+
+  async token(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+    this.limiter.hit(`token:${ip}`, 300 * this.config.ipLimitScale, 900_000);
+    const deviceId = uuid(body['deviceId'], 'deviceId');
+    const nonce = str(body['nonce'], 'nonce', 100);
+    this.tokens.useNonce(nonce);
+    const row = (await this.db.query(
+      'select d.account_id, d.public_key, d.status, a.email from devices d join accounts a on a.id = d.account_id where d.id = $1', [deviceId],
+    ))[0];
+    const ok = row && (await verify(row['public_key'], tokenMessage(nonce, deviceId), str(body['signature'], 'signature', 200)));
+    if (!ok || row['status'] === 'revoked') throw fail(401, 'revoked', 'Thiết bị này không còn trong tài khoản.');
+    return this.result(row['account_id'], row['email'], deviceId);
+  }
+
+  async recover(who: Principal, body: Record<string, unknown>): Promise<Me> {
+    this.limiter.hit(`recover:${who.accountId}`, 10, 3_600_000);
+    if (who.device.status !== 'pending') throw fail(409, 'not_pending', 'Thiết bị này đã được duyệt.');
+    const code = this.codeHash(str(body['code'], 'Mã khôi phục', 60));
+    await this.db.transaction(async (q) => {
+      const used = await q('update recovery_codes set used_at = now() where account_id = $1 and code_hash = $2 and used_at is null returning code_hash', [who.accountId, code]);
+      if (!used.length) throw fail(403, 'bad_code', 'Mã khôi phục không đúng hoặc đã dùng.');
+      await q("update devices set status = 'approved', approved_by = null, approval_sig = null where id = $1", [who.device.id]);
+      await event(q, who.accountId, who.device.id, 'device.recovered', who.device.name);
+    });
+    this.limiter.clear(`recover:${who.accountId}`);
+    this.devices.changed(who.accountId);
+    return this.me({ ...who, device: (await this.devices.row(who.accountId, who.device.id))! });
+  }
+
+  async changePassword(who: Principal, body: Record<string, unknown>): Promise<void> {
+    this.limiter.hit(`password:${who.accountId}`, 10, 900_000);
+    const acc = (await this.db.query('select password_hash from accounts where id = $1', [who.accountId]))[0]!;
+    if (!(await verifyHash(acc['password_hash'], str(body['current'], 'Mật khẩu hiện tại', 200)))) {
+      throw fail(403, 'bad_credentials', 'Mật khẩu hiện tại không đúng.');
+    }
+    await this.db.query('update accounts set password_hash = $2 where id = $1', [who.accountId, await hash(newPassword(body['next']))]);
+    await event(this.db.query, who.accountId, who.device.id, 'password.changed', null);
+  }
+
+  async me(who: Principal): Promise<Me> {
+    const acc = (await this.db.query('select email from accounts where id = $1', [who.accountId]))[0]!;
+    return { accountId: who.accountId, email: acc['email'], device: await this.devices.view(who.accountId, who.device.id) };
+  }
+}
+
+const recoveryCode = () => {
+  const abc = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const part = () => Array.from({ length: 4 }, () => abc[randomInt(abc.length)]).join('');
+  return `${part()}-${part()}-${part()}-${part()}`;
+};
+
+export async function event(q: Query, accountId: string, deviceId: string | null, kind: string, detail: string | null): Promise<void> {
+  await q('insert into events(account_id, device_id, kind, detail) values ($1,$2,$3,$4)', [accountId, deviceId, kind, detail]);
+}
+
+type Body_ = Record<string, unknown>;
+const obj = (b: unknown): Body_ => (b && typeof b === 'object' && !Array.isArray(b) ? (b as Body_) : {});
+
+@Controller('api/v1')
+export class AuthController {
+  constructor(
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(TokenStore) private readonly tokens: TokenStore,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  @Get('health')
+  health() {
+    return { name: 'noidesk', protocol: PROTOCOL_VERSION };
+  }
+  @Post('auth/nonce')
+  nonce(@Ip() ip: string) {
+    this.limiter.hit(`nonce:${ip}`, 600 * this.config.ipLimitScale, 900_000);
+    return { nonce: this.tokens.issueNonce() };
+  }
+  @Post('auth/register')
+  register(@Body() b: unknown, @Ip() ip: string) {
+    return this.auth.register(obj(b), ip);
+  }
+  @Post('auth/login')
+  login(@Body() b: unknown, @Ip() ip: string) {
+    return this.auth.login(obj(b), ip);
+  }
+  @Post('auth/token')
+  token(@Body() b: unknown, @Ip() ip: string) {
+    return this.auth.token(obj(b), ip);
+  }
+  @Get('me')
+  @AllowPending()
+  @UseGuards(AuthGuard)
+  me(@Who() who: Principal) {
+    return this.auth.me(who);
+  }
+  @Post('auth/recover')
+  @AllowPending()
+  @UseGuards(AuthGuard)
+  recover(@Who() who: Principal, @Body() b: unknown) {
+    return this.auth.recover(who, obj(b));
+  }
+  @Post('auth/password')
+  @UseGuards(AuthGuard)
+  async password(@Who() who: Principal, @Body() b: unknown) {
+    await this.auth.changePassword(who, obj(b));
+    return { ok: true };
+  }
+}

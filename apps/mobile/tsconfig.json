@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext", "moduleResolution": "Bundler", "noEmit": true, "declaration": false, "sourceMap": false,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["vite/client", "node"],
+    "jsx": "react-jsx", "jsxImportSource": "preact",
+    "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true
+  },
+  "include": ["src", "test", "capacitor.config.ts", "vite.config.ts"]
+}

@@ -1,0 +1,87 @@
+import { ApiError, IndexedDbStore, NoiDeskClient, type DeviceView, type LinkState, type Me } from '@noidesk/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PendingScreen, RecoveryCodes, SignIn } from './auth.js';
+import { Home } from './home.js';
+import { errorText, unsupported } from './env.js';
+import { SessionScreen } from './session.js';
+
+const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-web') });
+
+type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'in';
+
+export function App() {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [me, setMe] = useState<Me | null>(null);
+  const [notice, setNotice] = useState('');
+  const [codes, setCodes] = useState<string[]>([]);
+  const [link, setLink] = useState<LinkState>('offline');
+  const leaving = useRef(false);
+  const [target, setTarget] = useState<DeviceView | null>(null);
+
+  const enter = useCallback((m: Me) => {
+    setMe(m);
+    setNotice('');
+    setPhase('in');
+    client.connect();
+  }, []);
+
+  const restore = useCallback(async () => {
+    setPhase('loading');
+    try {
+      const m = await client.restore();
+      if (m) enter(m);
+      else setPhase('out');
+    } catch (e) {
+      // Bị thu hồi thì sự kiện signedOut đã đưa về màn hình đăng nhập. Lỗi mạng thì giữ khoá và cho thử lại.
+      if (e instanceof ApiError && e.code === 'revoked') return;
+      setNotice(errorText(e));
+      setPhase('failed');
+    }
+  }, [enter]);
+
+  useEffect(() => {
+    const off = [
+      client.on('link', setLink),
+      client.on('signedOut', () => {
+        setTarget(null);
+        setMe(null);
+        setPhase('out');
+        setNotice(leaving.current ? 'Đã đăng xuất.' : 'Trình duyệt này không còn trong tài khoản. Đăng nhập lại để dùng tiếp.');
+        leaving.current = false;
+      }),
+    ];
+    if (!unsupported) void restore();
+    return () => off.forEach((f) => f());
+  }, [restore]);
+
+  if (unsupported) return <main className="narrow"><Brand /><p className="problem" role="alert">{unsupported}</p></main>;
+  if (phase === 'loading') return <main className="narrow"><Brand /><p className="quiet" role="status">Đang nối tới máy chủ…</p></main>;
+  if (phase === 'failed') {
+    return (
+      <main className="narrow">
+        <Brand />
+        <p className="problem" role="alert">{notice}</p>
+        <button className="primary" onClick={() => void restore()}>Thử lại</button>
+      </main>
+    );
+  }
+  if (phase === 'codes') return <RecoveryCodes codes={codes} onDone={() => { setCodes([]); enter(client.me!); }} />;
+  if (phase === 'out' || !me) {
+    return <SignIn client={client} notice={notice} onDone={(m, recovery) => {
+      if (recovery.length) {
+        setCodes(recovery);
+        setPhase('codes');
+      } else enter(m);
+    }} />;
+  }
+
+  const signOut = () => {
+    leaving.current = true;
+    return client.signOut();
+  };
+  if (me.device.status !== 'approved') return <PendingScreen client={client} me={me} link={link} onApproved={setMe} onSignOut={signOut} />;
+  if (target) return <SessionScreen client={client} host={target} onClose={() => setTarget(null)} />;
+  return <Home client={client} me={me} link={link} onConnect={setTarget} onSignOut={signOut} />;
+}
+
+export const Brand = () => <p className="brand"><img src="/icon.svg" alt="" width="28" height="28" />NoiDesk</p>;

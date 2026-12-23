@@ -1,0 +1,139 @@
+import { ApiError, deviceCode, HostAgent, IndexedDbStore, NoiDeskClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent, type Platform } from '@noidesk/core';
+
+const q = new URLSearchParams(location.search);
+const get = (k: string) => q.get(k) ?? '';
+const log = (kind: string, data?: unknown) => console.log(`SIM ${kind}${data === undefined ? '' : ` ${JSON.stringify(data)}`}`);
+
+const DISPLAYS: DisplayInfo[] = [
+  { id: 'sim-1', label: 'Màn hình 1', width: 1280, height: 720, primary: true },
+  { id: 'sim-2', label: 'Màn hình 2', width: 1920, height: 1080, primary: false },
+];
+const COLORS: Record<string, string> = { 'sim-1': '#1d4ed8', 'sim-2': '#15803d' };
+
+const canvas = document.getElementById('screen') as HTMLCanvasElement;
+const g = canvas.getContext('2d')!;
+let shown = DISPLAYS[0]!;
+let controlled: string | null = null;
+let text = '';
+let clip = '';
+let cursor = { x: 0.5, y: 0.5 };
+let clicks = 0;
+let scroll = 0;
+const keys = new Set<string>();
+const buttons = new Set<number>();
+
+function draw(): void {
+  if (canvas.width !== shown.width) [canvas.width, canvas.height] = [shown.width, shown.height];
+  const { width: w, height: h } = canvas;
+  g.fillStyle = COLORS[shown.id]!;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#fff';
+  g.font = '28px system-ui';
+  g.fillText(`${get('name')} · ${shown.label} · ${w}×${h}`, 40, 60);
+  g.font = '22px system-ui';
+  const lines = [
+    controlled ? `Đang được điều khiển bởi ${controlled}` : 'Không có phiên nào',
+    `Đã gõ: ${text.slice(-60)}`, `Bấm: ${clicks}   Cuộn: ${Math.round(scroll)}`,
+    `Phím đang giữ: ${[...keys].join(' ')}   Nút đang giữ: ${[...buttons].join(' ')}`,
+    `Clipboard: ${clip.slice(0, 60)}`, `Đồng hồ: ${Date.now() % 100_000}`,
+  ];
+  lines.forEach((l, i) => g.fillText(l, 40, 130 + i * 44));
+  g.beginPath();
+  g.arc(cursor.x * w, cursor.y * h, 12, 0, 7);
+  g.fillStyle = buttons.size ? '#facc15' : '#ef4444';
+  g.fill();
+}
+setInterval(draw, 33);
+draw();
+
+function apply(e: InputEvent): void {
+  if (e.t === 'm' || e.t === 'b') cursor = { x: e.x, y: e.y };
+  if (e.t === 'b') {
+    if (e.d) buttons.add(e.b);
+    else if (buttons.delete(e.b)) clicks++;
+  } else if (e.t === 'w') scroll += e.dy;
+  else if (e.t === 'x') text += e.s;
+  else if (e.t === 'k') {
+    if (e.d) keys.add(e.c);
+    else keys.delete(e.c);
+    if (e.d && /^Key.$/.test(e.c)) text += keys.has('ShiftLeft') ? e.c[3] : e.c[3]!.toLowerCase();
+    if (e.d && e.c === 'Space') text += ' ';
+    if (e.d && e.c === 'Backspace') text = text.slice(0, -1);
+  } else if (e.t === 'r') {
+    keys.clear();
+    buttons.clear();
+  }
+  if (e.t !== 'm') log('input', e);
+}
+
+const bridge: HostBridge = {
+  displays: async () => DISPLAYS,
+  async capture(id, fps) {
+    if (get('consent') === 'no-permission') throw new Error('giả lập chưa cấp quyền');
+    shown = DISPLAYS.find((d) => d.id === id)!;
+    draw();
+    return canvas.captureStream(Math.min(fps, 30));
+  },
+  async consent(p): Promise<Consent> {
+    log('consent', p);
+    const mode = get('consent');
+    return mode === 'denied' || mode === 'timeout' ? mode : 'yes';
+  },
+  async begin(p) {
+    controlled = p.name;
+    log('begin', p);
+  },
+  async setDisplay(id) {
+    log('display', id);
+  },
+  async end() {
+    controlled = null;
+    apply({ t: 'r', n: 0 });
+    log('end');
+  },
+  input: (events) => events.forEach(apply),
+  canInput: async () => true,
+  clipboardEnabled: async () => true,
+  writeClipboard(t) {
+    clip = t;
+    log('clipboard', t);
+  },
+};
+
+const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-sim'), role: 'host' });
+const agent = new HostAgent(client, bridge, { platform: get('platform') });
+Object.assign(window, { sim: { client, agent, state: () => ({ text, clip, cursor, clicks, scroll, keys: [...keys], buttons: [...buttons], shown: shown.id, controlled }) } });
+
+async function signIn(): Promise<void> {
+  try {
+    if (await client.restore()) return;
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== 'revoked') throw e;
+  }
+  const p = { serverUrl: get('server'), email: get('email'), password: get('password'), name: get('name'), platform: get('platform') as Platform, canHost: true, signupCode: get('signup') };
+  try {
+    await client.register(p);
+  } catch (e) {
+    if (!(e instanceof ApiError) || !['email_taken', 'signup_closed'].includes(e.code)) throw e;
+    await client.login(p);
+    log('pending', { code: await deviceCode(client.identity!.publicKey), note: 'Cần duyệt máy giả lập từ một thiết bị khác' });
+  }
+}
+
+async function approveAll(): Promise<void> {
+  if (get('approve') !== 'auto' || client.me?.device.status !== 'approved') return;
+  for (const d of await client.devices()) {
+    if (d.status !== 'pending') continue;
+    log('approve', { name: d.name, code: await deviceCode(d.publicKey) });
+    await client.approve(d).catch(() => undefined);
+  }
+}
+
+try {
+  await signIn();
+  client.on('devices', () => void approveAll().catch(() => undefined));
+  client.connect();
+  log('ready', { email: get('email'), password: get('password'), deviceId: client.identity!.deviceId });
+} catch (e) {
+  log('error', String(e));
+}

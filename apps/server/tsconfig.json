@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src", "outDir": "dist", "lib": ["ES2023", "DOM"], "types": ["node"], "declaration": false,
+    "experimentalDecorators": true, "emitDecoratorMetadata": true
+  },
+  "include": ["src"]
+}

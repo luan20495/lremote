@@ -1,0 +1,206 @@
+/**
+ * Kiểm thử đầu cuối qua máy giả lập: máy chủ thật, WebRTC thật, mã hoá thật; chỉ màn hình là canvas.
+ * Chạy: npm run e2e:sim   (Linux không có màn hình thì tự dùng xvfb)
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _electron } from 'playwright-core';
+import electronPath from 'electron';
+import { start } from '../apps/server/dist/app.js';
+import { loadConfig } from '../apps/server/dist/config.js';
+
+const root = join(import.meta.dirname, '..');
+const tmp = mkdtempSync(join(tmpdir(), 'noidesk-e2e-'));
+const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
+let xvfb;
+if (process.platform === 'linux' && !process.env.DISPLAY) {
+  xvfb = spawn('Xvfb', [':97', '-screen', '0', '1280x800x24'], { stdio: 'ignore' });
+  process.env.DISPLAY = ':97';
+  await new Promise((r) => setTimeout(r, 800));
+}
+const turn = process.env.E2E_TURN_URLS ? { TURN_URLS: process.env.E2E_TURN_URLS, TURN_SECRET: process.env.E2E_TURN_SECRET } : {};
+const server = await start({ ...loadConfig({ PORT: '0', ...turn }), dataDir: ':memory:', ipLimitScale: 100 });
+const apps = [];
+const launch = async (name, extra) => {
+  const app = await _electron.launch({ executablePath: electronPath, args: [...sandbox, join(root, 'tools/simulator'), `--data=${join(tmp, name)}`, `--server=${server.url}`, ...extra] });
+  apps.push(app);
+  const page = await app.firstWindow();
+  if (process.env.E2E_LOG) page.on('console', (m) => console.log(`[${name}]`, m.text()));
+  return page;
+};
+const until = async (what, fn, ms = 20_000) => {
+  const t = Date.now();
+  let last;
+  while (Date.now() - t < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`Chờ quá lâu: ${what}${last ? ` (${last.message})` : ''}`);
+};
+let failed = 0;
+const step = async (name, fn) => {
+  const t = Date.now();
+  try {
+    const note = await fn();
+    console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e.stack}`);
+  }
+};
+
+try {
+  const sim = await launch('sim', []);
+  await until('sim sẵn sàng', () => sim.evaluate(() => window.sim?.client.link === 'online'));
+  const viewer = await launch('viewer', ['--viewer']);
+  await until('viewer', () => viewer.evaluate(() => !!window.nd));
+  const simState = () => sim.evaluate(() => window.sim.state());
+
+  await step('thiết bị mới đăng nhập rồi được duyệt', async () => {
+    await viewer.evaluate(async (serverUrl) => {
+      const c = (window.c = new nd.NoiDeskClient({ store: new nd.IndexedDbStore('viewer') }));
+      await c.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Web thử', platform: 'web', canHost: false });
+      c.connect();
+    }, server.url);
+    await until('được duyệt', () => viewer.evaluate(async () => (await c.reloadMe()).device.status === 'approved'));
+  });
+
+  const open = (rtc = {}) => viewer.evaluate(async (rtc) => {
+    const host = (await c.devices()).find((d) => d.hosting);
+    const s = (window.s = new nd.ViewerSession(c, host, { viewerIsMac: false, rtc }));
+    window.states = [];
+    s.on('state', (e) => states.push(e));
+    s.on('stats', (e) => (window.stats = e));
+    s.on('clipboard', (t) => (window.clip = t));
+    const video = document.getElementById('video');
+    s.on('stream', (st) => { video.srcObject = st; });
+    window.detach?.();
+    window.detach = nd.attachKeyboardMouse(document.getElementById('surface'), video, s);
+    await s.start();
+  }, rtc);
+  const pixel = () => viewer.evaluate(() => {
+    const v = document.getElementById('video');
+    if (!v.videoWidth) return null;
+    const k = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d');
+    k.drawImage(v, 0, 0);
+    return { w: v.videoWidth, h: v.videoHeight, rgb: [...k.getImageData(v.videoWidth - 20, v.videoHeight - 20, 1, 1).data.slice(0, 3)] };
+  });
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 30);
+
+  await step('kết nối và thấy đúng màn hình 1', async () => {
+    await open();
+    const p = await until('hình màu xanh dương', async () => {
+      const p = await pixel();
+      return p && near(p.rgb, [0x1d, 0x4e, 0xd8]) && p;
+    });
+    await until('info', () => viewer.evaluate(() => s.info?.displays.length === 2));
+    return `${p.w}×${p.h}`;
+  });
+
+  await step('chuột: di, bấm, kéo, cuộn', async () => {
+    const box = await viewer.evaluate(() => {
+      const v = document.getElementById('video');
+      const r = v.getBoundingClientRect();
+      const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+      return { x: r.x + (r.width - v.videoWidth * k) / 2, y: r.y + (r.height - v.videoHeight * k) / 2, w: v.videoWidth * k, h: v.videoHeight * k };
+    });
+    const at = (x, y) => [box.x + box.w * x, box.y + box.h * y];
+    await viewer.mouse.click(...at(0.25, 0.75));
+    let st = await until('bấm', async () => { const v = await simState(); return v.clicks === 1 && v; });
+    assert.ok(Math.abs(st.cursor.x - 0.25) < 0.01 && Math.abs(st.cursor.y - 0.75) < 0.01, JSON.stringify(st.cursor));
+    await viewer.mouse.move(...at(0.3, 0.3));
+    await viewer.mouse.down();
+    await viewer.mouse.move(...at(0.8, 0.6), { steps: 8 });
+    st = await until('kéo', async () => { const v = await simState(); return v.buttons.includes(0) && Math.abs(v.cursor.x - 0.8) < 0.01 && v; });
+    await viewer.mouse.up();
+    await until('thả', async () => (await simState()).buttons.length === 0);
+    await viewer.mouse.wheel(0, 240);
+    await until('cuộn', async () => (await simState()).scroll === 240);
+  });
+
+  await step('bàn phím và chữ tiếng Việt', async () => {
+    await viewer.keyboard.type('xin chao');
+    await viewer.keyboard.press('Shift+KeyA');
+    await viewer.evaluate(() => s.text(' tiếng Việt 👋'));
+    await until('chữ', async () => (await simState()).text === 'xin chaoA tiếng Việt 👋');
+  });
+
+  await step('mất tiêu điểm thì nhả hết phím', async () => {
+    await viewer.keyboard.down('Shift');
+    await until('giữ', async () => (await simState()).keys.includes('ShiftLeft'));
+    await viewer.evaluate(() => document.getElementById('surface').blur());
+    await until('nhả', async () => (await simState()).keys.length === 0);
+    await viewer.keyboard.up('Shift');
+  });
+
+  await step('clipboard hai chiều', async () => {
+    await viewer.evaluate(() => s.sendClipboard('từ web'));
+    await until('tới máy', async () => (await simState()).clip === 'từ web');
+    await sim.evaluate(() => sim.agent.pushClipboard('từ máy'));
+    await until('về web', () => viewer.evaluate(() => window.clip === 'từ máy'));
+  });
+
+  await step('đổi màn hình', async () => {
+    await viewer.evaluate(() => s.setDisplay('sim-2'));
+    await until('màu xanh lá', async () => { const p = await pixel(); return p && near(p.rgb, [0x15, 0x80, 0x3d]); });
+    await until('info', () => viewer.evaluate(() => s.info.active === 'sim-2'));
+  });
+
+  await step('thông số đường truyền', async () => {
+    const st = await until('stats', () => viewer.evaluate(() => window.stats?.fps > 5 && window.stats?.kbps != null && window.stats));
+    return JSON.stringify(st);
+  });
+
+  if (turn.TURN_URLS) {
+    await step('đi hoàn toàn qua TURN', async () => {
+      await viewer.evaluate(() => s.end());
+      await until('sim rảnh', async () => !(await simState()).controlled);
+      await open({ iceTransportPolicy: 'relay' });
+      await until('nối qua relay', () => viewer.evaluate(() => s.state === 'connected' && window.stats?.route === 'relay'));
+      await until('hình', pixel);
+    });
+  }
+
+  await step('phiên thứ hai bị báo bận', async () => {
+    const r = await viewer.evaluate(async () => {
+      const host = (await c.devices()).find((d) => d.hosting);
+      const s2 = new nd.ViewerSession(c, host, { viewerIsMac: false });
+      const done = new Promise((ok) => s2.on('state', (e) => e.state === 'ended' && ok(e.reason)));
+      await s2.start();
+      return done;
+    });
+    assert.equal(r, 'busy');
+  });
+
+  await step('người ở máy bấm ngắt', async () => {
+    await sim.evaluate(() => sim.agent.stop());
+    await until('ended', () => viewer.evaluate(() => states.at(-1).state === 'ended' && states.at(-1).reason === 'host-stopped'));
+    assert.equal((await simState()).controlled, null);
+  });
+
+  await step('thu hồi thiết bị giữa phiên thì ngắt và đăng xuất', async () => {
+    await open();
+    await until('connected', () => viewer.evaluate(() => s.state === 'connected'));
+    await sim.evaluate(async () => {
+      const d = (await sim.client.devices()).find((x) => x.platform === 'web' && x.status === 'approved');
+      await sim.client.revoke(d.id);
+    });
+    await until('sim ngắt', async () => (await simState()).controlled === null, 5000);
+    await until('khoá bị xoá', () => viewer.evaluate(() => c.identity === null), 5000);
+  });
+} finally {
+  await Promise.allSettled(apps.map((a) => a.close()));
+  await server.close();
+  xvfb?.kill();
+  rmSync(tmp, { recursive: true, force: true });
+}
+console.log(failed ? `\n${failed} bước hỏng` : '\nTất cả các bước đều đạt');
+process.exit(failed ? 1 : 0);

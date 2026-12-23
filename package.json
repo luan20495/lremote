@@ -1,0 +1,27 @@
+{
+  "name": "noidesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Điều khiển máy tính từ xa: một tài khoản, mọi thiết bị",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tools/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "electron": "^45.8.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "5.9"
+  },
+  "scripts": {
+    "build": "npm run build -w @noidesk/protocol && npm run build -w @noidesk/core && npm run build -w @noidesk/server && npm run build -w @noidesk/simulator",
+    "server": "npm start -w @noidesk/server",
+    "test": "npm run build && npm test -w @noidesk/protocol && npm test -w @noidesk/server",
+    "sim": "npm start -w @noidesk/simulator --",
+    "e2e:sim": "node e2e/simulator.e2e.mjs"
+  }
+}
