@@ -8,13 +8,7 @@ App điều khiển máy Mac và Windows bằng cảm ứng. Điện thoại ở
 
 App chỉ nhận địa chỉ `https` có chứng chỉ mà điện thoại tin, ví dụ Caddy hoặc Cloudflare Tunnel với tên miền thật. Chế độ `TLS=self` của máy chủ **không** dùng được trên điện thoại, vì app chưa có hộp thoại so vân tay chứng chỉ như app máy tính.
 
-Máy chủ phải cho phép nguồn của app:
-
-```bash
-ALLOWED_ORIGINS=capacitor://localhost,https://localhost npm run server
-```
-
-`capacitor://localhost` là app iOS, `https://localhost` là app Android. Thiếu dòng này app báo "Không nối được tới máy chủ".
+Máy chủ cho phép sẵn hai nguồn của app: `capacitor://localhost` (iOS) và `https://localhost` (Android).
 
 ## 2. Dựng app
 
@@ -51,6 +45,13 @@ Cần Android Studio 2026.1.4 trở lên, trên Mac, Windows hoặc Linux. App c
 Thử nhanh khi chưa có https: chạy máy chủ trên máy tính, gõ `adb reverse tcp:8787 tcp:8787`, rồi nhập máy chủ `http://localhost:8787`. Điện thoại và máy tính vẫn phải chung Wi-Fi vì hình đi thẳng giữa hai máy.
 
 Android 17 trở lên hỏi quyền truy cập mạng nội bộ ở lần mở đầu. Bấm cho phép để hai máy nối thẳng.
+
+### Dựng trên GitHub
+
+Kho riêng tư `luan20495/noidesk` có sẵn quy trình **App điện thoại** trong mục **Actions**. Nó chỉ chạy khi bấm **Run workflow**, để không tốn phút chạy.
+
+- **Android:** tải `NoiDesk-android-apk` ở cuối trang lần chạy, giải nén rồi mở `app-debug.apk` trên điện thoại. Mỗi lần dựng ký bằng khoá thử khác nhau, nên gỡ bản cũ trước khi cài bản mới.
+- **iOS:** `NoiDesk-ios-simulator` chỉ chạy trên Simulator của Mac. Muốn cài lên iPhone hay iPad thì dựng bằng Xcode với tài khoản Apple của bạn, như các bước ở trên.
 
 ## 3. Khi nào cần tài khoản nhà phát triển
 

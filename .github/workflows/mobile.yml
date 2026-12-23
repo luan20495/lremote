@@ -5,6 +5,7 @@ on:
     inputs:
       android: { type: boolean, default: true, description: Dựng Android }
       ios: { type: boolean, default: true, description: Dựng iOS }
+      mac: { type: choice, options: [xcode-27, macos-26], default: xcode-27, description: Máy dựng iOS }
 permissions:
   contents: read
 concurrency: { group: 'mobile-${{ inputs.android }}-${{ inputs.ios }}', cancel-in-progress: false }
@@ -75,7 +76,7 @@ jobs:
 
   ios:
     if: inputs.ios
-    runs-on: xcode-27
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
