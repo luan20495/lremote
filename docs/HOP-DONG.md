@@ -129,7 +129,7 @@ Mã đóng: 4001 hết hạn hoặc chưa đăng nhập, 4003 thu hồi, 4008 g�
 **Bắt tay.** `body` là JSON `{sessionId, from, to, seq, payload}`, `seq` tăng từ 1.
 
 1. Bên điều khiển: `session.open`, rồi `payload {kind:'request', name}`.
-2. Máy đích kiểm tra chữ ký và chuỗi tin cậy, hỏi người ngồi ở máy nếu cần, rồi gửi `{kind:'offer', sdp}`.
+2. Máy đích kiểm tra chữ ký và chuỗi tin cậy, rồi gửi `{kind:'offer', sdp}` ngay nếu máy để chế độ vào thẳng (mặc định). Máy để chế độ hỏi thì chờ người ngồi ở đó bấm Cho phép, tối đa 30 giây.
 3. Bên điều khiển kiểm tra chữ ký, trả `{kind:'answer', sdp}`.
 4. Hai bên trao đổi `{kind:'ice', candidate}`.
 
@@ -186,3 +186,6 @@ Sự kiện nhập, mỗi tin một JSON. `n` là số nguyên tăng dần dùng
   - `GET /ice` có thể trả nhiều máy chủ TURN (coturn hoặc Cloudflare).
   - Kênh tin dự phòng qua HTTPS (`/api/v1/channel`) khi không mở được WebSocket. Bản web phải build lại để có.
   - Mật khẩu được đưa về Unicode NFC trước khi băm, nên cùng một chữ có dấu gõ trên máy nào cũng khớp. Lịch sử có thêm loại `password.reset`.
+  - **Duyệt một thiết bị nghĩa là cho nó điều khiển mà không hỏi lại.** Màn hình duyệt ở mọi app phải nói rõ điều này. Từng máy vẫn đổi được sang hỏi mỗi lần hoặc không cho điều khiển. Thiết bị vào bằng mã khôi phục bị từ chối cho tới khi người ở máy đó so mã và xác nhận.
+  - `PASSWORD_MIN` (6) và `passwordProblem(password)`: luật mật khẩu mới, dùng chung cho máy chủ và mọi app. Đừng ghi cứng con số ở giao diện.
+  - `SHORTCUTS`: danh sách phím tắt của Windows và Mac để làm nút. `ViewerSession.key()` khi bật đổi phím thì tự đổi cả Alt+Tab thành ⌘Tab và ngược lại.

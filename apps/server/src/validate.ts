@@ -1,4 +1,4 @@
-import type { DeviceRegistration, Platform } from '@noidesk/protocol';
+import { passwordProblem, type DeviceRegistration, type Platform } from '@noidesk/protocol';
 import { fail } from './limits.js';
 
 const PLATFORMS: readonly Platform[] = ['mac', 'windows', 'linux', 'ios', 'android', 'web'];
@@ -20,10 +20,10 @@ export function email(v: unknown): string {
   return e;
 }
 export function newPassword(v: unknown): string {
-  if (typeof v !== 'string' || v.length < 12) throw fail(400, 'weak_password', 'Mật khẩu cần ít nhất 12 ký tự.');
-  if (v.length > 200) throw bad('Mật khẩu quá dài');
-  if (new Set(v).size < 5) throw fail(400, 'weak_password', 'Mật khẩu lặp lại quá nhiều ký tự.');
-  return v;
+  const p = typeof v === 'string' ? v : '';
+  const problem = passwordProblem(p);
+  if (problem) throw fail(400, 'weak_password', problem);
+  return p;
 }
 export const deviceName = (v: unknown) => {
   // Tên hiện trong hộp thoại xin phép, nên bỏ ký tự điều khiển và ký tự đảo chiều chữ.

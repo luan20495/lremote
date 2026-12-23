@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl,
-  remapModifier, sign, SignalSigner, SignalVerifier, verify, type DeviceCert,
+  approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
+  remapModifier, KeyMapper, SHORTCUTS, sign, SignalSigner, SignalVerifier, verify, type DeviceCert,
 } from './index.js';
 
 const ACC = 'acc';
@@ -115,4 +115,24 @@ test('parseViewerControl', () => {
   assert.deepEqual(parseViewerControl('{"t":"quality","mode":"sharp"}'), { t: 'quality', mode: 'sharp' });
   assert.equal(parseViewerControl('{"t":"quality","mode":"x"}'), null);
   assert.equal(parseViewerControl(JSON.stringify({ t: 'clip', text: 'a'.repeat(200_001) })), null);
+});
+
+test('mật khẩu mới: từ 6 ký tự, chặn loại ai cũng đoán', () => {
+  for (const bad of ['', 'ab12x', '123456', '654321', '1234567890', '111111', 'ababab', 'Password', 'qwerty', 'MatKhau123', 'abcdef', 'x'.repeat(201)]) assert.ok(passwordProblem(bad), bad);
+  for (const ok of ['meo9ka', 'Xe-hoi', '204961', 'bánhmì', 'mat khau rat dai']) assert.equal(passwordProblem(ok), null, ok);
+});
+
+test('phím tắt đưa thành nút đều gửi được', () => {
+  for (const os of ['mac', 'windows'] as const) for (const s of SHORTCUTS[os]) for (const c of s.codes) assert.ok(KEYS[c], `${os} ${s.label} ${c}`);
+});
+
+test('đổi ứng dụng giữa hai hệ: Alt+Tab thành ⌘Tab và ngược lại', () => {
+  const run = (viewerIsMac: boolean, hostIsMac: boolean, keys: string) => {
+    const m = new KeyMapper();
+    return keys.split(' ').flatMap((k) => m.map(k.slice(1), k[0] === '+', viewerIsMac, hostIsMac)).map((k) => (k.down ? '+' : '-') + k.code).join(' ');
+  };
+  assert.equal(run(false, true, '+AltLeft +Tab -Tab +Tab -Tab -AltLeft'), '+AltLeft -AltLeft +MetaLeft +Tab -Tab +Tab -Tab -MetaLeft');
+  assert.equal(run(true, false, '+MetaLeft +Tab -Tab -MetaLeft'), '+ControlLeft -ControlLeft +AltLeft +Tab -Tab -AltLeft');
+  assert.equal(run(false, true, '+AltLeft +KeyA -KeyA -AltLeft +ControlLeft +KeyC -KeyC -ControlLeft'), '+AltLeft +KeyA -KeyA -AltLeft +MetaLeft +KeyC -KeyC -MetaLeft');
+  assert.equal(run(false, false, '+AltLeft +Tab -Tab -AltLeft'), '+AltLeft +Tab -Tab -AltLeft');
 });

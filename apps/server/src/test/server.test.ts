@@ -95,7 +95,8 @@ test('sai mật khẩu, sai mã mời, mật khẩu yếu, email trùng', async 
   await assert.rejects(make().login(p(mail('khong-co'))), code('bad_credentials'));
   await assert.rejects(make().register(p(mail('neg'))), code('email_taken'));
   await assert.rejects(make().register(p(mail('neg2'), { signupCode: 'sai' })), code('signup_code'));
-  await assert.rejects(make().register(p(mail('neg2'), { password: 'ngan' })), code('weak_password'));
+  for (const password of ['ngan1', '123456', 'aaaaaaaa']) await assert.rejects(make().register(p(mail('neg2'), { password })), code('weak_password'));
+  await make().register(p(mail('neg2'), { password: 'meo9ka' }));
 });
 
 test('dò mật khẩu bị chặn sau 10 lần', async () => {
@@ -143,6 +144,17 @@ test('chữ ký duyệt giả bị máy chủ từ chối', async () => {
   await assert.rejects(a.approve(pending), code('bad_signature'));
   a.identity!.privateKey = real;
   assert.ok(approvalMessage('a', 'b', 'c').includes('b'));
+});
+
+test('mã khôi phục cũng bị chặn sau 10 lần thử, kể cả từ thiết bị khác', async () => {
+  const a = make();
+  const { recoveryCodes } = await a.register(p(mail('recbrute')));
+  const [b, c] = [make(), make()];
+  await b.login(p(mail('recbrute'), { platform: 'web' }));
+  await c.login(p(mail('recbrute'), { platform: 'web' }));
+  for (let i = 0; i < 10; i++) await assert.rejects((i % 2 ? b : c).recover(`AAAA-BBBB-CCCC-${1000 + i}`), code('bad_code'));
+  await assert.rejects(b.recover(recoveryCodes[0]!), code('rate_limited'));
+  await assert.rejects(b.devices(), code('device_pending'));
 });
 
 test('mã khôi phục: vào được một lần, nhưng máy cũ chưa tin cho tới khi người dùng xác nhận tại chỗ', async () => {

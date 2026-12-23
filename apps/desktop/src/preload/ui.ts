@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('desktop', {
   stopServer: call('app:stop-server'),
   identityChanged: call('app:identity-changed'),
   stopSession: call('app:stop-session'),
+  macFullscreen: call('app:mac-fullscreen'),
   connect: call('app:connect'),
   checkCert: call('app:check-cert'),
   pinCert: call('app:pin-cert'),

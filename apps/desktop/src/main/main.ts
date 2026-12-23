@@ -1,12 +1,12 @@
 import type { InputEvent } from '@noidesk/core';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { askServer, localServer, serverConfigFile, startLocalServer, stopLocalServer } from './local-server.js';
-import { cleanPatch, saveSettings, settings } from './settings.js';
+import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -171,6 +171,7 @@ handle(fromUi, 'app:info', () => ({ platform: PLATFORM, name: hostname().replace
 handle(fromUi, 'app:status', status);
 handle(fromUi, 'app:settings', (p: unknown) => {
   const patch = cleanPatch(p);
+  if (patch.access === 'direct' && settings().access !== 'direct' && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
   const { hosting, ...rest } = patch;
   saveSettings(rest);
   applyAwake();
@@ -211,6 +212,18 @@ handle(fromUi, 'app:reset-password', async (email: unknown, next: unknown) => {
   if (response !== 0 || host.controlledBy) return false;
   await askServer({ do: 'reset-password', email, next });
   return true;
+});
+/**
+ * Toàn màn hình trên Mac dùng kiểu đơn giản: không tạo Space riêng, và Esc vẫn đi sang máy kia.
+ * Trả về chiều cao thanh menu, vì khi chuột chạm mép trên thì macOS hiện nó đè lên cửa sổ.
+ */
+ipcMain.handle('app:mac-fullscreen', (e, on: unknown) => {
+  const win = [...remotes].find((r) => r.webContents === e.sender);
+  if (!win || process.platform !== 'darwin') return 0;
+  const d = screen.getDisplayMatching(win.getBounds());
+  const menu = Math.max(24, d.workArea.y - d.bounds.y);
+  win.setSimpleFullScreen(on === true);
+  return menu;
 });
 handle(fromUi, 'app:permission', async (kind: unknown) => {
   const url = await requestPermission(kind);
@@ -289,7 +302,8 @@ else {
     updateTray();
     const up = settings().runServer ? startLocalServer(broadcast).catch((e: Error) => console.error(e.message)) : Promise.resolve();
     void up.then(startAgent);
-    if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
+    if (accessUndecided()) showUi();
+    else if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
     // macOS không báo khi người dùng đổi quyền trong Cài đặt hệ thống.
     let last = JSON.stringify(permissions());
     setInterval(() => {

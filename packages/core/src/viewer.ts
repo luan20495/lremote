@@ -1,5 +1,5 @@
 import {
-  MAX_CLIPBOARD, parseObject, remapModifier, SignalSigner, SignalVerifier,
+  MAX_CLIPBOARD, parseObject, KeyMapper, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@noidesk/protocol';
 import type { NoiDeskClient } from './client.js';
@@ -76,6 +76,7 @@ export class ViewerSession extends Emitter<Events> {
   info: HostInfo | null = null;
   /** Đổi Cmd và Ctrl khi hai bên khác hệ điều hành. */
   swapModifiers = true;
+  private readonly keys = new KeyMapper();
   private pc: RTCPeerConnection | null = null;
   private input: RTCDataChannel | null = null;
   private moves: RTCDataChannel | null = null;
@@ -260,12 +261,12 @@ export class ViewerSession extends Emitter<Events> {
   }
   /** `code` là KeyboardEvent.code. */
   key(code: string, down: boolean): void {
-    const c = this.swapModifiers ? remapModifier(code, this.opts.viewerIsMac, this.info?.platform === 'mac') : code;
-    this.event(this.input, { t: 'k', n: ++this.n, c, d: down });
+    const keys = this.swapModifiers ? this.keys.map(code, down, this.opts.viewerIsMac, this.info?.platform === 'mac') : [{ code, down }];
+    for (const k of keys) this.event(this.input, { t: 'k', n: ++this.n, c: k.code, d: k.down });
   }
   combo(...codes: string[]): void {
     for (const c of codes) this.key(c, true);
-    for (const c of codes.reverse()) this.key(c, false);
+    for (const c of [...codes].reverse()) this.key(c, false);
   }
   /** Gõ chữ đã hoàn chỉnh, ví dụ từ bàn phím cảm ứng hoặc bộ gõ tiếng Việt. */
   text(s: string): void {
@@ -278,6 +279,7 @@ export class ViewerSession extends Emitter<Events> {
   }
   /** Nhả mọi phím và nút đang giữ. Gọi khi cửa sổ mất tiêu điểm. */
   releaseAll(): void {
+    this.keys.reset();
     this.event(this.input, { t: 'r', n: ++this.n });
   }
 

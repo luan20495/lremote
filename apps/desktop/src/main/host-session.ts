@@ -44,8 +44,9 @@ export class HostControl {
     });
   }
 
-  /** Hỏi người đang ngồi ở máy. Đóng cửa sổ hoặc quá 30 giây đều tính là không đồng ý. */
+  /** Phần lõi đã kiểm tra chữ ký và chuỗi duyệt trước khi gọi tới đây. Hỏi người đang ngồi ở máy, trừ khi máy để chế độ vào thẳng. Đóng cửa sổ hoặc quá 30 giây đều tính là không đồng ý. */
   async consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent> {
+    if (settings().access === 'direct') return 'yes';
     if (Object.hasOwn(settings().unattended, p.deviceId) && settings().unattended[p.deviceId] === p.publicKey) return 'yes';
     return new Promise((resolve) => {
       const area = screen.getPrimaryDisplay().workArea;

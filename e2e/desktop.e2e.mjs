@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -35,10 +35,10 @@ const LOCAL = process.env.E2E_LOCAL === '1';
 const PORT = String(20000 + (process.pid % 20000));
 const server = LOCAL ? { url: '', close: async () => undefined } : await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
 const apps = [];
-const launch = async (name, display) => {
+const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
     executablePath: electronPath, env: { ...process.env, DISPLAY: display, NOIDESK_LOCAL_PORT: PORT, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
-    args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`],
+    args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);
   if (process.env.E2E_LOG) app.on('window', (w) => w.on('console', (m) => console.log(`[${name}]`, m.text())));
@@ -75,7 +75,7 @@ const EMAIL = 'luan@example.test';
 const PASS = 'mat khau rat dai 2026';
 
 try {
-  const A = await launch('A', ':81');
+  let A = await launch('A', ':81');
   let B;
   let serverCode;
   await step('A tạo tài khoản, lưu mã khôi phục, cho phép điều khiển', async () => {
@@ -95,9 +95,12 @@ try {
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
     await ui.getByText('Email cần có dạng').waitFor();
     await ui.getByLabel('Email').fill(EMAIL);
+    await ui.getByLabel('Mật khẩu').fill('ab12x');
+    await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
+    await ui.getByText('ít nhất 6 ký tự, bạn mới nhập 5').waitFor();
     await ui.getByLabel('Mật khẩu').fill('123456');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
-    await ui.getByText('bạn mới nhập 6').waitFor();
+    await ui.getByText('quá dễ đoán').waitFor();
     await ui.getByLabel('Mật khẩu').fill('mât khâu rât dai 2026');
     await ui.getByText('chữ có dấu').waitFor();
     await ui.getByRole('button', { name: 'Hiện' }).click();
@@ -115,6 +118,12 @@ try {
     await shot(ui, '2-cho-phep');
     await ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
     await until('A sẵn sàng', () => ui.getByText('Máy này').first().isVisible());
+    assert.equal(await ui.evaluate(async () => (await desktop.status()).settings.access), 'direct', 'máy mới cài: thiết bị cùng tài khoản vào thẳng');
+    // Phần đầu thử chế độ hỏi mỗi lần, phần sau thử vào thẳng.
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    await ui.getByLabel('Hỏi mỗi lần').check();
+    await until('đổi sang hỏi', () => ui.evaluate(async () => (await desktop.status()).settings.access === 'ask'));
+    await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
   if (LOCAL) await step('quên mật khẩu: đặt lại ngay trên máy chủ, có hỏi lại', async () => {
@@ -130,7 +139,7 @@ try {
     await box.getByLabel('Mật khẩu mới').fill('aaaaaaaaaaaaaa');
     await answer(0);
     await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
-    await box.getByText('Mật khẩu lặp lại quá nhiều ký tự.', { exact: true }).waitFor();
+    await box.getByText('quá dễ đoán').waitFor();
     await box.getByLabel('Mật khẩu mới').fill(PASS);
     await answer(1);
     await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
@@ -226,6 +235,34 @@ try {
     return JSON.stringify(text);
   });
 
+  await step('toàn màn hình: hình kín màn hình, thanh ẩn, giữ mép trên thì hiện, có lối ra', async () => {
+    const box = () => remote.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return `${r.x},${r.y} ${r.width}×${r.height}`; });
+    const visible = () => remote.evaluate(() => getComputedStyle(document.querySelector('.bar')).visibility === 'visible');
+    const keys = () => remote.evaluate(() => window.sent.length);
+    await remote.getByRole('button', { name: 'Toàn màn hình' }).click();
+    await until('kín màn hình', async () => (await box()) === '0,0 1280×800');
+    await shot(remote, '9-toan-man-hinh');
+    await remote.mouse.move(600, 400);
+    await until('thanh tự ẩn', async () => !(await visible()), 5000);
+    await remote.mouse.move(600, 1);
+    await remote.mouse.move(600, 300, { steps: 3 });
+    await sleep(500);
+    assert.equal(await visible(), false, 'lướt qua mép trên thì không hiện');
+    await remote.mouse.move(600, 0);
+    await until('thanh hiện', visible);
+    await remote.mouse.move(600, 20);
+    await sleep(600);
+    assert.equal(await visible(), true, 'chuột ở trên thanh thì không ẩn');
+    await remote.getByRole('button', { name: 'Thoát toàn màn hình' }).click();
+    await until('đã thoát', async () => (await box()) !== '0,0 1280×800');
+    await remote.evaluate(() => { window.sent = []; const k = session.key.bind(session); session.key = (c, d) => (sent.push(c), k(c, d)); });
+    await remote.keyboard.press('Control+Alt+Enter');
+    await until('vào bằng phím', async () => (await box()) === '0,0 1280×800');
+    await remote.keyboard.press('Control+Alt+Enter');
+    await until('ra bằng phím', async () => (await box()) !== '0,0 1280×800');
+    assert.ok((await keys()) > 0 && !(await remote.evaluate(() => sent.includes('Enter'))), 'Enter của phím tắt không sang máy kia');
+  });
+
   await step('dấu hiệu bị tắt thì phiên cũng dừng, không để phím kẹt', async () => {
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
@@ -233,6 +270,36 @@ try {
     await until('B được báo', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
     await remote.keyboard.up('Shift');
     assert.ok(!A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()));
+  });
+
+  await step('máy cài từ bản cũ: báo một lần, chưa chọn thì vẫn hỏi, chọn rồi thì vào thẳng', async () => {
+    await A.app.evaluate(({ app }) => app.quit()).catch(() => undefined);
+    await sleep(1000);
+    const file = join(tmp, 'A', 'settings.json');
+    const old = JSON.parse(readFileSync(file, 'utf8'));
+    delete old.access;
+    writeFileSync(file, JSON.stringify(old));
+    A = await launch('A', ':81', ['--hidden']);
+    A.ui.setDefaultTimeout(8000);
+    await A.ui.getByText('thiết bị cùng tài khoản vào thẳng được').waitFor();
+    await shot(A.ui, '10-bao-thay-doi');
+    await until('B thấy A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    const ask = await A.win('consent');
+    await until('nút mở', () => ask.getByRole('button', { name: 'Từ chối' }).isEnabled());
+    await ask.getByRole('button', { name: 'Từ chối' }).click().catch(() => undefined);
+    await until('B thấy từ chối', () => remote.getByText('Máy kia đã từ chối.').isVisible());
+    await A.ui.getByRole('button', { name: 'Cho vào thẳng' }).click();
+    await until('hết báo', async () => !(await A.ui.getByText('thiết bị cùng tài khoản vào thẳng được').count()));
+    const t = Date.now();
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    await until('vào thẳng', () => remote.evaluate(() => session.state === 'connected'));
+    const ms = Date.now() - t;
+    await A.win('banner');
+    assert.ok(!A.app.windows().some((w) => w.url().includes('/consent.html') && !w.isClosed()));
+    await remote.evaluate(() => session.end());
+    await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
+    return `nối trong ${ms} ms`;
   });
 
   await step('cho riêng B vào thẳng, rồi thu hồi B giữa phiên', async () => {
@@ -257,6 +324,8 @@ try {
       await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).evaluate((b) => b.click());
       await until('danh sách', () => A.ui.evaluate(() => !!document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]')));
     }
+    // Một phiên từ xa không tự nới quyền cho nó được.
+    assert.match(await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }).then(() => 'được', (e) => e.message)), /đang bị điều khiển/);
     await menu();
     await A.ui.getByRole('button', { name: 'Thu hồi thiết bị' }).evaluate((b) => b.click());
     await until('dấu hiệu tắt', () => !A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()), 5000);

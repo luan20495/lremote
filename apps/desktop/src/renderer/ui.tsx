@@ -1,4 +1,4 @@
-import { ApiError, deviceCode, IndexedDbStore, NoiDeskClient, type DeviceView, type HistoryItem, type Me } from '@noidesk/core';
+import { ApiError, deviceCode, IndexedDbStore, NoiDeskClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@noidesk/core';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop, type LocalServer, type Status } from './desktop-api.js';
@@ -7,6 +7,7 @@ declare const DEFAULT_SERVER: string;
 const client = new NoiDeskClient({ store: new IndexedDbStore() });
 const PLATFORM_NAME: Record<string, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux (thử nghiệm)', ios: 'iPhone, iPad', android: 'Android', web: 'Trình duyệt' };
 /** Lỗi từ tiến trình chính bị Electron thêm tiền tố tiếng Anh, nên bỏ đi. */
+const PASSWORD_HINT = `Ít nhất ${PASSWORD_MIN} ký tự.`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (\w*Error|\w*Exception): /, '') : 'Có lỗi xảy ra.');
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : 'chưa có');
 
@@ -27,7 +28,7 @@ function Password({ label, value, onChange, create, hint }: { label: string; val
   const [show, setShow] = useState(false);
   return (
     <label><span>{label}</span>
-      <div className="row"><input required type={show ? 'text' : 'password'} minLength={create ? 12 : 1} autoComplete={create ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} />
+      <div className="row"><input required type={show ? 'text' : 'password'} autoComplete={create ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" aria-pressed={show} onClick={() => setShow(!show)}>{show ? 'Ẩn' : 'Hiện'}</button></div>
       {hint && <small className="muted">{hint}</small>}
       {/[^\x20-\x7e]/.test(value) && <small className="caution" role="status">Mật khẩu đang có chữ có dấu, thường do bộ gõ tiếng Việt tự thêm. Bấm Hiện để xem lại, hoặc tắt bộ gõ rồi gõ lại.</small>}
@@ -48,11 +49,12 @@ function ResetPassword({ onClose, onDone }: { onClose: () => void; onDone: (emai
       <p>Làm được ở đây vì máy này đang làm máy chủ. Không cần mật khẩu cũ.</p>
       <form noValidate onSubmit={(e) => {
         e.preventDefault();
-        if (next.length < 12) return setError(`Mật khẩu cần ít nhất 12 ký tự, bạn mới nhập ${next.length}.`);
+        const weak = passwordProblem(next);
+        if (weak) return setError(weak);
         desktop.resetPassword(email, next).then((ok) => ok && onDone(email), (x) => setError(errorText(x)));
       }}>
         <label><span>Tài khoản</span><select value={email} onChange={(e) => setEmail(e.target.value)}>{emails.map((m) => <option key={m}>{m}</option>)}</select></label>
-        <Password label="Mật khẩu mới" value={next} onChange={(v) => { setNext(v); setError(''); }} create hint="Ít nhất 12 ký tự." />
+        <Password label="Mật khẩu mới" value={next} onChange={(v) => { setNext(v); setError(''); }} create hint={PASSWORD_HINT} />
         {error && <p className="bad" role="alert">{error}</p>}
         <div className="row"><button type="button" onClick={onClose}>Huỷ</button><button className="primary" disabled={!email}>Đặt lại mật khẩu</button></div>
       </form>
@@ -124,7 +126,7 @@ function problem(f: { serverUrl: string; email: string; password: string; name: 
     return e instanceof ApiError ? e.message : 'Địa chỉ máy chủ chưa đúng. Ví dụ: https://192.168.1.10:8787';
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return 'Email cần có dạng ten@congty.vn.';
-  if (mode === 'register' && f.password.length < 12) return `Mật khẩu cần ít nhất 12 ký tự, bạn mới nhập ${f.password.length}.`;
+  if (mode === 'register' && passwordProblem(f.password)) return passwordProblem(f.password);
   if (!f.password) return 'Nhập mật khẩu.';
   if (!f.name.trim()) return 'Đặt tên cho máy này.';
   return null;
@@ -191,7 +193,7 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
       <form className="card" noValidate onSubmit={submit}>
         <label><span>Máy chủ</span><input required value={f.serverUrl} onChange={set('serverUrl')} placeholder="https://192.168.1.10:8787" /></label>
         <label><span>Email</span><input required type="email" autoComplete="username" value={f.email} onChange={set('email')} /></label>
-        <Password label="Mật khẩu" value={f.password} onChange={(password) => { setF({ ...f, password }); setError(''); }} create={mode === 'register'} {...(mode === 'register' ? { hint: 'Ít nhất 12 ký tự.' } : {})} />
+        <Password label="Mật khẩu" value={f.password} onChange={(password) => { setF({ ...f, password }); setError(''); }} create={mode === 'register'} {...(mode === 'register' ? { hint: PASSWORD_HINT } : {})} />
         <label><span>Tên máy này</span><input required maxLength={80} value={f.name} onChange={set('name')} /></label>
         {mode === 'register' && <label><span>Mã mời (nếu có)</span><input value={f.signupCode} onChange={set('signupCode')} /></label>}
         {error && <p className="bad" role="alert">{error}</p>}
@@ -275,11 +277,11 @@ function Onboarding({ s }: { s: Status }) {
   return (
     <div className="center">
       <h1>Cho phép điều khiển máy này?</h1>
-      <p>Mỗi lần có thiết bị muốn vào, máy này sẽ hỏi và phải có người bấm Cho phép. Khi đang bị điều khiển, máy luôn hiện dấu hiệu và nút Ngắt.</p>
-      <p className="muted">Muốn vào khi không có ai ngồi ở máy, bạn bật riêng cho từng thiết bị sau. Đổi lại được bất cứ lúc nào trong Cài đặt.</p>
+      <p>Các thiết bị bạn đã duyệt trong tài khoản này sẽ vào thẳng, không cần ai bấm Cho phép ở đây. Khi đang bị điều khiển, máy luôn hiện dấu hiệu và nút Ngắt.</p>
+      <p className="muted">Trong Cài đặt, bạn đổi được sang hỏi mỗi lần hoặc không cho điều khiển, bất cứ lúc nào.</p>
       {s.permissions.needed && <div className="card"><h2>Quyền trên Mac</h2><Permissions s={s} /></div>}
       <div className="row"><button onClick={() => void desktop.setSettings({ onboarded: true, hosting: false })}>Không, chỉ dùng để điều khiển máy khác</button>
-        <button className="primary" onClick={() => void desktop.setSettings({ onboarded: true, hosting: true })}>Cho phép</button></div>
+        <button className="primary" onClick={() => void desktop.setSettings({ onboarded: true, hosting: true, access: 'direct' })}>Cho phép</button></div>
     </div>
   );
 }
@@ -293,13 +295,27 @@ function PendingCard({ d, act }: { d: DeviceView; act: (p: Promise<unknown>) => 
       <h2>{d.name} xin vào tài khoản</h2>
       <p>{PLATFORM_NAME[d.platform]}, lúc {when(d.createdAt)}. Chỉ duyệt nếu mã này giống hệt mã trên màn hình thiết bị đó:</p>
       <p><b className="code">{code}</b></p>
+      <p>Duyệt xong, thiết bị này xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.</p>
       <div className="row"><button className="danger" onClick={() => act(client.revoke(d.id))}>Từ chối</button><button className="primary" onClick={() => act(client.approve(d))}>Mã giống hệt, duyệt</button></div>
     </div>
   );
 }
 
+/** Máy cài từ bản cũ chỉ được báo một lần. Chưa chọn thì vẫn hỏi như trước. */
+function AccessNotice() {
+  const pick = (access: 'direct' | 'ask') => void desktop.setSettings({ access }).catch(() => undefined);
+  return (
+    <div className="card warn">
+      <h2>Từ bản này, thiết bị cùng tài khoản vào thẳng được</h2>
+      <p>Thiết bị bạn đã duyệt sẽ điều khiển máy này mà không cần ai bấm Cho phép. Máy vẫn hiện dấu hiệu, nút Ngắt và ghi lịch sử. Trước khi bạn chọn, máy này vẫn hỏi như cũ.</p>
+      <div className="row"><button onClick={() => pick('ask')}>Vẫn hỏi mỗi lần</button><button className="primary" onClick={() => pick('direct')}>Cho vào thẳng</button></div>
+    </div>
+  );
+}
+
 function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean; trusted: boolean; s: Status; act: (p: Promise<unknown>) => void }) {
-  const direct = s.settings.unattended[d.id] === d.publicKey;
+  const asks = s.settings.hosting && s.settings.access !== 'direct';
+  const direct = asks && s.settings.unattended[d.id] === d.publicKey;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(d.name);
   const [cascade, setCascade] = useState(false);
@@ -317,10 +333,10 @@ function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean;
           <p className="muted">Mã thiết bị <span className="code">{code}</span></p>
           <label><span>Tên</span><div className="row"><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /><button onClick={() => act(client.rename(d.id, name))}>Đổi</button></div></label>
           {!trusted && !self && (
-            <div className="card warn"><p>Thiết bị này vào bằng mã khôi phục nên máy này chưa xác minh được. So mã ở trên với mã trên chính thiết bị đó.</p>
+            <div className="card warn"><p>Thiết bị này vào bằng mã khôi phục nên máy này chưa xác minh được và không cho nó điều khiển. So mã ở trên với mã trên chính thiết bị đó.</p>
               <button onClick={() => { act(client.trustLocally(d)); setOpen(false); }}>Mã giống hệt, tin thiết bị này</button></div>
           )}
-          {!self && trusted && s.settings.hosting && (
+          {!self && trusted && asks && (
             <label className="check"><input type="checkbox" checked={direct} disabled={!direct && !!s.controlledBy} onChange={(e) => act(desktop.setUnattended(d.id, e.target.checked ? d.publicKey : null))} />
               <span>Cho thiết bị này vào thẳng máy này khi không có ai ngồi đây<br /><span className="muted small">Máy vẫn hiện dấu hiệu đang bị điều khiển và ghi vào lịch sử.</span></span></label>
           )}
@@ -368,21 +384,28 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
   const [pw, setPw] = useState({ current: '', next: '' });
   const [msg, setMsg] = useState('');
   const [resetting, setResetting] = useState(false);
+  const [accessError, setAccessError] = useState('');
+  const mode = !s.settings.hosting ? 'off' : s.settings.access === 'direct' ? 'direct' : 'ask';
   return (
     <>
       <div className="card"><h2>Máy này</h2>
-        <label className="check"><input type="checkbox" checked={s.settings.hosting} onChange={(e) => void desktop.setSettings({ hosting: e.target.checked })} /><span>Cho phép các thiết bị của tôi điều khiển máy này</span></label>
-        {s.settings.hosting && <p className="muted small">{Object.keys(s.settings.unattended).length ? `${Object.keys(s.settings.unattended).length} thiết bị được vào thẳng không cần hỏi.` : 'Mọi phiên đều phải có người bấm Cho phép.'} Đổi ở nút ⋯ cạnh từng thiết bị.</p>}
+        <fieldset><legend>Khi thiết bị đã duyệt của tôi muốn điều khiển máy này</legend>
+          {([['direct', 'Cho vào thẳng, không hỏi'], ['ask', 'Hỏi mỗi lần, phải có người bấm Cho phép'], ['off', 'Không cho điều khiển']] as const).map(([k, t]) => (
+            <label className="check" key={k}><input type="radio" name="access" checked={mode === k} onChange={() => { setAccessError(''); desktop.setSettings(k === 'off' ? { hosting: false } : { hosting: true, access: k }).catch((e) => setAccessError(errorText(e))); }} /><span>{t}</span></label>))}
+          {accessError && <p className="bad" role="alert">{accessError}</p>}
+          {mode === 'ask' && <p className="muted small">{Object.keys(s.settings.unattended).length ? `${Object.keys(s.settings.unattended).length} thiết bị vẫn được vào thẳng.` : 'Muốn riêng một thiết bị vào thẳng'}{Object.keys(s.settings.unattended).length ? ' Đổi ở nút ⋯ cạnh từng thiết bị.' : ', bấm nút ⋯ cạnh thiết bị đó.'}</p>}
+          {mode === 'direct' && !(s.autostart && s.settings.keepAwake) && <p className="muted small">Muốn vào được cả khi vắng mặt, bật thêm hai mục mở NoiDesk và không cho máy ngủ bên dưới.</p>}
+        </fieldset>
         <label className="check"><input type="checkbox" checked={s.settings.clipboard} onChange={(e) => void desktop.setSettings({ clipboard: e.target.checked })} /><span>Dùng chung clipboard (chữ) khi đang điều khiển</span></label>
         <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở NoiDesk khi đăng nhập vào máy</span></label>
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
         <Permissions s={s} /></div>
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
         {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button><button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button></div>}</div>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
         <Password label="Mật khẩu hiện tại" value={pw.current} onChange={(current) => setPw({ ...pw, current })} />
-        <Password label="Mật khẩu mới" value={pw.next} onChange={(next) => setPw({ ...pw, next })} create hint="Ít nhất 12 ký tự." />
+        <Password label="Mật khẩu mới" value={pw.next} onChange={(next) => setPw({ ...pw, next })} create hint={PASSWORD_HINT} />
         {msg && <p role="status">{msg}</p>}
         <div className="row wrap"><button>Đổi mật khẩu</button>{s.server && <button type="button" onClick={() => setResetting(true)}>Quên mật khẩu hiện tại</button>}<button type="button" className="danger" onClick={onSignOut}>Đăng xuất máy này</button></div>
       </form>
@@ -425,6 +448,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
         <nav>{([['devices', 'Thiết bị'], ['history', 'Lịch sử'], ['settings', 'Cài đặt']] as const).map(([k, t]) => <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t}</button>)}</nav></header>
       {s.controlledBy && <div className="card warn row"><div className="grow"><b>{s.controlledBy}</b> đang điều khiển máy này.</div><button className="danger" onClick={() => void desktop.stopSession()}>Ngắt</button></div>}
       {error && <p className="bad" role="alert">{error}</p>}
+      {s.settings.hosting && !s.settings.access && <AccessNotice />}
       {tab === 'devices' && <>
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}

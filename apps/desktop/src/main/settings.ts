@@ -6,8 +6,13 @@ export interface Settings {
   /** Cho các thiết bị khác điều khiển máy này. */
   hosting: boolean;
   /**
-   * Thiết bị được vào thẳng khi không có ai ngồi ở máy: id -> khoá công khai. Ghi cả khoá để
-   * máy chủ không thể gán id đó cho một thiết bị khác. Mọi thiết bị còn lại phải hỏi từng phiên.
+   * 'direct': thiết bị đã duyệt và đúng chuỗi chữ ký vào thẳng. 'ask': hỏi từng phiên.
+   * Chưa có giá trị là máy cài từ bản 0.1.2 trở về trước: vẫn hỏi cho tới khi người ở máy chọn.
+   */
+  access?: 'direct' | 'ask';
+  /**
+   * Chỉ dùng khi access là 'ask': thiết bị riêng được vào thẳng, id -> khoá công khai. Ghi cả khoá để
+   * máy chủ không thể gán id đó cho một thiết bị khác.
    */
   unattended: Record<string, string>;
   clipboard: boolean;
@@ -48,8 +53,12 @@ export function cleanPatch(v: unknown): Partial<Settings> {
   const p = (v ?? {}) as Record<string, unknown>;
   return {
     ...(typeof p['hosting'] === 'boolean' ? { hosting: p['hosting'] } : {}),
+    ...(p['access'] === 'direct' || p['access'] === 'ask' ? { access: p['access'] } : {}),
     ...(typeof p['clipboard'] === 'boolean' ? { clipboard: p['clipboard'] } : {}),
     ...(typeof p['keepAwake'] === 'boolean' ? { keepAwake: p['keepAwake'] } : {}),
     ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),
   };
 }
+
+/** Máy đang cho điều khiển mà chưa được báo về cách vào thẳng, có từ bản 0.1.3. */
+export const accessUndecided = () => settings().onboarded && settings().hosting && !settings().access;

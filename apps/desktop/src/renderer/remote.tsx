@@ -1,4 +1,4 @@
-import { attachKeyboardMouse, IndexedDbStore, NoiDeskClient, reasonText, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@noidesk/core';
+import { attachKeyboardMouse, IndexedDbStore, NoiDeskClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@noidesk/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
@@ -7,11 +7,15 @@ const deviceId = new URLSearchParams(location.search).get('device')!;
 const client = new NoiDeskClient({ store: new IndexedDbStore() });
 const isMac = /Mac/.test(navigator.platform);
 
-/** Các tổ hợp mà hệ điều hành ở máy này hay giữ lại, không gửi sang được bằng bàn phím. */
-const COMBOS: Record<'mac' | 'other', [string, string[]][]> = {
-  mac: [['Spotlight', ['MetaLeft', 'Space']], ['Đổi ứng dụng', ['MetaLeft', 'Tab']], ['Mission Control', ['ControlLeft', 'ArrowUp']], ['Buộc thoát', ['MetaLeft', 'AltLeft', 'Escape']], ['Khoá máy', ['ControlLeft', 'MetaLeft', 'KeyQ']]],
-  other: [['Phím Windows', ['MetaLeft']], ['Alt + Tab', ['AltLeft', 'Tab']], ['Quản lý tác vụ', ['ControlLeft', 'ShiftLeft', 'Escape']], ['Hiện màn hình nền', ['MetaLeft', 'KeyD']], ['Alt + F4', ['AltLeft', 'F4']]],
-};
+/** Máy để chế độ vào thẳng thì trả lời ngay; lâu hơn là nó đang hỏi người ngồi ở đó. */
+function Waiting() {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLong(true), 2000);
+    return () => clearTimeout(t);
+  }, []);
+  return <p>{long ? 'Đang chờ người ở máy kia bấm Cho phép…' : 'Đang gọi máy kia…'}</p>;
+}
 
 function Remote() {
   const stage = useRef<HTMLDivElement>(null);
@@ -68,15 +72,62 @@ function Remote() {
     return () => removeEventListener('focus', send);
   }, [state.state, session, info?.clipboard]);
 
-  const full = async () => {
-    if (document.fullscreenElement) return document.exitFullscreen();
-    await document.documentElement.requestFullscreen();
-    // Toàn màn hình thì Alt+Tab, phím Windows... cũng đi sang máy kia.
-    await (navigator as unknown as { keyboard?: { lock(): Promise<void> } }).keyboard?.lock().catch(() => undefined);
+  const [full, setFull] = useState(false);
+  const [top, setTop] = useState(0);
+  const [barShown, setBarShown] = useState(false);
+  const toggleFull = useCallback(async (on: boolean) => {
+    if (isMac) {
+      setTop(await desktop.macFullscreen(on));
+      setFull(on);
+    } else if (!on) await document.exitFullscreen().catch(() => undefined);
+    else {
+      await document.documentElement.requestFullscreen();
+      // Toàn màn hình thì Alt+Tab, phím Windows... cũng đi sang máy kia.
+      await (navigator as unknown as { keyboard?: { lock(): Promise<void> } }).keyboard?.lock().catch(() => undefined);
+    }
     stage.current?.focus();
-  };
+  }, []);
+  useEffect(() => {
+    const change = () => !isMac && setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+  // Lối ra bằng phím, giữ lại ở máy này: Ctrl+Alt+Enter, trên Mac là Control+Option+Enter.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || !e.altKey || e.code !== 'Enter') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'keydown' && !e.repeat) void toggleFull(!full);
+    };
+    addEventListener('keydown', key, true);
+    addEventListener('keyup', key, true);
+    return () => { removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); };
+  }, [full, toggleFull]);
+  // Thanh công cụ ẩn đi, hiện khi giữ chuột ở mép trên. Phải dừng một nhịp vì menu của máy kia cũng nằm ở đó.
+  useEffect(() => {
+    if (!full) return setBarShown(false);
+    setBarShown(true);
+    let hide: ReturnType<typeof setTimeout> | undefined = setTimeout(() => setBarShown(false), 3000);
+    let show: ReturnType<typeof setTimeout> | undefined;
+    const move = (e: PointerEvent) => {
+      const overBar = !!(e.target as Element).closest?.('.bar');
+      if (e.clientY <= 1 && !e.buttons) show ??= setTimeout(() => { setBarShown(true); clearTimeout(hide); hide = undefined; }, 350);
+      else {
+        clearTimeout(show);
+        show = undefined;
+      }
+      if (overBar) {
+        clearTimeout(hide);
+        hide = undefined;
+      } else if (e.clientY > top + 70) hide ??= setTimeout(() => setBarShown(false), 400);
+    };
+    addEventListener('pointermove', move, true);
+    return () => { removeEventListener('pointermove', move, true); clearTimeout(hide); clearTimeout(show); };
+  }, [full, top]);
+
   const hostMac = info?.platform === 'mac';
-  const combos = COMBOS[hostMac ? 'mac' : 'other'];
+  const combos = SHORTCUTS[hostMac ? 'mac' : 'windows'];
   const live = state.state === 'connected' || state.state === 'unstable';
   const send = (codes: string[]) => {
     if (!session) return;
@@ -89,12 +140,12 @@ function Remote() {
 
   return (
     <>
-      <div className="bar">
+      <div className={`bar ${full ? 'float' : ''} ${!full || barShown || !live ? '' : 'away'}`} style={full ? { top } : undefined}>
         {info && info.displays.length > 1 && <select aria-label="Màn hình" value={info.active} onChange={(e) => session?.setDisplay(e.target.value)}>{info.displays.map((d) => <option key={d.id} value={d.id}>{d.label} ({d.width}×{d.height})</option>)}</select>}
         <select aria-label="Chất lượng" disabled={!live} value={quality} onChange={(e) => { const q = e.target.value as QualityMode; setQuality(q); session?.setQuality(q); }}><option value="auto">Tự động</option><option value="sharp">Nét chữ</option><option value="smooth">Mượt</option></select>
-        <select aria-label="Gửi phím" disabled={!live} value="" onChange={(e) => send(combos[Number(e.target.value)]![1])}><option value="" disabled>Gửi phím…</option>{combos.map(([t], i) => <option key={t} value={i}>{t}</option>)}</select>
-        {info && hostMac !== isMac && <button aria-pressed={swap} onClick={() => setSwap(!swap)}>{swap ? 'Cmd ⇄ Ctrl: bật' : 'Cmd ⇄ Ctrl: tắt'}</button>}
-        <button disabled={!live} onClick={() => void full()}>Toàn màn hình</button>
+        <select aria-label="Gửi phím" disabled={!live} value="" onChange={(e) => send(combos[Number(e.target.value)]!.codes)}><option value="" disabled>Gửi phím…</option>{combos.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}</select>
+        {info && hostMac !== isMac && <button aria-pressed={swap} title="Bật: Ctrl+C ở máy này thành ⌘C ở Mac và ngược lại, Alt+Tab thành ⌘Tab. Tắt: gửi đúng phím bạn bấm." onClick={() => setSwap(!swap)}>{swap ? 'Cmd ⇄ Ctrl: bật' : 'Cmd ⇄ Ctrl: tắt'}</button>}
+        <button disabled={!live && !full} title={isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} onClick={() => void toggleFull(!full)}>{full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}</button>
         <button className="danger" disabled={state.state === 'ended'} onClick={() => session?.end()}>Kết thúc</button>
         <span className="stats">{live && stats && [
           stats.network && { lan: 'Cùng mạng', internet: 'Internet, nối thẳng', relay: 'Internet, qua máy chủ' }[stats.network],
@@ -107,10 +158,11 @@ function Remote() {
       </div>
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho NoiDesk nên bạn chỉ xem được.</div>}
       {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
+      {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>
         <video ref={video} autoPlay muted playsInline />
         {state.state !== 'connected' && <div className="over"><div>
-          {state.state === 'waiting' && <p>Đang chờ máy kia đồng ý…</p>}
+          {state.state === 'waiting' && <Waiting />}
           {state.state === 'connecting' && <p>Đang kết nối…</p>}
           {state.state === 'unstable' && <p>Mạng chập chờn, đang nối lại…</p>}
           {state.state === 'ended' && <><p>{state.reason === 'viewer-ended' ? 'Đã kết thúc.' : reasonText(state.reason)}</p><button className="primary" onClick={() => void connect()}>Kết nối lại</button></>}

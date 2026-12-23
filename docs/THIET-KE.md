@@ -35,7 +35,8 @@ trình duyệt ─────┼─ HTTPS + WebSocket ─ máy chủ ─┤  (m
 - **Máy chủ bị chiếm cũng không tự điều khiển được máy nào.** Máy bị điều khiển tự kiểm tra chuỗi chữ ký về khoá đã ghim. Mọi tin bắt tay đều ký, nên không ai đứng giữa để nghe được.
 - **Không có chế độ ngầm.** Dải đỏ hiện trước khi có hình rời máy. Dải này mất vì bất cứ lý do gì thì phiên dừng và mọi phím được nhả.
 - **Thu hồi có hiệu lực ngay**, kể cả giữa phiên. Máy cũng nhớ thiết bị đã thu hồi.
-- **Vào không cần hỏi** phải bật riêng cho từng thiết bị, trên chính máy đó, và không bật được khi máy đang bị điều khiển từ xa.
+- **Thiết bị đã duyệt vào thẳng, không hỏi.** Đây là mặc định bạn chọn, nên lúc so mã và duyệt thiết bị mới là chốt chặn chính. Mỗi máy đổi được sang hỏi từng phiên hoặc không cho điều khiển. Chuyển sang vào thẳng chỉ làm được khi máy không bị điều khiển từ xa. Thiết bị vào bằng mã khôi phục bị từ chối cho tới khi được xác nhận tại máy đó.
+- **Mật khẩu tối thiểu 6 ký tự**, chặn loại ai cũng đoán. Đoán đúng mật khẩu cũng chỉ tạo được thiết bị chờ duyệt. Đăng nhập bị chặn sau 10 lần sai trong 15 phút cho mỗi tài khoản, 30 lần cho mỗi địa chỉ; mã khôi phục 10 lần mỗi giờ. Bộ đếm nằm trong bộ nhớ, khởi động lại máy chủ thì về 0. Trước khi bán nên nâng `PASSWORD_MIN`.
 
 Điểm còn yếu: nếu máy chủ bị chiếm đúng lúc bạn thêm một thiết bị mới, thiết bị mới đó có thể ghim nhầm gốc. Đăng nhập chưa có TOTP hay passkey. App chưa được bên ngoài kiểm định bảo mật.
 
@@ -67,13 +68,23 @@ Bỏ bộ đệm hiện hình ở máy nhận giúp giảm từ 52 xuống 38 ms
 
 | Tình huống | Bản này | Cần gì để làm được |
 |---|---|---|
-| Máy đã đăng nhập, không khoá | Được, sau khi bật cho từng thiết bị | |
+| Máy đã đăng nhập, không khoá | Được với mọi thiết bị đã duyệt | |
 | Khởi động lại rồi tự đăng nhập | Được, nếu bật tự mở NoiDesk | Tự đăng nhập làm máy kém an toàn hơn |
 | Máy ngủ | Không. Có tuỳ chọn giữ máy thức | Wake-on-LAN, để sau |
 | Màn hình khoá Mac | Chưa chắc, cần thử trên máy thật | Có thể cần tiến trình riêng chạy trước đăng nhập |
 | Màn hình khoá Windows | Không | Dịch vụ Windows cài bằng quyền quản trị |
 | Sau khởi động lại, trước đăng nhập | Không | Dịch vụ Windows; trên Mac là pre-login agent và quyền `persistent-content-capture` phải xin Apple. Mac bật FileVault thì không vào được trước khi mở khoá ổ |
 | Hộp hỏi quyền quản trị và cửa sổ chạy quyền quản trị trên Windows | Không. Windows chặn app thường gửi phím vào đó | Dịch vụ Windows hoặc app đã ký có quyền uiAccess |
+
+**Bàn phím.** Phím mà hệ điều hành ở máy ngồi giữ lại thì app không nhận được, nên đều có nút trong mục Gửi phím:
+
+| Phím | Ngồi ở Windows | Ngồi ở Mac |
+|---|---|---|
+| Alt+Tab, phím Windows | Chỉ đi sang máy kia khi toàn màn hình | |
+| ⌘Tab, ⌘Space, Mission Control | | macOS giữ lại, kể cả khi toàn màn hình. Cần bắt phím ở mức hệ thống bằng quyền Trợ năng, để sau |
+| Win+L, Ctrl+Alt+Del | Windows giữ lại | Không gửi được |
+
+Ctrl+Alt+Del cần dịch vụ Windows, hoặc app đã ký có uiAccess và chính sách của máy cho phép.
 
 ## 6. Chưa có và thứ tự đề xuất
 

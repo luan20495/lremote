@@ -1,5 +1,5 @@
 export interface Status {
-  settings: { hosting: boolean; unattended: Record<string, string>; clipboard: boolean; keepAwake: boolean; onboarded: boolean };
+  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; clipboard: boolean; keepAwake: boolean; onboarded: boolean };
   permissions: { needed: boolean; screen: boolean; input: boolean };
   controlledBy: string | null;
   agent: { signedIn: boolean; link: string };
@@ -28,6 +28,7 @@ export interface DesktopApi {
   stopServer(): Promise<void>;
   identityChanged(): Promise<void>;
   stopSession(): Promise<void>;
+  macFullscreen(on: boolean): Promise<number>;
   connect(id: string, name: string): Promise<void>;
   checkCert(origin: string): Promise<{ fingerprint: string; code: string } | null>;
   pinCert(origin: string, fingerprint: string): Promise<boolean>;

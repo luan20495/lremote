@@ -1,6 +1,6 @@
 # Thử NoiDesk trong cùng một mạng
 
-Bản 0.1.2, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
+Bản 0.1.3, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
 Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó. Đã có tài khoản từ bản trước thì cài đè lên, tài khoản và thiết bị vẫn còn.
 
@@ -26,7 +26,7 @@ xattr -cr /Applications/NoiDesk.app && open /Applications/NoiDesk.app
 ## 2. Trên máy làm máy chủ
 
 1. Bấm **Dùng máy này làm máy chủ**.
-2. Tạo tài khoản: email đủ dạng `ten@congty.vn`, mật khẩu ít nhất 12 ký tự. Bấm **Hiện** để xem lại mật khẩu, vì bộ gõ tiếng Việt có thể tự thêm dấu. Lưu mã khôi phục.
+2. Tạo tài khoản: email đủ dạng `ten@congty.vn`, mật khẩu ít nhất 6 ký tự. Bấm **Hiện** để xem lại mật khẩu, vì bộ gõ tiếng Việt có thể tự thêm dấu. Lưu mã khôi phục.
 3. Bấm **Cho phép**.
 4. Giữ màn hình này: máy kia cần địa chỉ `https://...:8787` và **Mã máy chủ**.
 
@@ -41,13 +41,15 @@ xattr -cr /Applications/NoiDesk.app && open /Applications/NoiDesk.app
 
 ## 4. Danh sách kiểm tra
 
-Bấm **Điều khiển** ở máy này, bấm **Cho phép** ở máy kia. Dòng chữ ở góc phải cho biết đường truyền, fps và ms. Ghi lại số khi đang kéo một cửa sổ.
+Bấm **Điều khiển** ở máy này. Thiết bị đã duyệt vào thẳng, máy kia không phải bấm gì. Máy nâng từ bản cũ sẽ hỏi bạn một lần: bấm **Cho vào thẳng** trên chính máy đó. Dòng chữ ở góc phải cho biết đường truyền, fps và ms. Ghi lại số khi đang kéo một cửa sổ.
 
 | Việc | Mac điều khiển Windows | Windows điều khiển Mac |
 |---|---|---|
 | Thấy hình, máy kia hiện dải đỏ | | |
 | Bấm, nhấp đúp, chuột phải, kéo thả, cuộn | | |
 | Gõ chữ, gõ tiếng Việt bằng bộ gõ của máy kia | | |
+| Toàn màn hình; giữ chuột ở mép trên để hiện thanh; thoát bằng Ctrl+Alt+Enter | | |
+| Alt+Tab, phím Windows khi toàn màn hình; mục Gửi phím | | |
 | Chép chữ máy này, dán ở máy kia | | |
 | Đường truyền ghi "Cùng mạng" | | |
 | fps, ms mạng, ms trễ khi kéo cửa sổ | | |

@@ -94,3 +94,65 @@ export function remapModifier(code: string, viewerIsMac: boolean, hostIsMac: boo
   if (viewerIsMac) return code === 'MetaLeft' || code === 'MetaRight' ? 'ControlLeft' : code === 'ControlLeft' ? 'MetaLeft' : code;
   return code === 'ControlLeft' ? 'MetaLeft' : code === 'ControlRight' ? 'MetaRight' : code === 'MetaLeft' ? 'ControlLeft' : code;
 }
+
+/** Phím tắt riêng của từng hệ, để giao diện đưa thành nút một chạm. Tên phím là phím thật của máy kia. */
+export const SHORTCUTS: Record<'mac' | 'windows', { label: string; codes: string[] }[]> = {
+  windows: [
+    { label: 'Phím Windows', codes: ['MetaLeft'] },
+    { label: 'Đổi cửa sổ (Alt + Tab)', codes: ['AltLeft', 'Tab'] },
+    { label: 'Xem mọi cửa sổ (Win + Tab)', codes: ['MetaLeft', 'Tab'] },
+    { label: 'Hiện màn hình nền (Win + D)', codes: ['MetaLeft', 'KeyD'] },
+    { label: 'Mở thư mục (Win + E)', codes: ['MetaLeft', 'KeyE'] },
+    { label: 'Hộp Run (Win + R)', codes: ['MetaLeft', 'KeyR'] },
+    { label: 'Chụp một vùng (Win + Shift + S)', codes: ['MetaLeft', 'ShiftLeft', 'KeyS'] },
+    { label: 'Đổi bàn phím (Win + Space)', codes: ['MetaLeft', 'Space'] },
+    { label: 'Quản lý tác vụ (Ctrl + Shift + Esc)', codes: ['ControlLeft', 'ShiftLeft', 'Escape'] },
+    { label: 'Đóng cửa sổ (Alt + F4)', codes: ['AltLeft', 'F4'] },
+    { label: 'Esc', codes: ['Escape'] },
+  ],
+  mac: [
+    { label: 'Spotlight (⌘ Space)', codes: ['MetaLeft', 'Space'] },
+    { label: 'Đổi ứng dụng (⌘ Tab)', codes: ['MetaLeft', 'Tab'] },
+    { label: 'Đổi cửa sổ cùng app (⌘ `)', codes: ['MetaLeft', 'Backquote'] },
+    { label: 'Mission Control (⌃ ↑)', codes: ['ControlLeft', 'ArrowUp'] },
+    { label: 'Sang màn hình trái (⌃ ←)', codes: ['ControlLeft', 'ArrowLeft'] },
+    { label: 'Sang màn hình phải (⌃ →)', codes: ['ControlLeft', 'ArrowRight'] },
+    { label: 'Chụp một vùng (⇧ ⌘ 4)', codes: ['MetaLeft', 'ShiftLeft', 'Digit4'] },
+    { label: 'Đổi bàn phím (⌃ Space)', codes: ['ControlLeft', 'Space'] },
+    { label: 'Buộc thoát (⌥ ⌘ Esc)', codes: ['MetaLeft', 'AltLeft', 'Escape'] },
+    { label: 'Thoát ứng dụng (⌘ Q)', codes: ['MetaLeft', 'KeyQ'] },
+    { label: 'Esc', codes: ['Escape'] },
+  ],
+};
+
+/**
+ * Đổi phím bấm ở máy này thành phím có cùng ý nghĩa ở máy kia, khi hai bên khác hệ.
+ * Ctrl và Cmd đổi chỗ (Ctrl+C thành ⌘C). Riêng phím đổi ứng dụng phải nhớ trạng thái:
+ * Alt+Tab từ Windows thành ⌘Tab trên Mac, và ngược lại.
+ */
+export class KeyMapper {
+  private held: string | null = null;
+  private switching = false;
+
+  map(code: string, down: boolean, viewerIsMac: boolean, hostIsMac: boolean): { code: string; down: boolean }[] {
+    const out = { code: remapModifier(code, viewerIsMac, hostIsMac), down };
+    if (viewerIsMac === hostIsMac) return [out];
+    const [from, to] = viewerIsMac ? ['ControlLeft', 'AltLeft'] : ['AltLeft', 'MetaLeft'];
+    if (code === (viewerIsMac ? 'MetaLeft' : 'AltLeft')) {
+      const was = this.switching;
+      this.held = down ? code : null;
+      if (!down) this.switching = false;
+      return was ? [{ code: to!, down }] : [out];
+    }
+    if (code === 'Tab' && down && this.held && !this.switching) {
+      this.switching = true;
+      return [{ code: from!, down: false }, { code: to!, down: true }, out];
+    }
+    return [out];
+  }
+
+  reset(): void {
+    this.held = null;
+    this.switching = false;
+  }
+}
