@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">NoiDesk</string>
-    <string name="title_activity_main">NoiDesk</string>
+    <string name="app_name">LRemote</string>
+    <string name="title_activity_main">LRemote</string>
     <string name="package_name">local.noidesk.mobile</string>
     <string name="custom_url_scheme">local.noidesk.mobile</string>
 </resources>

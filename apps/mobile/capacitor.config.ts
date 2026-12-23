@@ -4,7 +4,7 @@ import { KeyboardResize } from '@capacitor/keyboard';
 const config: CapacitorConfig = {
   // Change before publishing to a store: this ID cannot be changed after release.
   appId: 'local.noidesk.mobile',
-  appName: 'NoiDesk',
+  appName: 'LRemote',
   webDir: 'dist',
   backgroundColor: '#101614',
   // The app's origin is capacitor://localhost (iOS) and https://localhost (Android).

@@ -5,7 +5,7 @@ on:
     inputs:
       android: { type: boolean, default: true, description: Build Android }
       ios: { type: boolean, default: true, description: Build iOS }
-      mac: { type: choice, options: [xcode-27, macos-26], default: xcode-27, description: iOS runner }
+      mac: { type: choice, options: [macos-26, xcode-27], default: macos-26, description: iOS runner }
 permissions:
   contents: read
 concurrency: { group: 'mobile-${{ inputs.android }}-${{ inputs.ios }}', cancel-in-progress: false }
@@ -35,7 +35,7 @@ jobs:
         run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v7
         with:
-          name: noidesk-android-apk
+          name: lremote-android-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
       - name: Smoke test on an Android emulator
@@ -58,9 +58,11 @@ jobs:
             [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
             sleep 3
           done
+          # A slow runner can show "System UI isn't responding" over the app; the dialog is not about the app.
+          adb shell settings put global hide_error_dialogs 1
           adb install apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           adb shell am start -W -n local.noidesk.mobile/.MainActivity
-          for i in $(seq 12); do
+          for i in $(seq 24); do
             sleep 5
             adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml shots/ui.xml > /dev/null 2>&1 || true
             grep -q 'Mật khẩu' shots/ui.xml 2>/dev/null && ok=1 && break
@@ -90,9 +92,9 @@ jobs:
           xcodebuild -version
           xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet build
-          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/App.app "$RUNNER_TEMP/noidesk-simulator.zip"
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/App.app "$RUNNER_TEMP/lremote-simulator.zip"
       - uses: actions/upload-artifact@v7
-        with: { name: noidesk-ios-simulator, path: '${{ runner.temp }}/noidesk-simulator.zip', retention-days: 30 }
+        with: { name: lremote-ios-simulator, path: '${{ runner.temp }}/lremote-simulator.zip', retention-days: 30 }
       - name: Smoke test on Simulator
         timeout-minutes: 8
         run: |

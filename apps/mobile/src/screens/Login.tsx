@@ -25,7 +25,7 @@ export function Login({ client, notice, onDone }: { client: NoiDeskClient; notic
     } catch (x) {
       setError(
         x instanceof ApiError && x.code === 'network' ? 'Không nối được tới máy chủ. Kiểm tra địa chỉ, mạng và chứng chỉ https của máy chủ.'
-        : x instanceof TypeError ? 'Địa chỉ máy chủ chưa đúng. Ví dụ: noidesk.congty.vn'
+        : x instanceof TypeError ? 'Địa chỉ máy chủ chưa đúng. Ví dụ: lremote.congty.vn'
         : errorText(x));
       setBusy(false);
     }
@@ -33,12 +33,12 @@ export function Login({ client, notice, onDone }: { client: NoiDeskClient; notic
 
   return (
     <main class="login">
-      <div class="brand"><span class="mark" aria-hidden="true" /><h1>NoiDesk</h1></div>
+      <h1 class="brand"><img src="./logo.svg" width="72" height="72" alt="LRemote" /></h1>
       <p class="lead">Điều khiển máy Mac và Windows của bạn từ đây.</p>
       {notice && <p class="note" role="status">{notice}</p>}
       <form onSubmit={(e) => void submit(e)}>
         <label>Máy chủ
-          <input name="server" value={server} onInput={(e) => setServer(e.currentTarget.value)} placeholder="noidesk.congty.vn" inputMode="url" autocapitalize="off" autocorrect="off" spellcheck={false} required />
+          <input name="server" value={server} onInput={(e) => setServer(e.currentTarget.value)} placeholder="lremote.congty.vn" inputMode="url" autocapitalize="off" autocorrect="off" spellcheck={false} required />
         </label>
         <label>Email
           <input name="email" type="email" value={email} onInput={(e) => setEmail(e.currentTarget.value)} autocomplete="username" autocapitalize="off" autocorrect="off" required />

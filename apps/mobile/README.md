@@ -1,10 +1,12 @@
-# NoiDesk for iPhone, iPad and Android
+# LRemote for iPhone, iPad and Android
 
 Controls Mac and Windows computers by touch. The phone or tablet is only a controller here; controlling a phone is not supported yet.
 
 ![Preview](docs/preview.png)
 
 **Stack:** Capacitor 9, Preact and `@noidesk/core`. The app reuses the shared core's cryptography, device approval and WebRTC code unchanged, so iOS, Android, web and desktop cannot drift apart. Flutter would have meant reimplementing the whole protocol in Dart and maintaining both. Every library shipped in the app is licensed under MIT or 0BSD, which allows a closed-source sale.
+
+The display name is LRemote; package names, the app ID and protocol strings still say `noidesk` until the shared core switches them.
 
 The app's interface is in Vietnamese. Code, comments, tests and commits are in English.
 
@@ -32,7 +34,7 @@ Requires a Mac with Xcode 27 or later. The app runs on iOS 16.4 and later.
 
 1. Run `npm run ios -w @noidesk/mobile` to open Xcode.
 2. Select the **App** target, open **Signing & Capabilities** and choose your Team.
-3. Change **Bundle Identifier** to one of your own, such as `vn.example.noidesk`.
+3. Change **Bundle Identifier** to one of your own, such as `com.example.lremote`.
 4. Connect the iPhone or iPad, select it in the toolbar and press **Run**.
 5. The first time, open **Settings > General > VPN & Device Management** on the device and trust the developer.
 
@@ -54,8 +56,12 @@ Android 17 and later asks for local network access on first launch. Allow it so 
 
 The **Mobile app** workflow runs only when you press **Run workflow**, to save minutes.
 
-- **Android:** download `noidesk-android-apk` from the bottom of the run page, unzip it and open `app-debug.apk` on the phone. Every run signs with a different debug key, so uninstall the previous build first.
-- **iOS:** `noidesk-ios-simulator` runs only in Simulator on a Mac. To install on an iPhone or iPad, build with Xcode and your own Apple account as described above.
+- **Android:** download `lremote-android-apk` from the bottom of the run page, unzip it and open `app-debug.apk` on the phone. Every run signs with a different debug key, so uninstall the previous build first.
+- **iOS:** `lremote-ios-simulator` runs only in Simulator on a Mac. To install on an iPhone or iPad, build with Xcode and your own Apple account as described above.
+
+iOS builds on `macos-26` by default. `xcode-27` is also offered, but its machines did not pick up our jobs in December 2026.
+
+Private repositories spend the account's Actions minutes, and macOS costs about ten times as much as Linux. Run it only when a change needs a new build, and stop before the free allowance runs out.
 
 Each job also opens the app on an emulator or Simulator and checks that the sign-in screen appears.
 
@@ -91,7 +97,15 @@ The end-to-end tests run in Chromium with synthesised multi-touch and input meth
 - [ ] An iPad with a physical keyboard and mouse
 - [ ] Sending and fetching the clipboard (iOS asks for permission to paste)
 
-## 5. Source layout
+## 5. Branding
+
+- The logo is the symbol alone. Never put a word next to it, on any screen.
+- Colours: teal `#0F766E`, amber `#FBBF24`, white.
+- iOS icon: `AppIcon.appiconset` (opaque, square). Launch screen: `LaunchLogo.imageset` on teal.
+- Android icon and splash: vector drawables `ic_launcher_foreground` and `ic_launcher_monochrome` (themed icons) on teal. Android 8 is the minimum, so no legacy PNG icons are needed.
+- Sign-in screen: `public/logo.svg`, with the app name as its text alternative.
+
+## 6. Source layout
 
 | File | Purpose |
 |---|---|

@@ -37,7 +37,7 @@ export function Pending({ client, me, onChange, onCancel }: { client: NoiDeskCli
   return (
     <main class="center pending">
       <h1>Duyệt thiết bị này</h1>
-      <p>Mở NoiDesk trên một thiết bị đã đăng nhập. So mã dưới đây với mã hiện ở đó, giống nhau thì bấm Duyệt.</p>
+      <p>Mở LRemote trên một thiết bị đã đăng nhập. So mã dưới đây với mã hiện ở đó, giống nhau thì bấm Duyệt.</p>
       <Code publicKey={me.device.publicKey} />
       <p class="muted small">{me.device.name} · {me.email}</p>
       <p class="waiting" role="status">Đang chờ duyệt</p>

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>vi</string>
 	<key>CFBundleDisplayName</key>
-        <string>NoiDesk</string>
+        <string>LRemote</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,7 +28,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>NoiDesk nối thẳng tới máy tính của bạn khi hai máy ở cùng mạng, để hình nhanh hơn.</string>
+	<string>LRemote nối thẳng tới máy tính của bạn khi hai máy ở cùng mạng, để hình nhanh hơn.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

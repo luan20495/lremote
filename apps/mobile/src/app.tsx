@@ -21,7 +21,7 @@ export function App() {
   const boot = useCallback(async () => {
     setPhase('boot');
     if (!globalThis.crypto?.subtle || !globalThis.RTCPeerConnection) {
-      setProblem('Máy này thiếu phần mã hoá hoặc WebRTC mà NoiDesk cần. Hãy cập nhật hệ điều hành; trên Android thì cập nhật thêm Android System WebView.');
+      setProblem('Máy này thiếu phần mã hoá hoặc WebRTC mà LRemote cần. Hãy cập nhật hệ điều hành; trên Android thì cập nhật thêm Android System WebView.');
       return setPhase('stuck');
     }
     try {

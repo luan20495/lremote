@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
   --bg: #f3f5f2; --panel: #fff; --ink: #16201c; --soft: #5b6963; --line: #d8ded9; --fill: #e7ece8;
-  --act: #0e6b4f; --act-ink: #fff; --on: #0e7a59; --bad: #b3352a; --bad-bg: #fbe9e6;
+  --act: #0f766e; --act-ink: #fff; --on: #0f766e; --bad: #b3352a; --bad-bg: #fbe9e6;
   --t: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --r: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
   --b: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
@@ -12,7 +12,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #101614; --panel: #1a2320; --ink: #e8eeea; --soft: #9dada6; --line: #2d3934; --fill: #26312d;
-    --act: #4fc79d; --act-ink: #06281c; --on: #5fd4aa; --bad: #ff9385; --bad-bg: #3a1f1b;
+    --act: #5cc9bd; --act-ink: #042f2b; --on: #5cc9bd; --bad: #ff9385; --bad-bg: #3a1f1b;
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -56,9 +56,7 @@ main .password { position: relative; }
 .password input { padding-right: 72px; }
 .password button { position: absolute; right: 4px; top: 30px; min-width: 60px; height: 46px; text-align: center; font-size: 15px; font-weight: 600; color: var(--act); }
 .caution { margin-top: 6px; font-size: 14px; color: var(--bad); }
-.brand { display: flex; align-items: center; gap: 12px; }
-.mark { width: 34px; height: 26px; border-radius: 7px; background: var(--act); position: relative; }
-.mark::after { content: ''; position: absolute; right: -6px; bottom: -8px; width: 16px; height: 24px; border-radius: 5px; background: var(--ink); border: 3px solid var(--bg); }
+.brand img { display: block; }
 .lead { font-size: 19px; color: var(--soft); }
 .waiting::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 9px; border-radius: 50%; background: var(--act); animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .25; } }
@@ -146,8 +144,8 @@ main.devices { max-width: 980px; }
 .keys .row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-right: 10px; }
 .keys .hide + .hide { margin-left: 0; border-radius: 9px; }
 .keys .hide[aria-pressed=true] { background: #3a4843; }
-.keys .mod[data-hold=true] { box-shadow: inset 0 -4px 0 #06281c; }
-.keys .mod[aria-pressed=true] { background: #4fc79d; color: #06281c; font-weight: 600; }
+.keys .mod[data-hold=true] { box-shadow: inset 0 -4px 0 #042f2b; }
+.keys .mod[aria-pressed=true] { background: #5cc9bd; color: #042f2b; font-weight: 600; }
 
 /* Phone in landscape: height is scarce, so the toolbar moves to the right. */
 @media (orientation: landscape) and (max-height: 500px) {

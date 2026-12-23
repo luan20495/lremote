@@ -67,7 +67,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
       {list && !hosts.length && (
         <section class="empty">
           <h2>Chưa có máy nào để điều khiển</h2>
-          <p>Cài NoiDesk trên máy Mac hoặc Windows rồi đăng nhập bằng {me.email}. Máy đó sẽ tự hiện ở đây.</p>
+          <p>Cài LRemote trên máy Mac hoặc Windows rồi đăng nhập bằng {me.email}. Máy đó sẽ tự hiện ở đây.</p>
         </section>
       )}
       <ul class="hosts">
@@ -108,11 +108,11 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
           {picked.canHost && (trusted.has(picked.id)
             ? <Button disabled={!picked.hosting} onClick={() => onOpen(picked)}>{picked.hosting ? 'Điều khiển' : 'Máy chưa sẵn sàng'}</Button>
             : <>
-                <p>Chưa xác minh được máy này. Mở NoiDesk trên máy đó và so mã. Giống nhau thì bấm tin.</p>
+                <p>Chưa xác minh được máy này. Mở LRemote trên máy đó và so mã. Giống nhau thì bấm tin.</p>
                 <Button onClick={() => void client.trustLocally(picked).then(load).catch((e: unknown) => setError(errorText(e)))}>Trùng mã, tin máy này</Button>
               </>)}
           {picked.canHost && trusted.has(picked.id) && !picked.hosting && (
-            <p class="muted small">{picked.online ? 'Mở NoiDesk trên máy đó và bật cho phép điều khiển.' : 'Bật máy, mở NoiDesk và kiểm tra mạng của máy đó.'}</p>
+            <p class="muted small">{picked.online ? 'Mở LRemote trên máy đó và bật cho phép điều khiển.' : 'Bật máy, mở LRemote và kiểm tra mạng của máy đó.'}</p>
           )}
         </Sheet>
       )}
