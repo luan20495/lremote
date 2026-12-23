@@ -12,6 +12,7 @@ interface Bridge {
   input(e: InputEvent[]): void;
   writeClipboard(t: string): void;
   state(s: { signedIn: boolean; link: string }): void;
+  pending(name: string): void;
   onStop(fn: () => void): void;
   onClip(fn: (t: string) => void): void;
   onPermissions(fn: () => void): void;
@@ -51,6 +52,14 @@ native.onResume(() => client.probe());
 const report = () => native.state({ signedIn: !!client.identity, link: client.link });
 client.on('link', report);
 client.on('signedOut', report);
+// The window is usually closed, so say it out loud when a device asks to join.
+const announced = new Set<string>();
+client.on('devices', () => void client.devices().then((l) => {
+  for (const d of l) if (d.status === 'pending' && !announced.has(d.id)) {
+    announced.add(d.id);
+    native.pending(d.name);
+  }
+}, () => undefined));
 
 async function boot(): Promise<void> {
   try {

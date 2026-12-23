@@ -6,6 +6,8 @@ export interface Config {
   port: number;
   host: string;
   dataDir: string;
+  /** Second listener, plain HTTP on this machine only, for a tunnel client running here. Everything on it counts as coming from outside. */
+  tunnelPort: number | null;
   /** Empty: PGlite (embedded PostgreSQL) in dataDir, so a trial needs no other software. */
   databaseUrl: string | null;
   /** 'self': own certificate, for a LAN. null: HTTP, only on localhost or behind Caddy. */
@@ -49,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env['PORT'] ?? 8787),
     host,
     dataDir,
+    tunnelPort: env['TUNNEL_PORT'] ? Number(env['TUNNEL_PORT']) : null,
     databaseUrl: env['DATABASE_URL'] || null,
     tls,
     tlsNames: list(env['TLS_NAMES']),

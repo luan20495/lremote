@@ -12,11 +12,12 @@ This page is the starting point for anyone taking over the project. Longer detai
 - [Getting started](#getting-started)
 - [Rules](#rules)
 - [Product decisions](#product-decisions)
+- [Running the server](#running-the-server)
 - [Known limits and next work](#known-limits-and-next-work)
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.3. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. Users now see LRemote everywhere, while package names, app ids, the data folder and protocol strings still say `noidesk`; one planned switch will change them together.
+As of 2026-12-24, desktop version 0.1.4. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. Users now see LRemote everywhere, while package names, app ids, the data folder and protocol strings still say `noidesk`; one planned switch will change them together.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -25,8 +26,8 @@ As of 2026-12-24, desktop version 0.1.3. The project is an unsigned internal tes
 | Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
 | Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
 | Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |
-| Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser |
-| Internet route and TURN | Nothing yet | Simulated networks, with a local coturn |
+| Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
+| Internet route | Nothing yet | Simulated networks with a local coturn, and the tunnel listener with imitated tunnel requests. Never run behind a real Cloudflare Tunnel |
 
 Does not work yet: the Windows lock screen and administrator prompts, access before sign-in, file transfer, sound and automatic updates.
 
@@ -94,11 +95,11 @@ Packaging, release steps, all test options and what has never been run are in [d
 
 **Branches.** `main` always builds and passes its tests. Work on short branches named `type/short-description`, such as `feat/file-transfer` or `fix/stuck-shift-key`.
 
-**Commits.** [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, in the imperative, up to 72 characters. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `chore`. Scopes: `protocol`, `core`, `server`, `desktop`, `web`, `mobile`. Example: `fix(core): release held keys when focus is lost`. Never rewrite history that has been pushed without the owner's word.
+**Commits.** [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, in the imperative, up to 72 characters. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Scopes: `protocol`, `core`, `server`, `desktop`, `web`, `mobile`. Example: `fix(core): release held keys when focus is lost`. Never rewrite history that has been pushed without the owner's word.
 
 **Pull requests.** One topic each. Describe the behaviour before and after, how it works, and what was tested and where. Refactors change no behaviour. Merge by squashing once the checks pass.
 
-**Code.** Strict TypeScript, ES modules, 2 spaces, single quotes. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
+**Code** (the core team's proposal, not yet confirmed by the owner)**.** Strict TypeScript, ES modules, 2 spaces, single quotes. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
 
 **Tests before merging.** Run `npm test` and the end-to-end test of whatever you touched. A bug fix comes with a test that failed before it. State measured numbers with the machine they came from, and never describe an untested part as working.
 
@@ -129,13 +130,29 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Passwords need at least 6 characters |
 | 2026-12-24 | Full screen, a mouse mode and a touch mode, and key rows that match Windows or Mac |
 | 2026-12-24 | Everything in code and Git is in English |
+| 2026-12-24 | The rules above for branches, commits, pull requests and licences |
 | 2026-12-24 | The app is called LRemote. The logo is the teal symbol with two linked points, without any word |
 | 2026-12-24 | The internet route uses the owner's domain, toolsmcp.uk, managed at Cloudflare, with their always-on Windows PC as the server. Nothing is exposed yet |
+
+## Running the server
+
+The desktop app can act as the server for one household or office. Keep it running in the tray; the window may be closed. It restarts by itself if it crashes, but starts only after someone signs in to Windows or macOS.
+
+| Server process, Node 22 on Linux | Value |
+|---|---|
+| Memory, first start | About 560 MB, then 475 to 530 MB |
+| Memory, restart with existing data | About 340 to 375 MB |
+| Processor when idle | 0.2 to 0.5% of one core |
+| Data folder | About 40 MB |
+
+In a 10-minute run that opened and closed 2,423 sessions, memory stayed between 527 and 531 MB. Growth over days has not been measured. Not measured: Windows, the app's own windows, and the load during a session.
+
+To reach it from the internet, follow [docs/vi/INTERNET.md](docs/vi/INTERNET.md) (Vietnamese), after reading the security section of [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Known limits and next work
 
 1. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
-2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts.
+2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts. The [design](docs/WINDOWS-SERVICE.md) waits for the owner's decisions.
 3. File transfer.
 4. Signed builds, then automatic updates.
 

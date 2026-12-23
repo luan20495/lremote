@@ -8,6 +8,7 @@ import { CONFIG } from './auth.js';
 import type { Config } from './config.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
+import { limitKey, upgradeAddress } from './origin.js';
 import { Presence, type Conn } from './presence.js';
 import { isUuid } from './validate.js';
 
@@ -29,6 +30,8 @@ interface Session {
 }
 /** Wi-Fi to 4G, sleep and wake: wait this long before treating a side as gone. */
 const GRACE_MS = 45_000;
+/** Sockets that have not signed in yet. Strangers can open these, so there is a ceiling. */
+const MAX_STRANGERS = 200;
 
 /**
  * Passes handshake messages between two devices of the same account. The server cannot read frames or keys:
@@ -38,6 +41,7 @@ const GRACE_MS = 45_000;
 export class Gateway {
   private readonly sessions = new Map<string, Session>();
   private nextId = 1;
+  private strangers = 0;
   private wss?: WebSocketServer;
   private timer?: NodeJS.Timeout;
   /** Message links over HTTPS, by a secret key known only to whoever opened the link. */
@@ -51,15 +55,28 @@ export class Gateway {
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
-  attach(server: Server): void {
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+  /** Serves WebSocket on one more listener. */
+  listen(server: Server): void {
     server.on('upgrade', (req, socket, head) => {
+      // Node leaves the socket unguarded during an upgrade; a reset here must not stop the server.
+      socket.on('error', () => socket.destroy());
       if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws' || !this.originOk(req)) {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
+      try {
+        this.limiter.hit(`ws:${limitKey(upgradeAddress(req, this.config.trustProxy))}`, 300 * this.config.ipLimitScale, 900_000);
+        if (this.strangers >= MAX_STRANGERS) throw new Error();
+      } catch {
+        socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        return;
+      }
       this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws));
     });
+  }
+
+  start(): void {
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
     const alive = new WeakSet<WebSocket>();
     this.wss.on('connection', (ws: WebSocket) => {
       alive.add(ws);
@@ -88,7 +105,7 @@ export class Gateway {
    * certificate even after the person accepted the page, and some proxies block WebSocket. Viewers only.
    */
   async openChannel(req: Request, res: Response): Promise<void> {
-    this.limiter.hit(`channel:${req.ip}`, 300 * this.config.ipLimitScale, 900_000);
+    this.limiter.hit(`channel:${limitKey(req.ip)}`, 300 * this.config.ipLimitScale, 900_000);
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     const who = await this.identify(token);
     if (!who) throw fail(401, 'unauthorized', 'Cần đăng nhập lại.');
@@ -191,6 +208,12 @@ export class Gateway {
     let endReason = 'disconnected';
     const refill = setInterval(() => (budget = 400), 10_000);
     const giveUp = setTimeout(() => ws.close(4001, 'auth timeout'), 10_000);
+    this.strangers++;
+    let stranger = true;
+    const met = () => {
+      if (stranger) this.strangers--;
+      stranger = false;
+    };
     const send = (m: ServerMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
 
     ws.on('error', () => ws.terminate());
@@ -215,6 +238,7 @@ export class Gateway {
         if (!who) return ws.close(4001, 'unauthorized');
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
+        met();
         conn = this.conn(who, m.role, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
@@ -228,6 +252,7 @@ export class Gateway {
       });
     });
     ws.on('close', () => {
+      met();
       clearTimeout(giveUp);
       clearInterval(refill);
       void busy.then(() => (conn ? this.leave(conn, endReason) : undefined)).catch((e: unknown) => console.error('gateway close:', e));

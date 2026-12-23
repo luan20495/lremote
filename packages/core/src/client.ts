@@ -192,6 +192,9 @@ export class NoiDeskClient extends Emitter<Events> {
     await this.opts.store.save(id);
   }
   /** Cancels all old recovery codes and creates 8 new ones. */
+  /** Lets one new device sign in from the internet within ten minutes. On the local network it is not needed. */
+  allowNewDevice = async () => new Date((await this.call<{ until: string }>('POST', '/pairing', {})).until);
+
   renewRecoveryCodes = async (password: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password })).recoveryCodes;
   changePassword = (current: string, next: string) => this.call('POST', '/auth/password', { current, next });
 

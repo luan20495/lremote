@@ -109,6 +109,12 @@ export class DeviceService {
     await this.db.query('insert into events(account_id, device_id, kind, detail) values ($1,$2,$3,$4)', [accountId, deviceId, kind, detail]);
   }
 
+  /** Keeps the history from growing forever. */
+  async prune(): Promise<void> {
+    await this.db.query("delete from events where at < now() - interval '180 days'");
+    await this.db.query("delete from remote_sessions where opened_at < now() - interval '180 days'");
+  }
+
   async history(accountId: string): Promise<HistoryItem[]> {
     const rows = await this.db.query(
       'select e.at, e.kind, e.detail, d.name from events e left join devices d on d.id = e.device_id where e.account_id = $1 order by e.id desc limit 100', [accountId]);

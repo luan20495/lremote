@@ -37,15 +37,20 @@ phone, tablet ───┘   (accounts, handshake)      └──────┐
 - **Revocation is immediate**, even mid-session, and machines remember revoked devices.
 - **Approved devices connect without asking.** This is the product owner's choice, so comparing codes at approval is the main gate. Each machine can switch to asking every time or to refusing control. Switching to direct mode is blocked while the machine is being controlled. Devices that joined by recovery code are refused until they are confirmed on that machine.
 - **Passwords need 6 characters**, and easy guesses are refused. A correct guess still only creates a pending device. Sign-in stops after 10 tries per account and 30 per address in 15 minutes, and recovery codes after 10 tries an hour. The counters are in memory, so restarting the server clears them. Raise `PASSWORD_MIN` before selling.
+- **Strangers on the internet cannot try passwords.** The app-embedded server treats anything from its tunnel listener (`127.0.0.1:8788`), with forwarding headers, or from a public address as outside. From outside, a device whose key it does not know may sign in only during a ten-minute window that an approved device opens, and the window closes after one device. The refusal comes before the password check and is the same for unknown emails, so it reveals nothing and cannot lock the owner out. A hosted server behind its own proxy does not have this lock yet.
+- **Nobody outside can claim a fresh server.** Without an invite code, the first account can be created only from the local network.
+- **Limits per address** count one IPv6 /64 as one address. At most 200 WebSocket connections may be waiting to sign in.
+- **What a stranger sees through the tunnel:** the sign-in page and the protocol version. Nothing else.
 - **Forgotten password:** it can be reset only on the machine that runs the server, with a confirmation, and not while that machine is being controlled.
 
-Known weak points: if the server is compromised at the very moment a new device is added, that device could pin the wrong root. Sign-in has no TOTP or passkey yet. No outside party has audited the app.
+Known weak points: a stolen device that is approved and unlocked controls every machine in direct mode until it is revoked. Cloudflare ends TLS at its edge, so it can read sign-in requests, though not the picture or the keys; whoever controls the Cloudflare account could also change the web page a browser loads. If the server is compromised at the very moment a new device is added, that device could pin the wrong root. Sign-in has no TOTP or passkey yet. No outside party has audited the app.
 
 ## 4. Two routes
 
 - **Same network:** the picture goes straight between the machines and never touches the internet. With the server on the same network, sign-in and discovery work without internet too.
 - **Over the internet:** direct if both networks allow it, otherwise through TURN.
 - **Network change mid-session:** the app finds a new route and keeps the session for up to 45 seconds.
+- **Tunnel:** `cloudflared` on the server machine forwards a public name to the tunnel listener. Only pages, sign-in and handshakes pass through it. The [internet guide](vi/INTERNET.md) (Vietnamese) has the steps.
 - If the server is on the internet and both machines are offline, no new session can start. Set a fallback address in Settings when the server also has a local one.
 
 ### Measurements
@@ -90,7 +95,7 @@ Ctrl+Alt+Del needs a Windows service, or a signed uiAccess app plus a policy on 
 ## 7. Next work, in order
 
 1. Fix whatever the first tests on real Mac and Windows machines show.
-2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts.
+2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts. See [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md).
 3. File transfer.
 4. Sound, chat, session recording.
 5. Automatic updates.

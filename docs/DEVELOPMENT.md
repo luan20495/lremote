@@ -19,6 +19,8 @@ npm run build      # protocol, core, server, simulator, web, desktop, in that or
 
 Server settings are environment variables, listed in `apps/server/src/config.ts`. The app-embedded server reads `server.env.txt` in the app's data folder.
 
+`TUNNEL_PORT` opens a second listener on `127.0.0.1` for a tunnel client on the same machine. Everything on it counts as coming from the internet. The app-embedded server always opens it on 8788.
+
 ## Tests
 
 | Command | Covers | Needs |

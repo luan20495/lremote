@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AllowPending, AuthGuard, Who, type Principal } from './auth.js';
 import { DeviceService } from './devices.js';
-import { fail } from './limits.js';
+import { fail, Pairing } from './limits.js';
 import { TurnService } from './turn.js';
 import { deviceName, str, uuid } from './validate.js';
 
@@ -11,11 +11,18 @@ export class DeviceController {
   constructor(
     @Inject(DeviceService) private readonly devices: DeviceService,
     @Inject(TurnService) private readonly turn: TurnService,
+    @Inject(Pairing) private readonly pairing: Pairing,
   ) {}
 
   @Get('devices')
   list(@Who() who: Principal) {
     return this.devices.list(who.accountId);
+  }
+  /** Lets a device the server does not know sign in from the internet: once, within ten minutes. */
+  @Post('pairing')
+  async pair(@Who() who: Principal) {
+    await this.devices.log(who.accountId, who.device.id, 'pairing.opened', null);
+    return { until: new Date(this.pairing.open(who.accountId)).toISOString() };
   }
   @Post('devices/:id/approve')
   @HttpCode(204)

@@ -222,6 +222,24 @@ function ServerCard({ server }: { server: LocalServer }) {
   );
 }
 
+/** New devices are locked out from the internet until someone opens the door here. */
+function AddDevice() {
+  const [until, setUntil] = useState<Date | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!until) return;
+    const t = setTimeout(() => setUntil(null), until.getTime() - Date.now());
+    return () => clearTimeout(t);
+  }, [until]);
+  return (
+    <div className="card"><h2>Thêm thiết bị</h2>
+      <p className="muted">Trong cùng mạng: mở {APP_NAME} hoặc trang web trên thiết bị mới rồi đăng nhập. Từ internet: bấm nút dưới đây trước.</p>
+      {until ? <p role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
+        : <button onClick={() => { setError(''); client.allowNewDevice().then(setUntil, (e) => setError(errorText(e))); }}>Cho thiết bị mới vào từ internet, 10 phút</button>}
+      {error && <p className="bad" role="alert">{error}</p>}</div>
+  );
+}
+
 function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   return (
     <div className="center">
@@ -354,7 +372,7 @@ function DeviceRow({ d, self, trusted, s, act }: { d: DeviceView; self: boolean;
 }
 
 const EVENTS: Record<string, string> = {
-  'account.created': 'Tạo tài khoản', 'login.failed': 'Nhập sai mật khẩu', 'device.requested': 'Thiết bị xin vào', 'device.approved': 'Duyệt thiết bị',
+  'account.created': 'Tạo tài khoản', 'login.failed': 'Nhập sai mật khẩu', 'device.requested': 'Thiết bị xin vào', 'device.approved': 'Duyệt thiết bị', 'pairing.opened': 'Mở cho thiết bị mới từ internet',
   'codes.renewed': 'Tạo lại mã khôi phục', 'device.revoked': 'Thu hồi thiết bị', 'device.recovered': 'Vào bằng mã khôi phục', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ', 'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 
@@ -402,7 +420,8 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
         <Permissions s={s} /></div>
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
-        {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button><button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button></div>}</div>
+        {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button><button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button></div>}
+        {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
         <Password label="Mật khẩu hiện tại" value={pw.current} onChange={(current) => setPw({ ...pw, current })} />
@@ -457,6 +476,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
           {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài {APP_NAME} lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
         {s.server && <ServerCard server={s.server} />}
         {others.length > 0 && <div className="card"><h2>Điện thoại và trình duyệt</h2>{rows(others)}</div>}
+        <AddDevice />
       </>}
       {tab === 'history' && <History />}
       {tab === 'settings' && <SettingsPage s={s} me={me} onSignOut={onSignOut} />}

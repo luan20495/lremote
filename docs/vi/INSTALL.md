@@ -4,27 +4,7 @@ Thử nhanh trong cùng mạng: xem [SAME-NETWORK-TEST.md](SAME-NETWORK-TEST.md)
 
 ## 1. Đi qua internet mà không thuê máy chủ
 
-Một máy luôn bật (Mac hoặc Windows) làm máy chủ, Cloudflare Tunnel đưa nó ra internet, Cloudflare TURN chuyển hình khi hai máy không nối thẳng được.
-
-**Cần:** một tài khoản Cloudflare, một tên miền đang dùng DNS của Cloudflare. Tunnel miễn phí. TURN miễn phí 1.000 GB đầu mỗi tháng, sau đó 0,05 USD mỗi GB. Ở 10 Mb/s, một giờ điều khiển qua TURN tốn khoảng 4,5 GB.
-
-Các bước dưới đây mình soạn theo tài liệu Cloudflare, **chưa chạy thử** vì cần tài khoản của bạn.
-
-1. Trên máy làm máy chủ, mở LRemote và bấm **Dùng máy này làm máy chủ**. Trong Cài đặt, bật **Mở LRemote khi đăng nhập** và **Không cho máy ngủ**.
-2. Trong Cloudflare, tạo một TURN key ở mục Realtime. Ở LRemote vào **Cài đặt > Cấu hình qua internet**, điền rồi mở lại app:
-
-```
-STUN_URLS=stun:stun.cloudflare.com:3478
-CF_TURN_KEY_ID=...
-CF_TURN_API_TOKEN=...
-```
-
-3. Tạo một Tunnel, cài `cloudflared` theo lệnh Cloudflare đưa ra, thêm ứng dụng công khai trỏ `noidesk.tenmien.vn` về `https://localhost:8787`, và bật **No TLS Verify** ở phần origin vì chứng chỉ trong máy là loại tự ký.
-4. Trên các máy khác, vào **Cài đặt > Máy chủ**: địa chỉ chính là `https://noidesk.tenmien.vn`, địa chỉ dự phòng là địa chỉ nội bộ `https://192.168...:8787`.
-
-Điện thoại và trình duyệt cũng dùng địa chỉ `https://noidesk.tenmien.vn`. Điện thoại không nhận chứng chỉ tự ký, nên ngay cả khi cùng Wi-Fi vẫn phải nhập tên miền này; hình vẫn đi thẳng trong mạng.
-
-Máy chủ này tắt hoặc mất mạng thì các máy khác không mở được phiên mới.
+Xem [INTERNET.md](INTERNET.md): một máy luôn bật làm máy chủ, đi qua Cloudflare Tunnel.
 
 ## 2. Thuê một máy chủ nhỏ
 

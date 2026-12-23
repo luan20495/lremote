@@ -8,6 +8,7 @@ export interface Status {
 }
 export interface LocalServer {
   port: number;
+  tunnel: number | null;
   code: string;
   addresses: string[];
 }

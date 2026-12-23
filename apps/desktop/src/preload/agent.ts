@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('host', {
   input: send('host:input'),
   writeClipboard: send('host:clip-write'),
   state: send('host:state'),
+  pending: send('host:pending'),
   onStop: (fn: () => void) => void ipcRenderer.on('host:stop', () => fn()),
   onClip: (fn: (t: string) => void) => void ipcRenderer.on('host:clip', (_e, t: string) => fn(t)),
   onResume: (fn: () => void) => void ipcRenderer.on('host:resume', () => fn()),

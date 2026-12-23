@@ -65,6 +65,7 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `POST /auth/register` | nothing | `{email, password, nonce, signature, device, signupCode?}` | `AuthResult` with `recoveryCodes`, shown only once |
 | `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending` |
 | `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token |
+| `POST /pairing` | token | `{}` | `{until}`. Lets one unknown device sign in from the internet within ten minutes |
 | `GET /me` | token, pending allowed | | `Me` |
 | `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
 | `POST /auth/password` | token | `{current, next}` | `{ok}` |
@@ -79,7 +80,7 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`.
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`, `pairing_closed` (the server does not take new devices from the internet right now; show the message, it says what to do).
 
 Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code the length in an interface.
 
@@ -170,6 +171,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 
 - v1: first version.
 - v1, 2026-12-24, backward compatible; rebuild against `@noidesk/core` to get it:
+  - `pairing_closed`, `POST /pairing`, `client.allowNewDevice()` and the history kind `pairing.opened`. A server at home that is reached through a tunnel refuses devices it does not know until an approved device opens the door.
   - Reconnecting: a session opened while the link is coming back is no longer resumed before it is opened, a pending retry no longer disturbs a link reopened by hand, and only a refused WebSocket (not an unreachable server) switches to the HTTPS channel.
   - `APP_NAME` holds the name people see.
   - `session.resume`, `payload.kind = 'restart'`, `n` in `offer` and `answer`, and the `hb` beat on `moves`.

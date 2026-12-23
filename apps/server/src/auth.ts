@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Inject, Injectable, Ip, Post, SetMetadata, UseGuards } from '@nestjs/common';
+import { Body, CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Inject, Injectable, Post, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { loginMessage, PROTOCOL_VERSION, tokenMessage, verify, type AuthResult, type Me } from '@noidesk/protocol';
 import type { Request } from 'express';
@@ -6,13 +6,20 @@ import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
 import { Db, type Query } from './db.js';
 import { DeviceService, type DeviceRow } from './devices.js';
-import { fail, RateLimiter, TokenStore } from './limits.js';
+import { fail, Pairing, RateLimiter, TokenStore } from './limits.js';
+import { isOutside, limitKey } from './origin.js';
 import { hash, verifyHash } from './password.js';
 import { email, newPassword, registration, str, uuid } from './validate.js';
 
 export const CONFIG = Symbol('CONFIG');
 export const SECRET = Symbol('SECRET');
 
+/** Where a request came from. */
+interface From {
+  /** Address for limits; an IPv6 /64 counts as one. */
+  ip: string;
+  outside: boolean;
+}
 export interface Principal {
   accountId: string;
   device: DeviceRow;
@@ -58,6 +65,7 @@ export class AuthService {
     @Inject(TokenStore) private readonly tokens: TokenStore,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(DeviceService) private readonly devices: DeviceService,
+    @Inject(Pairing) private readonly pairing: Pairing,
   ) {}
 
   private codeHash(code: string): string {
@@ -80,8 +88,10 @@ export class AuthService {
     return device;
   }
 
-  async register(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+  async register(body: Record<string, unknown>, { ip, outside }: From): Promise<AuthResult> {
     this.limiter.hit(`register:${ip}`, 10 * this.config.ipLimitScale, 3_600_000);
+    // The very first account owns the server, so without an invite code it is created from the local network only.
+    if (outside && !this.config.signupCode) throw signupClosed();
     const mail = email(body['email']);
     const password = newPassword(body['password']);
     const device = await this.proveKey(body, mail);
@@ -95,7 +105,7 @@ export class AuthService {
     await this.db.transaction(async (q) => {
       await q('lock table accounts in exclusive mode');
       if (!this.config.signupCode && (await q('select 1 from accounts limit 1')).length) {
-        throw fail(403, 'signup_closed', 'Máy chủ này không mở đăng ký. Hỏi người quản trị mã mời.');
+        throw signupClosed();
       }
       if ((await q('select 1 from accounts where email = $1', [mail])).length) {
         throw fail(409, 'email_taken', 'Email này đã có tài khoản. Hãy đăng nhập.');
@@ -109,13 +119,17 @@ export class AuthService {
     return this.result(accountId, mail, deviceId, recoveryCodes);
   }
 
-  async login(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+  async login(body: Record<string, unknown>, { ip, outside }: From): Promise<AuthResult> {
     const mail = email(body['email']);
     this.limiter.hit(`login-ip:${ip}`, 30 * this.config.ipLimitScale, 900_000);
-    this.limiter.hit(`login:${mail}`, 10, 900_000);
     const password = str(body['password'], 'Mật khẩu', 200);
     const device = await this.proveKey(body, mail);
     const acc = (await this.db.query('select id, password_hash from accounts where email = $1', [mail]))[0];
+    // Checked before the password and answered the same for unknown emails, so an outsider learns nothing and cannot lock the owner out.
+    if (outside && !(acc && (this.pairing.until(acc['id']) || (await this.known(acc['id'], device.publicKey))))) {
+      throw fail(403, 'pairing_closed', 'Máy chủ đang khoá thiết bị mới từ internet. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.');
+    }
+    this.limiter.hit(`login:${mail}`, 10, 900_000);
     const ok = await verifyHash(acc?.['password_hash'] ?? (await this.dummy), password);
     if (!acc || !ok) {
       if (acc) await event(this.db.query, acc['id'], null, 'login.failed', ip);
@@ -137,13 +151,18 @@ export class AuthService {
       const id = randomUUID();
       await this.devices.insert(q, accountId, id, device, 'pending');
       await event(q, accountId, id, 'device.requested', device.name);
+      this.pairing.close(accountId);
       return id;
     });
     this.devices.changed(accountId);
     return this.result(accountId, mail, deviceId);
   }
 
-  async token(body: Record<string, unknown>, ip: string): Promise<AuthResult> {
+  private async known(accountId: string, publicKey: string): Promise<boolean> {
+    return !!(await this.db.query("select 1 from devices where account_id = $1 and public_key = $2 and status <> 'revoked'", [accountId, publicKey])).length;
+  }
+
+  async token(body: Record<string, unknown>, { ip }: From): Promise<AuthResult> {
     this.limiter.hit(`token:${ip}`, 300 * this.config.ipLimitScale, 900_000);
     const deviceId = uuid(body['deviceId'], 'deviceId');
     const nonce = str(body['nonce'], 'nonce', 100);
@@ -216,6 +235,8 @@ export class AuthService {
   }
 }
 
+const signupClosed = () => fail(403, 'signup_closed', 'Máy chủ này không mở đăng ký. Hỏi người quản trị mã mời.');
+
 const recoveryCode = () => {
   const abc = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
   const part = () => Array.from({ length: 4 }, () => abc[randomInt(abc.length)]).join('');
@@ -238,26 +259,30 @@ export class AuthController {
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
+  private from(q: Request): From {
+    return { ip: limitKey(q.ip), outside: isOutside(q, this.config.trustProxy) };
+  }
+
   @Get('health')
   health() {
     return { name: 'noidesk', protocol: PROTOCOL_VERSION };
   }
   @Post('auth/nonce')
-  nonce(@Ip() ip: string) {
-    this.limiter.hit(`nonce:${ip}`, 600 * this.config.ipLimitScale, 900_000);
+  nonce(@Req() q: Request) {
+    this.limiter.hit(`nonce:${this.from(q).ip}`, 600 * this.config.ipLimitScale, 900_000);
     return { nonce: this.tokens.issueNonce() };
   }
   @Post('auth/register')
-  register(@Body() b: unknown, @Ip() ip: string) {
-    return this.auth.register(obj(b), ip);
+  register(@Body() b: unknown, @Req() q: Request) {
+    return this.auth.register(obj(b), this.from(q));
   }
   @Post('auth/login')
-  login(@Body() b: unknown, @Ip() ip: string) {
-    return this.auth.login(obj(b), ip);
+  login(@Body() b: unknown, @Req() q: Request) {
+    return this.auth.login(obj(b), this.from(q));
   }
   @Post('auth/token')
-  token(@Body() b: unknown, @Ip() ip: string) {
-    return this.auth.token(obj(b), ip);
+  token(@Body() b: unknown, @Req() q: Request) {
+    return this.auth.token(obj(b), this.from(q));
   }
   @Get('me')
   @AllowPending()

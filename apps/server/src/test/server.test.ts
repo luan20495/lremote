@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
+import { isOutside, isPrivate, limitKey, upgradeAddress } from '../origin.js';
 
 /** TEST_DATABASE_URL: run the same tests against a real PostgreSQL. */
 const DATABASE_URL = process.env['TEST_DATABASE_URL'] ?? '';
@@ -495,4 +496,68 @@ test('the message link refuses foreign websites and old versions', async () => {
   const s2 = new ws.WebSocket(`${server.url.replace('http', 'ws')}/ws`);
   s2.on('open', () => s2.send(JSON.stringify({ t: 'auth', token: 'x', role: 'ui', v: 999 })));
   assert.equal(await new Promise((ok) => s2.on('close', (c) => ok(c))), 4010);
+});
+
+test('addresses: private ranges, forwarded requests, one IPv6 network counts once', () => {
+  for (const ip of ['127.0.0.1', '::ffff:192.168.1.5', '10.0.0.4', '172.20.1.1', '::1', 'fe80::1', 'fd00::2']) assert.ok(isPrivate(ip), ip);
+  for (const ip of ['8.8.8.8', '172.32.0.1', '100.64.0.9', '2606:4700::1', '', undefined]) assert.ok(!isPrivate(ip), String(ip));
+  const req = (remoteAddress: string, headers = {}) => ({ headers, socket: { remoteAddress } }) as never;
+  assert.equal(isOutside(req('192.168.1.5'), false), false);
+  assert.equal(isOutside(req('127.0.0.1', { 'x-forwarded-for': '192.168.1.5' }), false), true);
+  assert.equal(isOutside(req('8.8.8.8'), false), true);
+  assert.equal(limitKey('2001:db8:0:1::5'), limitKey('2001:db8:0:1:ffff:1:2:3'));
+  assert.notEqual(limitKey('2001:db8:0:1::5'), limitKey('2001:db8:0:2::5'));
+  assert.equal(limitKey('::ffff:1.2.3.4'), '1.2.3.4');
+  // The tunnel appends the real address last; whatever the visitor claimed stands before it.
+  assert.equal(upgradeAddress(req('127.0.0.1', { 'x-forwarded-for': '1.1.1.1, 9.9.9.9' }), false), '9.9.9.9');
+  assert.equal(upgradeAddress(req('192.168.1.5', { 'x-forwarded-for': '1.1.1.1' }), false), '192.168.1.5');
+});
+
+test('a home server reached through a tunnel', async (t) => {
+  const home = await start({ ...loadConfig({ PORT: '0', TUNNEL_PORT: '0' }), tunnelPort: 0, dataDir: ':memory:', ipLimitScale: 100 });
+  const made: NoiDeskClient[] = [];
+  t.after(async () => {
+    for (const c of made) c.disconnect();
+    await home.close();
+  });
+  const outside = `http://127.0.0.1:${home.tunnelPort}`;
+  const reg = (serverUrl: string, extra = {}) => ({ serverUrl, email: mail('home'), password: PASS, name: 'Home PC', platform: 'windows' as const, canHost: true, ...extra });
+  const fresh = (store = new MemoryStore()) => {
+    const c = new NoiDeskClient({ store });
+    made.push(c);
+    return Object.assign(c, { store });
+  };
+
+  await assert.rejects(fresh().register(reg(outside)), code('signup_closed'), 'a stranger cannot claim a new server');
+  const pc = fresh();
+  await pc.register(reg(home.url));
+
+  // Same answer whether the password is right, wrong, or the account does not exist, however often it is tried.
+  for (let i = 0; i < 15; i++) await assert.rejects(fresh().login(reg(outside, { password: `guess number ${i}` })), code('pairing_closed'));
+  await assert.rejects(fresh().login(reg(outside)), code('pairing_closed'));
+  await assert.rejects(fresh().login(reg(outside, { email: mail('nobody') })), code('pairing_closed'));
+  // The guesses above did not lock out the local network.
+  const tablet = fresh();
+  await tablet.login(reg(home.url, { name: 'Tablet', platform: 'ios' }));
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!);
+
+  // An approved device away from home keeps working and can sign in again with its own key.
+  await tablet.setServer(outside, 'main');
+  await tablet.restore();
+  tablet.connect();
+  await until(() => tablet.link === 'online', 'online through the tunnel');
+
+  // Opening the door lets in exactly one new device, which still waits for approval.
+  assert.ok((await tablet.allowNewDevice()).getTime() > Date.now() + 9 * 60_000);
+  await assert.rejects(fresh().login(reg(outside, { password: 'still a wrong one' })), code('bad_credentials'));
+  assert.equal((await fresh().login(reg(outside, { name: 'Phone', platform: 'ios' }))).device.status, 'pending');
+  await assert.rejects(fresh().login(reg(outside, { name: 'Another', platform: 'ios' })), code('pairing_closed'));
+  assert.ok((await pc.history()).some((h) => h.kind === 'pairing.opened'));
+});
+
+test('a pending device cannot open the door for others', async () => {
+  await make().register(p(mail('door')));
+  const b = make();
+  await b.login(p(mail('door'), { name: 'Phone', platform: 'ios' }));
+  await assert.rejects(b.allowNewDevice(), code('device_pending'));
 });

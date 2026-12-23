@@ -170,6 +170,17 @@ try {
       await shot(ui, '03a-server-code');
       await ui.getByRole('button', { name: 'Giống hệt, tin máy chủ này' }).click();
     }
+    // On a machine whose own address is not private, the server takes B for an outsider: open the door on A first.
+    const locked = ui.getByText('đang khoá thiết bị mới từ internet');
+    await ui.getByText('Chờ duyệt thiết bị này').or(locked).waitFor();
+    if (await locked.count()) {
+      await shot(ui, '03c-locked-out');
+      await A.ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' }).click();
+      await A.ui.getByText('Một thiết bị mới đăng nhập được tới').waitFor();
+      await shot(A.ui, '03d-door-open');
+      console.log('      locked out, then let in from A');
+      await ui.getByRole('button', { name: 'Đăng nhập' }).click();
+    }
     await ui.getByText('Chờ duyệt thiết bị này').waitFor();
     const code = await until('code on B', async () => (await ui.locator('b.code').textContent()) || null);
     const seen = await until('code on A', async () => (await A.ui.locator('.card.warn b.code').textContent({ timeout: 500 })) || null);
@@ -318,6 +329,15 @@ try {
     await remote.evaluate(() => session.end());
     await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
     return `connected in ${ms} ms`;
+  });
+
+  if (LOCAL) await step('the server process dies: the app starts it again and B reconnects by itself', async () => {
+    const pid = () => A.app.evaluate(({ app }) => app.getAppMetrics().find((m) => m.serviceName === 'LRemote Server' || m.name === 'LRemote Server')?.pid ?? null);
+    const before = await until('server process', pid);
+    process.kill(before, 'SIGKILL');
+    await until('a new process', async () => { const now = await pid(); return now && now !== before; });
+    await until('B is back', () => B.ui.getByText('Đã nối máy chủ').isVisible(), 40_000);
+    await until('B sees A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
   });
 
   await step('B alone connects directly, then is revoked mid-session', async () => {

@@ -1,5 +1,5 @@
 import { APP_NAME, type InputEvent } from '@noidesk/core';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -135,7 +135,7 @@ function updateTray(): void {
 /** Nobody can connect to a sleeping machine, so the person can choose to keep it awake. */
 let awake: number | null = null;
 function applyAwake(): void {
-  const want = settings().hosting && settings().keepAwake;
+  const want = (settings().hosting || settings().runServer) && settings().keepAwake;
   if (want && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
   else if (!want && awake !== null) {
     powerSaveBlocker.stop(awake);
@@ -259,6 +259,11 @@ handle(fromAgent, 'host:end', () => host.end());
 handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
+listen(fromAgent, 'host:pending', (name: unknown) => {
+  const n = new Notification({ title: 'Thiết bị mới xin vào', body: `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.` });
+  n.on('click', showUi);
+  n.show();
+});
 listen(fromAgent, 'host:input', (e: InputEvent[]) => host.input(e));
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
 listen(fromAgent, 'host:state', (s: typeof agentState) => {

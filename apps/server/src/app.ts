@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
@@ -16,7 +17,8 @@ import { Db, openDb } from './db.js';
 import { DeviceController } from './devices.controller.js';
 import { DeviceService } from './devices.js';
 import { Gateway } from './gateway.js';
-import { RateLimiter, TokenStore } from './limits.js';
+import { Pairing, RateLimiter, TokenStore } from './limits.js';
+import { isOutside, markOutside } from './origin.js';
 import { Presence } from './presence.js';
 import { TurnService } from './turn.js';
 
@@ -24,6 +26,8 @@ export interface Running {
   url: string;
   port: number;
   fingerprint: string | null;
+  /** Where a tunnel client on this machine should point; null if not asked for or the port is taken. */
+  tunnelPort: number | null;
   /** Things only a person at the server machine may do. */
   emails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<void>;
@@ -63,6 +67,22 @@ async function selfSigned(config: Config): Promise<{ key: string; cert: string }
   return out;
 }
 
+/** Loopback only. A taken port is not worth losing the whole server for. */
+function tunnelListener(handler: (req: Request, res: Response) => void, port: number, gateway: Gateway): Promise<Server | null> {
+  const server = createServer((req, res) => {
+    markOutside(req);
+    handler(req as Request, res as Response);
+  });
+  gateway.listen(server);
+  return new Promise((resolve) => {
+    server.once('error', (e: Error) => {
+      console.error('tunnel port:', e.message);
+      resolve(null);
+    });
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
 export async function start(config: Config): Promise<Running> {
   const db = await openDb(config.databaseUrl, config.dataDir);
   const secret = config.dataDir === ':memory:' ? 'test-secret' : serverSecret(config.dataDir);
@@ -72,7 +92,7 @@ export async function start(config: Config): Promise<Running> {
     controllers: [AuthController, ChannelController, DeviceController],
     providers: [
       { provide: Db, useValue: db }, { provide: CONFIG, useValue: config }, { provide: SECRET, useValue: secret },
-      Presence, TokenStore, RateLimiter, DeviceService, AuthService, AuthGuard, TurnService, Gateway,
+      Presence, TokenStore, RateLimiter, Pairing, DeviceService, AuthService, AuthGuard, TurnService, Gateway,
     ],
   })
   class AppModule {}
@@ -83,14 +103,14 @@ export async function start(config: Config): Promise<Running> {
   // A tunnel or Caddy on the same machine supplies the real IP in X-Forwarded-For; outsiders' own claims are not trusted.
   app.set('trust proxy', config.trustProxy ? 1 : 'loopback');
   app.disable('x-powered-by');
-  app.use((_q: Request, r: Response, next: NextFunction) => {
+  app.use((q: Request, r: Response, next: NextFunction) => {
     r.setHeader('X-Content-Type-Options', 'nosniff');
     r.setHeader('X-Frame-Options', 'DENY');
     r.setHeader('Referrer-Policy', 'no-referrer');
     r.setHeader('Content-Security-Policy',
       "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     // Not with a self-signed certificate: HSTS would stop browsers from letting people past the warning.
-    if (config.trustProxy && !config.tls) r.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    if ((config.trustProxy && !config.tls) || isOutside(q, config.trustProxy)) r.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
   // There are no cookies, so CORS only has to open for the desktop app and the addresses configured in advance.
@@ -108,16 +128,26 @@ export async function start(config: Config): Promise<Running> {
       q.method === 'GET' && !q.path.startsWith('/api') && q.accepts('html') ? r.sendFile(join(dir, 'index.html')) : next());
   }
   const gateway = app.get(Gateway);
-  gateway.attach(app.getHttpServer());
+  gateway.start();
+  gateway.listen(app.getHttpServer());
   await app.listen(config.port, config.host);
+  const tunnel = config.tunnelPort === null ? null : await tunnelListener(app.getHttpAdapter().getInstance(), config.tunnelPort, gateway);
+  const devices = app.get(DeviceService);
+  const prune = () => void devices.prune().catch((e: Error) => console.error('prune:', e.message));
+  prune();
+  const daily = setInterval(prune, 86_400_000).unref();
   const port = (app.getHttpServer().address() as { port: number }).port;
   return {
     port,
     url: `${tls ? 'https' : 'http'}://localhost:${port}`,
+    tunnelPort: tunnel ? (tunnel.address() as { port: number }).port : null,
     fingerprint: tls ? new X509Certificate(tls.cert).fingerprint256 : null,
     emails: () => app.get(AuthService).emails(),
     resetPassword: (email, next) => app.get(AuthService).resetPassword(email, next),
     close: async () => {
+      clearInterval(daily);
+      tunnel?.close();
+      tunnel?.closeAllConnections();
       gateway.close();
       await app.close();
       await db.close();

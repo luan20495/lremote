@@ -10,9 +10,14 @@ export interface LocalServer {
   fingerprint: string;
   code: string;
   addresses: string[];
+  /** Port for a tunnel client on this machine, or null if something else holds it. */
+  tunnel: number | null;
 }
 
 let proc: UtilityProcess | null = null;
+let stopping = false;
+/** Waits longer after each failure in a row, up to a minute. */
+let failures = 0;
 let running: LocalServer | null = null;
 export const localServer = () => running;
 
@@ -24,7 +29,7 @@ export function serverConfigFile(): string {
   if (!existsSync(file)) {
     mkdirSync(app.getPath('userData'), { recursive: true });
     writeFileSync(file, `# Cấu hình máy chủ ${APP_NAME} trên máy này. Bỏ dấu # ở đầu dòng để dùng, rồi mở lại app.
-# Để đi qua internet cần STUN, và TURN khi hai mạng không nối thẳng được. Xem INSTALL.md.
+# Đi qua internet: STUN giúp hai máy nối thẳng, TURN chuyển hình khi không nối thẳng được. Xem INTERNET.md.
 # STUN_URLS=stun:stun.cloudflare.com:3478
 # CF_TURN_KEY_ID=
 # CF_TURN_API_TOKEN=
@@ -51,16 +56,18 @@ function serverConfig(): Record<string, string> {
 /** Runs the server inside the app, for the local network only. Its data lives in the app's folder. */
 export function startLocalServer(changed: () => void): Promise<LocalServer> {
   if (running) return Promise.resolve(running);
+  stopping = false;
   return new Promise((resolve, reject) => {
     const web = join(DIST, 'web');
     const p = (proc = utilityProcess.fork(join(DIST, 'server.mjs'), [], {
       serviceName: `${APP_NAME} Server`, stdio: 'pipe',
-      env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['NOIDESK_LOCAL_PORT'] ?? '8787', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
+      env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['NOIDESK_LOCAL_PORT'] ?? '8787', TUNNEL_PORT: process.env['NOIDESK_TUNNEL_PORT'] ?? '8788', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
     }));
     p.stderr?.on('data', (d: Buffer) => console.error('server:', d.toString().trim()));
     p.once('message', (m: { ok: boolean; error?: string } & LocalServer) => {
       if (!m.ok) return reject(new Error(m.error));
-      running = { port: m.port, fingerprint: m.fingerprint, code: m.code, addresses: m.addresses };
+      setTimeout(() => proc === p && (failures = 0), 60_000);
+      running = { port: m.port, fingerprint: m.fingerprint, code: m.code, addresses: m.addresses, tunnel: m.tunnel };
       // The server belongs to this very app, so pin its certificate straight away.
       saveSettings({ runServer: true, pins: { ...settings().pins, [`localhost:${m.port}`]: m.fingerprint } });
       changed();
@@ -68,14 +75,20 @@ export function startLocalServer(changed: () => void): Promise<LocalServer> {
     });
     p.once('exit', (code) => {
       if (proc === p) proc = null;
+      const wasUp = !!running;
       running = null;
       changed();
+      // Other machines depend on this server, so bring it back if it dies. A first start that fails is reported instead.
+      if (!stopping && (wasUp || failures)) {
+        setTimeout(() => !stopping && !proc && settings().runServer && void startLocalServer(changed).catch((e: Error) => console.error(e.message)), Math.min(60_000, 1000 * 2 ** failures++));
+      }
       reject(new Error(`Máy chủ đã dừng (mã ${code}).`));
     });
   });
 }
 
 export function stopLocalServer(): void {
+  stopping = true;
   saveSettings({ runServer: false });
   proc?.postMessage({ do: 'stop' });
 }

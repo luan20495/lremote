@@ -24,6 +24,29 @@ export class RateLimiter {
   }
 }
 
+/**
+ * When a home server can be reached from the internet, a device it does not know may only sign in while an approved
+ * device has opened this window. Strangers therefore cannot try passwords at all.
+ */
+@Injectable()
+export class Pairing {
+  static readonly MS = 10 * 60_000;
+  private readonly windows = new Map<string, number>();
+
+  open(accountId: string): number {
+    const until = Date.now() + Pairing.MS;
+    this.windows.set(accountId, until);
+    return until;
+  }
+  until(accountId: string): number | null {
+    const t = this.windows.get(accountId);
+    return t && t > Date.now() ? t : null;
+  }
+  close(accountId: string): void {
+    this.windows.delete(accountId);
+  }
+}
+
 export interface TokenInfo {
   accountId: string;
   deviceId: string;
