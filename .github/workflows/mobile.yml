@@ -7,7 +7,7 @@ on:
       ios: { type: boolean, default: true, description: Dựng iOS }
 permissions:
   contents: read
-concurrency: { group: mobile, cancel-in-progress: false }
+concurrency: { group: 'mobile-${{ inputs.android }}-${{ inputs.ios }}', cancel-in-progress: false }
 env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
@@ -48,6 +48,7 @@ jobs:
           img='system-images;android-36;google_apis;x86_64'
           (yes || true) | sdkmanager --install emulator platform-tools "$img" > /dev/null
           echo no | avdmanager create avd -n thu -k "$img" -d pixel_7
+          sed -i '/disk.dataPartition.size/d' "$ANDROID_AVD_HOME/thu.avd/config.ini"; echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/thu.avd/config.ini"
           emulator -avd thu -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > shots/emu.log 2>&1 &
           emu=$!
           for i in $(seq 100); do
