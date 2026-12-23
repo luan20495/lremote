@@ -30,7 +30,9 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
   process.env.DISPLAY = `:${display}`;
   await new Promise((r) => setTimeout(r, 800));
 }
-const server = await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
+const server = await start({ ...loadConfig({ PORT: '0', TUNNEL_PORT: '0' }), tunnelPort: 0, dataDir: ':memory:', ipLimitScale: 100 });
+/** The same server as seen through a tunnel, from the internet. */
+const outside = `http://127.0.0.1:${server.tunnelPort}`;
 const apps = [];
 const launch = async (entry, ...args) => {
   const a = await _electron.launch({ executablePath: electronPath, args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), entry, ...args] });
@@ -135,6 +137,10 @@ try {
     await page.getByLabel('Máy chủ').fill('http://192.168.1.5:8787');
     await press('Đăng nhập');
     await page.getByText('Chỉ dùng https').waitFor({ timeout: 5000 });
+    await page.getByLabel('Máy chủ').fill(outside);
+    await press('Đăng nhập');
+    await page.getByText('đang khoá thiết bị mới từ internet').waitFor({ timeout: 5000 });
+    await shot('01c-pairing-closed');
     await page.getByLabel('Máy chủ').fill(server.url);
   });
   await step('signing in shows the approval code, matching the one on the computer', async () => {
@@ -388,6 +394,26 @@ try {
     await press('Duyệt');
     await until('approved', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));
     await page.getByText('Laptop mới').waitFor({ timeout: 4000 });
+  });
+  await step('lets in one new device from the internet, then hides behind its approval card', async () => {
+    const login = () => sim.evaluate(async (serverUrl) => {
+      const C = window.sim.client.constructor;
+      const mem = { v: null, load: async () => mem.v, save: async (x) => void (mem.v = x), clear: async () => void (mem.v = null) };
+      try {
+        await new C({ store: mem }).login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Máy ở xa', platform: 'windows', canHost: true });
+        return 'ok';
+      } catch (e) { return e.code; }
+    }, outside);
+    assert.equal(await login(), 'pairing_closed');
+    await press('Thêm thiết bị');
+    await press('Cho thiết bị mới vào từ internet, 10 phút');
+    await page.getByText(/đăng nhập được tới \d\d:\d\d/).waitFor({ timeout: 4000 });
+    await shot('17-add-device');
+    assert.equal(await login(), 'ok');
+    await page.getByText('Máy ở xa xin vào tài khoản').waitFor({ timeout: 5000 });
+    assert.equal(await page.getByRole('dialog').count(), 0, 'the sheet must not cover the approval card');
+    await press('Từ chối');
+    assert.equal(await login(), 'pairing_closed', 'the door closes after one device');
   });
   await step('a revoked device returns to the sign-in screen', async () => {
     await sim.evaluate(async () => { const c = window.sim.client; await c.revoke((await c.devices()).find((d) => !d.canHost && d.status === 'approved').id); });

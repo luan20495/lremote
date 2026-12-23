@@ -3,7 +3,7 @@ import type { DeviceView, LinkState, Me, NoiDeskClient } from '@noidesk/core';
 import { ago, Button, Code, deviceIcon, errorText, Icon, PLATFORM, Sheet } from '../ui.tsx';
 
 interface Props { client: NoiDeskClient; me: Me; onOpen: (d: DeviceView) => void; onSignOut: () => Promise<void> }
-type Open = { kind: 'device'; id: string } | { kind: 'account' } | null;
+type Open = { kind: 'device'; id: string } | { kind: 'account' } | { kind: 'add' } | null;
 
 export function Devices({ client, me, onOpen, onSignOut }: Props) {
   const [list, setList] = useState<DeviceView[] | null>(null);
@@ -43,6 +43,10 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
   const rest = others.filter((d) => d.status === 'approved' && !d.canHost);
   const picked = open?.kind === 'device' ? others.find((d) => d.id === open.id) : undefined;
   const show = (id: string) => setOpen({ kind: 'device', id });
+  // The device the person was waiting for has arrived: get out of the way of its approval card.
+  useEffect(() => {
+    if (waiting.length) setOpen((o) => (o?.kind === 'add' ? null : o));
+  }, [waiting.length]);
 
   return (
     <main class="devices">
@@ -99,6 +103,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
           ))}</ul>
         </section>
       )}
+      {list && <Button kind="plain" onClick={() => setOpen({ kind: 'add' })}>Thêm thiết bị</Button>}
 
       {picked && (
         <Sheet title={picked.name} onClose={() => setOpen(null)}>
@@ -117,6 +122,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
         </Sheet>
       )}
       {open?.kind === 'account' && <Account client={client} me={me} onClose={() => setOpen(null)} onSignOut={onSignOut} />}
+      {open?.kind === 'add' && <AddDevice client={client} onClose={() => setOpen(null)} />}
     </main>
   );
 }
@@ -132,6 +138,33 @@ function Approve({ client, device, onError }: { client: NoiDeskClient; device: D
       <Button busy={busy} onClick={() => run(() => client.approve(device))}>Duyệt</Button>
       <Button kind="plain" busy={busy} onClick={() => run(() => client.revoke(device.id))}>Từ chối</Button>
     </div>
+  );
+}
+
+/** A server at home refuses unknown devices from the internet until an approved device opens the door here. */
+function AddDevice({ client, onClose }: { client: NoiDeskClient; onClose: () => void }) {
+  const [until, setUntil] = useState<Date | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!until) return;
+    const t = setTimeout(() => setUntil(null), until.getTime() - Date.now());
+    return () => clearTimeout(t);
+  }, [until]);
+  const allow = () => {
+    setBusy(true);
+    setError('');
+    client.allowNewDevice().then(setUntil, (e: unknown) => setError(errorText(e))).finally(() => setBusy(false));
+  };
+  return (
+    <Sheet title="Thêm thiết bị" onClose={onClose}>
+      <p>Thiết bị mới ở cùng mạng với máy chủ thì chỉ cần mở LRemote hoặc trang web rồi đăng nhập.</p>
+      <p>Thiết bị mới ở nơi khác thì bấm nút dưới đây trước, rồi đăng nhập trên thiết bị đó trong 10 phút.</p>
+      {until
+        ? <p class="note" role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
+        : <Button busy={busy} onClick={allow}>Cho thiết bị mới vào từ internet, 10 phút</Button>}
+      {error && <p class="error" role="alert">{error}</p>}
+    </Sheet>
   );
 }
 
