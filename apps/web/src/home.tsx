@@ -1,8 +1,8 @@
-import { deviceCode, type DeviceView, type HistoryItem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
 import { useCallback, useEffect, useState } from 'react';
 import { Brand } from './App.js';
 import { errorText, platformText, timeText } from './env.js';
-import { Code, Dialog, onSubmit, Problem, useAction } from './ui.js';
+import { Code, Dialog, LinkNote, onSubmit, PasswordField, Problem, useAction } from './ui.js';
 
 interface Row extends DeviceView {
   code: string;
@@ -62,7 +62,7 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
         <button className="link" onClick={() => setOpen({ kind: 'signout' })}>Đăng xuất</button>
       </header>
       <main className="wide">
-        {link !== 'online' && rows && <p className="notice" role="status">Đang nối lại máy chủ… Trạng thái bên dưới có thể đã cũ.</p>}
+        {link !== 'online' && rows && <p className="notice" role="status"><LinkNote text="Đang nối lại máy chủ… Trạng thái bên dưới có thể đã cũ." /></p>}
         {problem && <div className="problem" role="alert">{problem} <button className="link" onClick={() => void reload()}>Thử lại</button></div>}
 
         {pending.length > 0 && (
@@ -80,7 +80,7 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
         <section aria-labelledby="h-computers">
           <h1 id="h-computers">Máy tính</h1>
           {!rows && !problem && <p className="quiet" role="status">Đang tải danh sách…</p>}
-          {rows && !computers.length && <p className="empty">Chưa có máy nào để điều khiển. Cài NoiDesk trên Mac hoặc Windows, đăng nhập {me.email}, rồi duyệt máy đó tại đây.</p>}
+          {rows && !computers.length && <p className="empty">Chưa có máy nào để điều khiển. Cài {APP_NAME} trên Mac hoặc Windows, đăng nhập {me.email}, rồi duyệt máy đó tại đây.</p>}
           <ul>{computers.map((d) => (
             <li key={d.id} className="computer">
               <span className={`dot ${d.hosting ? 'on' : ''}`} aria-hidden="true" />
@@ -136,7 +136,7 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
   );
 }
 
-/** Mọi thiết bị vào được nhờ chữ ký của `id`, kể cả gián tiếp. */
+/** Every device admitted by a signature from `id`, directly or indirectly. */
 function approvedUnder(id: string, rows: Row[]): Row[] {
   const out: Row[] = [];
   const queue = [id];
@@ -156,7 +156,7 @@ function Approve({ client, device, onClose, onDone }: DeviceDialog) {
   const { busy, error, run } = useAction();
   return (
     <Dialog title={`Duyệt “${device.name}”?`} onClose={onClose}>
-      <p>Chỉ duyệt khi thiết bị kia đang hiện đúng mã này. Sau khi duyệt, nó xem và điều khiển được các máy tính của bạn.</p>
+      <p>Chỉ duyệt khi thiết bị kia đang hiện đúng mã này. Duyệt xong, nó xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.</p>
       <Code>{device.code}</Code>
       <Problem text={error} />
       <div className="buttons">
@@ -172,7 +172,7 @@ function Trust({ client, device, onClose, onDone }: DeviceDialog) {
   const { busy, error, run } = useAction();
   return (
     <Dialog title={`Xác minh “${device.name}”`} onClose={onClose}>
-      <p>Thiết bị này không có chữ ký duyệt mà trình duyệt kiểm tra được, thường do nó vào bằng mã khôi phục. Mở NoiDesk trên thiết bị đó và so mã của nó với mã này.</p>
+      <p>Thiết bị này không có chữ ký duyệt mà trình duyệt kiểm tra được, thường do nó vào bằng mã khôi phục. Mở {APP_NAME} trên thiết bị đó và so mã của nó với mã này.</p>
       <Code>{device.code}</Code>
       <Problem text={error} />
       <div className="buttons">
@@ -198,7 +198,7 @@ function Rename({ client, device, onClose, onDone }: DeviceDialog) {
 }
 
 function Revoke({ client, device, children, onClose, onDone }: DeviceDialog & { children: Row[] }) {
-  // Thu hồi cả nhóm có thể trúng chính trình duyệt này, nên không chọn sẵn.
+  // Revoking the whole group may include this browser, so it is not preselected.
   const [cascade, setCascade] = useState(false);
   const { busy, error, run } = useAction();
   return (
@@ -222,7 +222,7 @@ function Revoke({ client, device, children, onClose, onDone }: DeviceDialog & { 
 
 const KINDS: Record<string, string> = {
   'account.created': 'Tạo tài khoản', 'login.failed': 'Đăng nhập sai mật khẩu', 'device.requested': 'Xin vào tài khoản', 'device.recovered': 'Vào bằng mã khôi phục',
-  'device.approved': 'Duyệt thiết bị', 'device.revoked': 'Thu hồi thiết bị', 'password.changed': 'Đổi mật khẩu',
+  'device.approved': 'Duyệt thiết bị', 'device.revoked': 'Thu hồi thiết bị', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ',
   'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 
@@ -250,9 +250,14 @@ function Password({ client, onClose }: { client: NoiDeskClient; onClose: () => v
   if (ok) return <Dialog title="Đã đổi mật khẩu" onClose={onClose}><p>Các thiết bị đã duyệt vẫn dùng bình thường.</p><div className="buttons"><button className="primary" onClick={onClose}>Đóng</button></div></Dialog>;
   return (
     <Dialog title="Đổi mật khẩu" onClose={onClose}>
-      <form onSubmit={onSubmit(() => void run(async () => { await client.changePassword(current, next); setOk(true); }))}>
-        <label>Mật khẩu hiện tại<input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
-        <label>Mật khẩu mới<input type="password" autoComplete="new-password" required minLength={12} maxLength={200} value={next} onChange={(e) => setNext(e.target.value)} /><small>Ít nhất 12 ký tự.</small></label>
+      <form onSubmit={onSubmit(() => void run(async () => {
+        const weak = passwordProblem(next);
+        if (weak) throw new ApiError(0, 'weak_password', weak);
+        await client.changePassword(current, next);
+        setOk(true);
+      }))}>
+        <PasswordField label="Mật khẩu hiện tại" value={current} onChange={setCurrent} />
+        <PasswordField label="Mật khẩu mới" value={next} onChange={setNext} fresh hint={`Ít nhất ${PASSWORD_MIN} ký tự.`} />
         <Problem text={error} />
         <div className="buttons"><button type="button" onClick={onClose}>Huỷ</button><button className="primary" disabled={busy}>Đổi mật khẩu</button></div>
       </form>

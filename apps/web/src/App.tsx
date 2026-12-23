@@ -1,4 +1,4 @@
-import { ApiError, IndexedDbStore, NoiDeskClient, type DeviceView, type LinkState, type Me } from '@noidesk/core';
+import { APP_NAME, ApiError, IndexedDbStore, NoiDeskClient, type DeviceView, type LinkState, type Me } from '@noidesk/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PendingScreen, RecoveryCodes, SignIn } from './auth.js';
 import { Home } from './home.js';
@@ -32,7 +32,7 @@ export function App() {
       if (m) enter(m);
       else setPhase('out');
     } catch (e) {
-      // Bị thu hồi thì sự kiện signedOut đã đưa về màn hình đăng nhập. Lỗi mạng thì giữ khoá và cho thử lại.
+      // If revoked, the signedOut event has already led to the sign-in screen. On a network error, keep the key and offer a retry.
       if (e instanceof ApiError && e.code === 'revoked') return;
       setNotice(errorText(e));
       setPhase('failed');
@@ -84,4 +84,4 @@ export function App() {
   return <Home client={client} me={me} link={link} onConnect={setTarget} onSignOut={signOut} />;
 }
 
-export const Brand = () => <p className="brand"><img src="/icon.svg" alt="" width="28" height="28" />NoiDesk</p>;
+export const Brand = () => <p className="brand"><img src="/icon.svg" alt={APP_NAME} width="64" height="64" /></p>;

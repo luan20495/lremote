@@ -2,9 +2,9 @@ import type { ViewerSession } from '@noidesk/core';
 import { viewerIsMac } from './env.js';
 
 /**
- * Ctrl+V (Cmd+V trên Mac): đưa clipboard của máy này sang trước rồi mới bấm dán ở máy kia.
- * Dùng sự kiện `paste` của trình duyệt nên không phải xin quyền đọc clipboard. Gắn ở phần tử cha,
- * pha capture, để chạy trước attachKeyboardMouse. Trả về hàm gỡ.
+ * Ctrl+V (Cmd+V on Mac): send the local clipboard first, then press paste on the host.
+ * Uses the browser's `paste` event, so no clipboard-read permission is needed. Attached to the parent
+ * in the capture phase, so it runs before attachKeyboardMouse. Returns a detach function.
  */
 export function attachPaste(parent: HTMLElement, session: ViewerSession, enabled: () => boolean): () => void {
   const abort = new AbortController();
@@ -14,7 +14,7 @@ export function attachPaste(parent: HTMLElement, session: ViewerSession, enabled
   let swallowed = false;
 
   const press = () => {
-    // Người dùng có thể đã thả Ctrl trong lúc chờ clipboard sang tới nơi.
+    // The user may have released Ctrl while the clipboard was in transit.
     const again = modifier === null ? (viewerIsMac ? 'MetaLeft' : 'ControlLeft') : null;
     if (again) session.key(again, true);
     session.key('KeyV', true);
@@ -27,9 +27,9 @@ export function attachPaste(parent: HTMLElement, session: ViewerSession, enabled
     const chord = viewerIsMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (e.code !== 'KeyV' || !chord || e.altKey || e.shiftKey || !enabled()) return;
     swallowed = true;
-    e.stopPropagation(); // Không preventDefault, để trình duyệt còn phát sự kiện paste.
+    e.stopPropagation(); // No preventDefault, so the browser still fires the paste event.
     if (e.repeat || waiting) return;
-    // Trình duyệt không phát paste (clipboard trống) thì vẫn bấm dán ở máy kia.
+    // If the browser fires no paste event (empty clipboard), still press paste on the host.
     waiting = setTimeout(() => {
       waiting = null;
       press();
@@ -37,7 +37,7 @@ export function attachPaste(parent: HTMLElement, session: ViewerSession, enabled
   }, opts);
   parent.addEventListener('keyup', (e) => {
     if (e.code === modifier) modifier = null;
-    // Lần nhấn V đã bị giữ lại thì lần nhả cũng vậy; press() gửi đủ cả hai.
+    // The V keydown was withheld, so withhold its keyup too; press() sends both.
     if (e.code === 'KeyV' && swallowed) {
       swallowed = false;
       e.preventDefault();
@@ -54,7 +54,7 @@ export function attachPaste(parent: HTMLElement, session: ViewerSession, enabled
     clearTimeout(waiting);
     const text = e.clipboardData?.getData('text/plain') ?? '';
     if (text) session.sendClipboard(text);
-    // Hai kênh dữ liệu khác nhau, nên chừa thời gian cho máy kia ghi clipboard xong.
+    // These are two separate data channels, so give the host time to write its clipboard.
     waiting = setTimeout(() => {
       waiting = null;
       press();

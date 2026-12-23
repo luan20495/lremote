@@ -1,8 +1,8 @@
-import { ApiError, deviceCode, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
 import { useEffect, useState } from 'react';
 import { Brand } from './App.js';
 import { defaultDeviceName } from './env.js';
-import { Code, onSubmit, Problem, useAction } from './ui.js';
+import { Code, LinkNote, onSubmit, PasswordField, Problem, useAction } from './ui.js';
 
 export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; notice: string; onDone: (me: Me, recoveryCodes: string[]) => void }) {
   const [creating, setCreating] = useState(false);
@@ -13,6 +13,8 @@ export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; noti
   const { busy, error, setError, run } = useAction();
 
   const submit = () => run(async () => {
+    const weak = creating && passwordProblem(password);
+    if (weak) throw new ApiError(0, 'weak_password', weak);
     const p = { serverUrl: location.origin, email, password, name: name.trim() || defaultDeviceName, platform: 'web' as const, canHost: false };
     try {
       if (creating) {
@@ -21,7 +23,7 @@ export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; noti
       } else onDone(await client.login(p), []);
     } catch (e) {
       if (e instanceof ApiError || !client.identity) throw e;
-      // Máy chủ đã nhận thiết bị nhưng trình duyệt không lưu được khoá: bỏ thiết bị đó đi cho sạch.
+      // The server accepted the device but the browser could not store its key: remove that device again.
       await client.signOut();
       throw new ApiError(0, 'storage', 'Trình duyệt không lưu được khoá thiết bị. Thử tắt chế độ ẩn danh rồi đăng nhập lại.');
     }
@@ -34,13 +36,9 @@ export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; noti
       {notice && !error && <p className="notice" role="status">{notice}</p>}
       <form onSubmit={onSubmit(() => void submit())}>
         <label>Email
-          <input type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input type="email" autoCapitalize="none" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <label>Mật khẩu
-          <input type="password" autoComplete={creating ? 'new-password' : 'current-password'} required minLength={creating ? 12 : 1} maxLength={200}
-            value={password} onChange={(e) => setPassword(e.target.value)} />
-          {creating && <small>Ít nhất 12 ký tự.</small>}
-        </label>
+        <PasswordField label="Mật khẩu" value={password} onChange={setPassword} fresh={creating} {...(creating ? { hint: `Ít nhất ${PASSWORD_MIN} ký tự.` } : {})} />
         {creating && (
           <label>Mã mời
             <input autoComplete="off" value={signupCode} onChange={(e) => setSignupCode(e.target.value)} />
@@ -64,8 +62,8 @@ export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; noti
 export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const [saved, setSaved] = useState(false);
   const download = () => {
-    const url = URL.createObjectURL(new Blob([`Mã khôi phục NoiDesk. Mỗi mã dùng một lần.\n\n${codes.join('\n')}\n`], { type: 'text/plain' }));
-    Object.assign(document.createElement('a'), { href: url, download: 'noidesk-ma-khoi-phuc.txt' }).click();
+    const url = URL.createObjectURL(new Blob([`Mã khôi phục ${APP_NAME}. Mỗi mã dùng một lần.\n\n${codes.join('\n')}\n`], { type: 'text/plain' }));
+    Object.assign(document.createElement('a'), { href: url, download: 'lremote-ma-khoi-phuc.txt' }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
@@ -93,7 +91,7 @@ export function PendingScreen({ client, me, link, onApproved, onSignOut }: {
     void deviceCode(client.identity!.publicKey).then(setCode);
     const check = () => client.reloadMe().then((m) => m.device.status === 'approved' && onApproved(m)).catch(() => undefined);
     const off = client.on('devices', () => void check());
-    // Dự phòng khi kênh tin bị chặn, ví dụ bởi proxy của công ty.
+    // Fallback for when the message channel is blocked, for example by a corporate proxy.
     const timer = setInterval(() => void check(), 10_000);
     return () => {
       off();
@@ -105,9 +103,9 @@ export function PendingScreen({ client, me, link, onApproved, onSignOut }: {
     <main className="narrow">
       <Brand />
       <h1>Chờ duyệt trình duyệt này</h1>
-      <p>Mở NoiDesk trên một thiết bị đã đăng nhập {me.email}, so mã dưới đây rồi bấm duyệt.</p>
+      <p>Mở {APP_NAME} trên một thiết bị đã đăng nhập {me.email}, so mã dưới đây rồi bấm duyệt.</p>
       <Code>{code}</Code>
-      <p className="quiet" role="status">{link === 'online' ? `Đang chờ duyệt “${me.device.name}”…` : 'Đang nối lại máy chủ…'}</p>
+      <p className="quiet" role="status">{link === 'online' ? `Đang chờ duyệt “${me.device.name}”…` : <LinkNote text="Đang nối lại máy chủ…" />}</p>
       {recovering ? (
         <form onSubmit={onSubmit(() => void run(async () => onApproved(await client.recover(recovery.trim()))))}>
           <label>Mã khôi phục

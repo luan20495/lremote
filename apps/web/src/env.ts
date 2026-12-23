@@ -3,11 +3,19 @@ import { ApiError } from '@noidesk/core';
 const ua = navigator.userAgent;
 export const viewerIsMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
-const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Trình duyệt';
-const system = /Windows/.test(ua) ? 'Windows' : /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'máy này';
+// On iPhone, Chrome, Edge and Firefox identify as CriOS, EdgiOS and FxiOS.
+const browser = /Edg(iOS)?\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /(Firefox|FxiOS)\//.test(ua) ? 'Firefox' : /(Chrome|CriOS)\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Trình duyệt';
+const system = /Windows/.test(ua) ? 'Windows' : /iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'máy này';
+/** A finger is the primary input: phones and tablets. */
+export const touchFirst = matchMedia('(pointer: coarse)').matches;
+export const isTablet = Math.min(screen.width, screen.height) >= 600;
+/** Browsers on iPhone and iPad. A page cannot hide the browser's bars unless it is opened from the Home Screen. */
+const ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
+const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as { standalone?: boolean }).standalone === true;
+export const needsHomeScreen = ios && !standalone && !document.fullscreenEnabled;
 export const defaultDeviceName = `${browser} trên ${system}`;
 
-/** Lý do trình duyệt này không dùng được, hoặc null. */
+/** Why this browser cannot be used, or null. */
 export const unsupported: string | null = !window.isSecureContext || !crypto.subtle
   ? 'Trang này cần mở qua https để tạo khoá bảo mật cho thiết bị.'
   : !('RTCPeerConnection' in window)
@@ -18,7 +26,7 @@ export const unsupported: string | null = !window.isSecureContext || !crypto.sub
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) return e.message;
-  console.error('NoiDesk web:', e);
+  console.error('LRemote web:', e);
   return 'Có lỗi ngoài dự kiến. Tải lại trang rồi thử lại.';
 }
 
