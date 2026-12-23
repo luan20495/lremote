@@ -7,7 +7,7 @@ on:
       ios: { type: boolean, default: true, description: Dựng iOS }
 permissions:
   contents: read
-concurrency: { group: mobile, cancel-in-progress: true }
+concurrency: { group: mobile, cancel-in-progress: false }
 env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
@@ -43,18 +43,30 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          # avdmanager và emulator trên máy của GitHub mặc định tìm ở hai thư mục khác nhau.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME" shots
           img='system-images;android-36;google_apis;x86_64'
           (yes || true) | sdkmanager --install emulator platform-tools "$img" > /dev/null
           echo no | avdmanager create avd -n thu -k "$img" -d pixel_7
-          emulator -avd thu -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > /tmp/emu.log 2>&1 &
-          adb wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          emulator -avd thu -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > shots/emu.log 2>&1 &
+          emu=$!
+          for i in $(seq 100); do
+            kill -0 $emu 2>/dev/null || { echo 'Máy ảo đã tắt'; tail -30 shots/emu.log; exit 1; }
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 3
+          done
           adb install apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           adb shell am start -W -n local.noidesk.mobile/.MainActivity
-          sleep 25
-          mkdir -p shots && adb exec-out screencap -p > shots/android.png
-          adb logcat -d | grep -E 'Capacitor|AndroidRuntime|chromium' > shots/android.log || true
-          adb shell pidof local.noidesk.mobile
+          for i in $(seq 12); do
+            sleep 5
+            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml shots/ui.xml > /dev/null 2>&1 || true
+            grep -q 'Mật khẩu' shots/ui.xml 2>/dev/null && ok=1 && break
+          done
+          adb exec-out screencap -p > shots/android.png
+          adb shell dumpsys webviewupdate | grep -i 'current webview' || true
+          adb logcat -d | grep -E 'Capacitor|AndroidRuntime|chromium' | tail -40 | tee shots/android.log || true
+          grep -oE 'text="[^"]+"' shots/ui.xml | sort -u
+          [ "${ok:-}" = 1 ] || { echo 'Không thấy màn hình đăng nhập'; exit 1; }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: anh-android, path: shots, if-no-files-found: ignore, retention-days: 7 }
@@ -88,9 +100,15 @@ jobs:
             xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" > /dev/null
             xcrun simctl install "$id" "$app"
             xcrun simctl launch "$id" local.noidesk.mobile
-            sleep 15
-            xcrun simctl io "$id" screenshot "shots/$kind.png"
+            for i in 1 2 3 4 5 6; do
+              sleep 8
+              xcrun simctl io "$id" screenshot "shots/$kind.png"
+              swift apps/mobile/e2e/ocr.swift "shots/$kind.png" > shots/text.txt
+              grep -q Email shots/text.txt && break
+            done
+            echo "== $kind"; cat shots/text.txt
             xcrun simctl shutdown "$id"
+            grep -q Email shots/text.txt || exit 1
           done
       - if: always()
         uses: actions/upload-artifact@v7
