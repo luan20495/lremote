@@ -96,19 +96,23 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: lremote-ios-simulator, path: '${{ runner.temp }}/lremote-simulator.zip', retention-days: 30 }
       - name: Smoke test on Simulator
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
           mkdir -p shots
           app=apps/mobile/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          swiftc -O apps/mobile/e2e/ocr.swift -o ocr
+          udid() { xcrun simctl list devices available | grep "$1" | head -1 | grep -oE '[0-9A-F-]{36}'; }
+          # Booting takes most of the time, so both devices boot at once.
+          for kind in iPhone iPad; do xcrun simctl boot "$(udid $kind)"; done
           for kind in iPhone iPad; do
-            id=$(xcrun simctl list devices available | grep "$kind" | head -1 | grep -oE '[0-9A-F-]{36}')
-            xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" > /dev/null
+            id=$(udid $kind)
+            xcrun simctl bootstatus "$id" > /dev/null
             xcrun simctl install "$id" "$app"
             xcrun simctl launch "$id" local.noidesk.mobile
             for i in 1 2 3 4 5 6; do
               sleep 8
               xcrun simctl io "$id" screenshot "shots/$kind.png"
-              swift apps/mobile/e2e/ocr.swift "shots/$kind.png" > shots/text.txt
+              ./ocr "shots/$kind.png" > shots/text.txt
               grep -q Email shots/text.txt && break
             done
             echo "== $kind"; cat shots/text.txt
