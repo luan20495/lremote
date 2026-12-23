@@ -1,6 +1,6 @@
-# Cài đặt NoiDesk
+# Cài đặt LRemote
 
-Thử nhanh trong cùng mạng: xem [THU-CUNG-MANG.md](THU-CUNG-MANG.md), chỉ cần cài app, không cần tài liệu này.
+Thử nhanh trong cùng mạng: xem [SAME-NETWORK-TEST.md](SAME-NETWORK-TEST.md), chỉ cần cài app, không cần tài liệu này.
 
 ## 1. Đi qua internet mà không thuê máy chủ
 
@@ -10,8 +10,8 @@ Một máy luôn bật (Mac hoặc Windows) làm máy chủ, Cloudflare Tunnel �
 
 Các bước dưới đây mình soạn theo tài liệu Cloudflare, **chưa chạy thử** vì cần tài khoản của bạn.
 
-1. Trên máy làm máy chủ, mở NoiDesk và bấm **Dùng máy này làm máy chủ**. Trong Cài đặt, bật **Mở NoiDesk khi đăng nhập** và **Không cho máy ngủ**.
-2. Trong Cloudflare, tạo một TURN key ở mục Realtime. Ở NoiDesk vào **Cài đặt > Cấu hình qua internet**, điền rồi mở lại app:
+1. Trên máy làm máy chủ, mở LRemote và bấm **Dùng máy này làm máy chủ**. Trong Cài đặt, bật **Mở LRemote khi đăng nhập** và **Không cho máy ngủ**.
+2. Trong Cloudflare, tạo một TURN key ở mục Realtime. Ở LRemote vào **Cài đặt > Cấu hình qua internet**, điền rồi mở lại app:
 
 ```
 STUN_URLS=stun:stun.cloudflare.com:3478
@@ -62,7 +62,7 @@ npm run selftest -w @noidesk/desktop             # tự kiểm tra phần điề
 
 **Mac:** mỗi lần cài bản chưa ký mới, macOS có thể coi là app khác và đòi cấp lại quyền Ghi màn hình và Trợ năng. Từ macOS 15, hệ thống còn hỏi lại quyền ghi màn hình khoảng mỗi tháng. Ký bằng Developer ID thì hết phần cấp lại sau mỗi bản cài.
 
-**Phát cho người khác** nên ký app trước; chi phí ở mục 7 của THIET-KE.md.
+**Phát cho người khác** nên ký app trước; chi phí ở mục 8 của [DESIGN.md](../DESIGN.md).
 
 ## 4. Kiểm thử
 

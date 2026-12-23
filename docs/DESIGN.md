@@ -1,0 +1,106 @@
+# LRemote design
+
+The product is for internal use first, with the way kept open to sell it later.
+
+## 1. Chosen approach
+
+Our own TypeScript core on WebRTC, with Electron for the desktop app.
+
+| Option | Gains | Costs |
+|---|---|---|
+| Build on RustDesk | Complete at once and proven on every system | AGPL-3.0: distributing it, or offering it over a network, means publishing the modified source. That rules out a closed-source product. Accounts and the address book belong to the paid server, from 11.88 USD a month for one user |
+| Flutter with WebRTC | One interface for every device | Screen capture and input injection still need native code for Mac and Windows, and the web build is heavier |
+| **Electron with WebRTC (chosen)** | Chromium's screen capture, hardware encoding and encryption are ready to use; web and phone share the core; permissive licences allow a closed-source product | The app is about 130 MB, and latency is harder to push down than with custom native code |
+
+If measurements on real machines are not smooth enough, only capture and encoding would be rewritten in Rust. Accounts, protocol and interface stay.
+
+## 2. Parts
+
+```
+Mac/Windows app ─┐                              ┌─ Mac/Windows app
+browser ─────────┼─ HTTPS + WebSocket ─ server ─┤  (controlled machine)
+phone, tablet ───┘   (accounts, handshake)      └──────┐
+        └──────── WebRTC: picture, mouse, keys ────────┘
+              direct, or through TURN when a direct route fails
+```
+
+- **Server** (`apps/server`): NestJS with PostgreSQL or embedded PGlite. It keeps accounts and device lists and passes handshake messages. It never sees the picture or the keys. The desktop app can also run it, so a local network needs nothing else.
+- **Core** (`packages/core`): sign-in, chain of trust and control sessions.
+- **Desktop app** (`apps/desktop`): a hidden window captures the screen, and the main process injects input through `SendInput` (Windows) and `CGEvent` (Mac).
+
+## 3. Security
+
+- **A password alone is not enough.** A new device stays pending until an existing device compares its code and signs the approval.
+- **Private keys never leave the device.** Apps store no password and no long-lived token; they sign with the device key whenever they need a token.
+- **A compromised server cannot control a machine by itself.** The controlled machine checks the signature chain against its own pinned keys. All handshake messages are signed, so nobody in the middle can listen in.
+- **There is no hidden mode.** The red banner appears before any frame leaves the machine. If the banner goes away for any reason, the session stops and every key is released.
+- **Revocation is immediate**, even mid-session, and machines remember revoked devices.
+- **Approved devices connect without asking.** This is the product owner's choice, so comparing codes at approval is the main gate. Each machine can switch to asking every time or to refusing control. Switching to direct mode is blocked while the machine is being controlled. Devices that joined by recovery code are refused until they are confirmed on that machine.
+- **Passwords need 6 characters**, and easy guesses are refused. A correct guess still only creates a pending device. Sign-in stops after 10 tries per account and 30 per address in 15 minutes, and recovery codes after 10 tries an hour. The counters are in memory, so restarting the server clears them. Raise `PASSWORD_MIN` before selling.
+- **Forgotten password:** it can be reset only on the machine that runs the server, with a confirmation, and not while that machine is being controlled.
+
+Known weak points: if the server is compromised at the very moment a new device is added, that device could pin the wrong root. Sign-in has no TOTP or passkey yet. No outside party has audited the app.
+
+## 4. Two routes
+
+- **Same network:** the picture goes straight between the machines and never touches the internet. With the server on the same network, sign-in and discovery work without internet too.
+- **Over the internet:** direct if both networks allow it, otherwise through TURN.
+- **Network change mid-session:** the app finds a new route and keeps the session for up to 45 seconds.
+- If the server is on the internet and both machines are offline, no new session can start. Set a fallback address in Settings when the server also has a local one.
+
+### Measurements
+
+Measured on a 4-core Linux virtual machine with simulated networks, software encoding and scrolling text at 1280×720. **These are not Mac or Windows numbers.** Repeat them with `npm run bench:net`.
+
+| Simulated network | fps | Click to visible change (median / 90th percentile) |
+|---|---|---|
+| Same router | 57 | 38 / 41 ms |
+| Good internet, 30 ms ping | 53 | 74 / 82 ms |
+| Poor internet, 100 ms ping, 2% loss, 4 Mb/s | 41 | 168 / 189 ms |
+| Through TURN, 8 ms per hop | 54 | 76 / 83 ms |
+
+Cutting the direct route mid-session froze the picture for 4.3 seconds before it continued through TURN. A new network address took 2.3 seconds. Losing the server for 3 seconds had no effect. Removing the receiver's display buffer brought the same-router case from 52 to 38 ms and from 47 to 57 fps.
+
+**Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
+
+## 5. Unattended access
+
+| Situation | Now | What it would take |
+|---|---|---|
+| Signed in and unlocked | Works for every approved device | |
+| Restarted with automatic sign-in | Works if LRemote opens at sign-in | Automatic sign-in weakens the machine |
+| Asleep | No. There is an option to keep the machine awake | Wake-on-LAN, later |
+| Mac lock screen | Unknown until tried on a real Mac | Possibly a separate pre-login process |
+| Windows lock screen | No | A Windows service installed with administrator rights |
+| After a restart, before sign-in | No | A Windows service; on a Mac, a pre-login agent and the `persistent-content-capture` entitlement, which must be requested from Apple. With FileVault on, nothing works before the disk is unlocked |
+| Windows administrator prompts and elevated windows | No. Windows blocks input from ordinary apps | A Windows service, or a signed app with uiAccess |
+
+## 6. Keyboard
+
+An app cannot see keys that the local system keeps for itself, so each of these also has an entry in the send-keys menu.
+
+| Keys | Sitting at Windows | Sitting at a Mac |
+|---|---|---|
+| Alt+Tab, Windows key | Reach the other machine only in full screen | |
+| Cmd+Tab, Cmd+Space, Mission Control | | Kept by macOS even in full screen. Capturing them needs a system-level hook with the Accessibility permission; not built yet |
+| Win+L, Ctrl+Alt+Del | Kept by Windows | Cannot be sent |
+
+Ctrl+Alt+Del needs a Windows service, or a signed uiAccess app plus a policy on that PC. None of this table is confirmed on real machines yet.
+
+## 7. Next work, in order
+
+1. Fix whatever the first tests on real Mac and Windows machines show.
+2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts.
+3. File transfer.
+4. Sound, chat, session recording.
+5. Automatic updates.
+
+Selling needs more: separating customers' data, payments, signed apps, terms and a security audit. Data already hangs off accounts, so the main step is an organisation layer above the `accounts` table.
+
+## 8. Costs of the next steps
+
+- **Signing the Mac app:** Apple Developer Program, 99 USD a year.
+- **Signing the Windows app:** an OV certificate, about 150 to 300 USD a year. Azure Artifact Signing is about 9.99 USD a month but did not accept organisations in Vietnam.
+- **Hosting and TURN:** see the [installation guide](vi/INSTALL.md) (Vietnamese).
+
+Read on 2026-12-23 at rustdesk.com/pricing, developer.apple.com/support/enrollment, learn.microsoft.com (code signing options, SendInput, SendSAS) and developer.apple.com/forums/thread/768146.

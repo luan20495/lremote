@@ -1,15 +1,142 @@
-# NoiDesk
+<img src="brand/icon-rounded.svg" alt="LRemote" width="72" height="72">
 
-Điều khiển máy Mac và Windows từ xa: cài app, đăng nhập một tài khoản, các thiết bị thấy nhau. NoiDesk là tên tạm.
+# LRemote
 
-- [Thử trong cùng một mạng](docs/THU-CUNG-MANG.md)
-- [Cài đặt, đi qua internet, tự build](docs/CAI-DAT.md)
-- [Thiết kế, an toàn, số đo, việc chưa làm](docs/THIET-KE.md)
-- [Hợp đồng kết nối cho người viết app khác](docs/HOP-DONG.md)
+Remote control for Mac and Windows. Install the app, sign in to one account, and your devices see and control each other from a Mac, a PC, a phone, a tablet or a browser.
+
+This page is the starting point for anyone taking over the project. Longer detail lives in [`docs/`](docs).
+
+- [Status](#status)
+- [Architecture](#architecture)
+- [Repository layout](#repository-layout)
+- [Getting started](#getting-started)
+- [Rules](#rules)
+- [Product decisions](#product-decisions)
+- [Known limits and next work](#known-limits-and-next-work)
+
+## Status
+
+As of 2026-12-24, desktop version 0.1.3. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. Users now see LRemote everywhere, while package names, app ids, the data folder and protocol strings still say `noidesk`; one planned switch will change them together.
+
+| Part | Tested on real devices | Tested only on Linux in the cloud |
+|---|---|---|
+| Windows app | Installs, opens, runs the server, creates the account | Input through `SendInput`, partly checked with Wine. Upgrading from NoiDesk to LRemote, with Wine |
+| Viewing a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
+| Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
+| Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
+| Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |
+| Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser |
+| Internet route and TURN | Nothing yet | Simulated networks, with a local coturn |
+
+Does not work yet: the Windows lock screen and administrator prompts, access before sign-in, file transfer, sound and automatic updates.
+
+## Architecture
+
+```
+controlling device ── HTTPS + WebSocket ── server ── controlled machine
+        └────────── WebRTC: picture, mouse, keys ──────────┘
+```
+
+The server handles accounts and introductions only. Picture and input travel over WebRTC, directly between the two machines or through a TURN relay, and are encrypted end to end.
+
+| Choice | Why |
+|---|---|
+| Our own core, not RustDesk | RustDesk is AGPL-3.0, so a modified version would have to be published. The product may later be sold as closed source |
+| TypeScript everywhere | One protocol and core shared by server, desktop, web and phone |
+| WebRTC | Encryption, congestion control and NAT traversal are built in |
+| Electron | Chromium brings screen capture and hardware encoding to Mac and Windows |
+| koffi for native calls | Reaches `SendInput` and `CGEvent` without a compiler on the build machine |
+| NestJS with PostgreSQL or embedded PGlite | The same server runs inside the desktop app or on a hosted machine |
+| Capacitor for phones | Reuses the core instead of a second implementation of the protocol |
+
+[docs/DESIGN.md](docs/DESIGN.md) covers the alternatives, the security model and the measurements. [docs/PROTOCOL.md](docs/PROTOCOL.md) is the contract between all parts.
+
+## Repository layout
+
+| Folder | Contents | Owner |
+|---|---|---|
+| `packages/protocol` | Data types, signatures, trust chain, key tables, password rules | Core |
+| `packages/core` | Client, viewer session and host session, shared by every app | Core |
+| `apps/server` | Accounts, devices, handshake relay, TURN credentials | Core |
+| `apps/desktop` | Mac and Windows app | Core |
+| `apps/web` | Browser controller | Web |
+| `apps/mobile` | iPhone, iPad and Android controller | Mobile |
+| `tools`, `e2e`, `deploy` | Simulator, packaging, end-to-end tests, hosting files | Core |
+| `brand` | The logo: a symbol only, never with a word beside it | Core |
+| `docs` | Technical documents in English; user guides in Vietnamese under `docs/vi` | Core |
+
+Owners are the three work streams. A change in someone else's folder goes through its owner. The core owner also keeps the root `package.json` and lockfile.
+
+## Getting started
+
+Node 22.12 or later.
 
 ```bash
-npm install && npm run build
-npm run server     # máy chủ ở http://localhost:8787
-npm run sim        # máy giả lập để thử, chỉ dùng khi phát triển
-npm run desktop    # app máy tính
+git clone https://github.com/luan20495/lremote.git && cd lremote
+npm install
+npm run build
+npm run server     # http://localhost:8787
+npm run sim        # in a second terminal: a simulated computer
+npm run desktop    # in a third terminal: the desktop app
 ```
+
+```bash
+npm test             # protocol and server
+npm run e2e:sim      # a full session against the simulator
+npm run e2e:desktop  # two desktop apps; Linux with Xvfb, openbox and xterm
+```
+
+Packaging, release steps, all test options and what has never been run are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Rules
+
+**Language.** Everything in code and Git is standard international English: branches, commits, pull requests, comments, notes, logs, tests, technical documents and all names. Text shown to app users is Vietnamese, and so are the guides in `docs/vi`.
+
+**Branches.** `main` always builds and passes its tests. Work on short branches named `type/short-description`, such as `feat/file-transfer` or `fix/stuck-shift-key`.
+
+**Commits.** [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, in the imperative, up to 72 characters. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `chore`. Scopes: `protocol`, `core`, `server`, `desktop`, `web`, `mobile`. Example: `fix(core): release held keys when focus is lost`. Never rewrite history that has been pushed without the owner's word.
+
+**Pull requests.** One topic each. Describe the behaviour before and after, how it works, and what was tested and where. Refactors change no behaviour. Merge by squashing once the checks pass.
+
+**Code.** Strict TypeScript, ES modules, 2 spaces, single quotes. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
+
+**Tests before merging.** Run `npm test` and the end-to-end test of whatever you touched. A bug fix comes with a test that failed before it. State measured numbers with the machine they came from, and never describe an untested part as working.
+
+**Protocol.** Changes stay backward compatible: add optional fields, and ignore unknown ones. Raise `PROTOCOL_VERSION` only when old and new apps can no longer talk. Log every change in section 9 of `docs/PROTOCOL.md`.
+
+**Security.** These hold for every change:
+
+- A new device needs approval from an existing one, after a person compares its code.
+- The controlled machine checks the signed trust chain itself and never relies on the server's word.
+- A visible sign with a stop button shows for the whole session. There is no hidden mode.
+- A remote session cannot widen its own rights.
+- No secrets in the repository, logs or test data: no passwords, tokens, recovery codes, personal data or home network addresses.
+
+**Licences.** New libraries must allow closed-source sale: MIT, BSD, ISC, 0BSD or Apache-2.0. No GPL, LGPL, AGPL or source-available licences without the owner's approval. The current production libraries all use the allowed licences.
+
+## Product decisions
+
+Made by the product owner. Do not reverse them without asking.
+
+| Date | Decision |
+|---|---|
+| 2026-12-23 | One account; every device on it sees and controls the others. Controlling Mac and Windows comes first |
+| 2026-12-23 | Internal use first, selling later, so the core is our own |
+| 2026-12-24 | Works both on the same network and over the internet, as smooth and fast as possible |
+| 2026-12-24 | After the first version: unattended access, then file transfer |
+| 2026-12-24 | Use it over the internet without renting a server |
+| 2026-12-24 | Approved devices connect without anyone pressing allow. Each machine can opt out |
+| 2026-12-24 | Passwords need at least 6 characters |
+| 2026-12-24 | Full screen, a mouse mode and a touch mode, and key rows that match Windows or Mac |
+| 2026-12-24 | Everything in code and Git is in English |
+| 2026-12-24 | The app is called LRemote. The logo is the teal symbol with two linked points, without any word |
+| 2026-12-24 | The internet route uses the owner's domain, toolsmcp.uk, managed at Cloudflare, with their always-on Windows PC as the server. Nothing is exposed yet |
+
+## Known limits and next work
+
+1. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
+2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts.
+3. File transfer.
+4. Signed builds, then automatic updates.
+
+[docs/DESIGN.md](docs/DESIGN.md) lists every known limit with what it would take to lift it, and the costs of signing and hosting.

@@ -1,0 +1,186 @@
+# LRemote protocol (v1)
+
+This is the contract between the server, the desktop app, the web app and the phone app. The code in `packages/protocol` is the source of truth. If this document and the code disagree, follow the code and report the difference.
+
+## 1. Folder ownership
+
+See the table in the [README](../README.md#repository-layout). If you need a change in someone else's folder, ask for it instead of editing it. The root `package.json` and `package-lock.json` belong to the core owner. Every folder in `apps/` joins the workspace by itself, so a new app only needs its own `package.json`.
+
+## 2. Running it locally
+
+Node 22.12 or later. Docker and PostgreSQL are not needed, because the server embeds PGlite.
+
+```bash
+npm install
+npm run build
+npm run server          # http://localhost:8787
+npm run sim             # simulator: creates the first account and approves every device by itself
+```
+
+Test account: `sim@noidesk.local` / `noidesk-sim-2026`. It exists only on your own machine. Sign in from your app and the simulator approves it in under a second. The simulated machine then appears in the list with `hosting: true`.
+
+- Start the server before the simulator. Delete `apps/server/data` to start over.
+- A dev server on another port must be declared: `ALLOWED_ORIGINS=http://localhost:5173 npm run server`. Or proxy `/api` and `/ws` (with `ws: true`) to port 8787.
+- To serve a built web app from the server: `WEB_DIR=/path/to/apps/web/dist npm run server`. The SPA fallback and a CSP (`script-src 'self'`, no inline scripts) are built in.
+- Simulator options: `--consent=yes|denied|timeout|no-permission`, `--approve=auto|off`, `--platform=mac|windows`, `--data=<folder>`, `--name=<name>`. Example: `npm run sim -- --consent=denied`.
+- Every input it receives is printed as `SIM input {...}`, so a test can read the log.
+- `npm run e2e:sim` is the reference end-to-end test, and `tools/simulator/src/viewer.html` is the smallest example of a viewer.
+
+## 3. Two ways to integrate
+
+**JavaScript or TypeScript (web, Capacitor, React Native with WebCrypto and WebRTC):** use `@noidesk/core`. Do not reimplement the protocol.
+
+```ts
+import { NoiDeskClient, IndexedDbStore, ViewerSession, attachKeyboardMouse, reasonText } from '@noidesk/core';
+
+const client = new NoiDeskClient({ store: new IndexedDbStore() });
+const me = (await client.restore()) ?? (await client.login({ serverUrl: location.origin, email, password, name: 'Chrome on MacBook', platform: 'web', canHost: false }));
+client.on('devices', refresh);      // the list changed
+client.on('signedOut', showLogin);  // this device was revoked
+client.connect();
+
+const s = new ViewerSession(client, device, { viewerIsMac });
+s.on('state', ({ state, reason }) => ...);   // waiting | connecting | connected | unstable | ended
+s.on('stream', (st) => (video.srcObject = st));
+s.on('info', (i) => ...);                     // displays, canInput, locked
+s.on('stats', (x) => ...);                    // rttMs, latencyMs, fps, kbps, codec, network
+const detach = attachKeyboardMouse(surface, video, s);  // physical mouse and keyboard; touch is ignored
+await s.start();
+s.click(0.5, 0.5); s.move(x, y); s.wheel(0, 120); s.key('KeyA', true); s.text('hello');
+s.setDisplay(id); s.setQuality('smooth'); s.sendClipboard(text); s.end();
+```
+
+Each app handles touch itself: gestures become `move`, `button`, `click` and `wheel`, and the on-screen keyboard becomes `text()` and `combo()`. `toVideoPoint()` converts screen coordinates to 0..1.
+
+**Other languages (Flutter, Swift, Kotlin):** follow sections 4 to 7. The signature format in section 5 is the easiest part to get wrong.
+
+## 4. HTTP API
+
+Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "message": "a Vietnamese sentence that can be shown to the user" }`. Branch on `code`.
+
+| Call | Needs | Body | Returns |
+|---|---|---|---|
+| `GET /health` | nothing | | `{name, protocol}` |
+| `POST /auth/nonce` | nothing | `{}` | `{nonce}`, single use, valid for 2 minutes |
+| `POST /auth/register` | nothing | `{email, password, nonce, signature, device, signupCode?}` | `AuthResult` with `recoveryCodes`, shown only once |
+| `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending` |
+| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token |
+| `GET /me` | token, pending allowed | | `Me` |
+| `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
+| `POST /auth/password` | token | `{current, next}` | `{ok}` |
+| `POST /auth/recovery-codes` | token | `{password}` | `{recoveryCodes}`; all old codes stop working |
+| `GET /devices` | token | | `DeviceView[]`, including revoked ones |
+| `POST /devices/:id/approve` | token | `{signature}` | 204 |
+| `PATCH /devices/:id` | token | `{name}` | 204 |
+| `DELETE /devices/:id?cascade=1` | token | | 204. Rejects, revokes, or signs oneself out |
+| `GET /history` | token | | `HistoryItem[]`, the latest 100 |
+| `GET /ice` | token | | `{iceServers}` for `RTCPeerConnection` |
+| `GET /channel`, `POST /channel` | see section 6 | | message link over HTTPS |
+
+`device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
+
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`.
+
+Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code the length in an interface.
+
+## 5. Keys and signatures
+
+- Each device generates its own **ECDSA P-256** key pair. The private key never leaves the device (non-extractable in IndexedDB, iOS Keychain or Secure Enclave, Android Keystore).
+- `publicKey`: the uncompressed 65-byte point (`0x04 || X || Y`), base64url without padding, 87 characters.
+- Signature: ECDSA with SHA-256 as **raw 64-byte `r || s`** (IEEE P1363), base64url without padding. Keychain and Keystore return DER, which must be converted.
+- The signed string is UTF-8 with parts joined by `\n`:
+
+| Purpose | String |
+|---|---|
+| Sign-up, sign-in | `noidesk-login-v1\n{nonce}\n{email in lower case}` |
+| Token | `noidesk-token-v1\n{nonce}\n{deviceId}` |
+| Approving a device | `noidesk-approve-v1\n{accountId}\n{deviceId}\n{publicKey}` |
+| Handshake message | `noidesk-signal-v1\n{body}`, where `body` is the exact string sent |
+
+For the 12-character comparison code, see `deviceCode()` in `packages/protocol/src/crypto.ts`.
+
+**Approving a device.** The new device shows its own code and waits. On an existing device the person compares the code and approves, and the app signs `approve`. The approval screen **must** show the code, because this is what stops a swapped key. It must also say that **approving lets the device control machines without asking again**.
+
+**Chain of trust.** Once approved, an app pins its own key and the root device's key. Before controlling a machine it checks the signature chain from that machine to a pinned key (`client.trusts()`). A device that joined by recovery code has no approval signature. Other machines show it as unverified and refuse it until someone compares its code and confirms it on that machine (`trustLocally()`).
+
+## 6. Message link `/ws`
+
+First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`. `{"t":"ready"}` means success.
+
+| Send | Receive |
+|---|---|
+| `{t:'ping'}` | `{t:'pong'}` |
+| `{t:'session.open', sessionId, hostId}` (`sessionId` is a UUID made by the viewer) | `{t:'devices'}`: call `GET /devices` again |
+| `{t:'signal', sessionId, body, sig}` | `{t:'signal', sessionId, from, body, sig}` |
+| `{t:'session.end', sessionId, reason}` | `{t:'session.ended', sessionId, reason}` |
+| `{t:'session.resume', sessionId}` for each running session, right after reconnecting | the missed messages, or `session.ended` if the session is gone |
+| | `{t:'error', code, sessionId?}`: `host_offline`, `same_device`, `device_pending`, `unsupported_version` |
+| | `{t:'signed-out'}`: the device was revoked |
+
+Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 messages per 10 seconds), 4010 wrong version. Reconnect with growing delays.
+
+**Handshake.** `body` is JSON `{sessionId, from, to, seq, payload}`, with `seq` counting up from 1.
+
+1. The viewer sends `session.open`, then `payload {kind:'request', name}`.
+2. The host checks the signature and the trust chain. In direct mode, the default, it sends `{kind:'offer', sdp}` at once. In ask mode it first waits up to 30 seconds for the person there to allow it.
+3. The viewer checks the signature and replies with `{kind:'answer', sdp}`.
+4. Both sides exchange `{kind:'ice', candidate}`.
+
+**When WebSocket is not available.** Safari often refuses `wss` with a self-signed certificate even after the person accepted the page, and some proxies block WebSocket. After two failures in a row `@noidesk/core` switches to HTTPS. `client.link` and all events stay the same.
+
+- `GET /api/v1/channel` with `Authorization: Bearer` returns a `text/event-stream`. The first message is `{t:'channel', key}`, followed by the same messages as `/ws`. Viewers only.
+- `POST /api/v1/channel` with `{key, messages: [...]}` sends messages in order. The server closes the channel after 45 silent seconds, and a closed channel answers 404.
+
+**Changing routes.** The host may send a new `offer` mid-session (ICE restart) with a higher `n`; the `answer` must carry the same `n`. The viewer sends `{kind:'restart'}` to ask for this, for example after changing networks. The host sends `{t:'hb'}` every 250 ms on `moves`; after more than a second of silence, send `restart`. If `/ws` drops, the server keeps the session for 45 seconds and waits for `session.resume`. `@noidesk/core` does all of this.
+
+A bad signature, a wrong session or a repeated `seq` ends the session. Losing `/ws` while WebRTC is running does **not**.
+
+End reasons: `viewer-ended`, `host-stopped`, `denied`, `timeout`, `busy`, `untrusted`, `no-permission`, `revoked`, `disconnected`, `link-failed`, `bad-signature`. `reasonText()` has a Vietnamese sentence for each.
+
+## 7. WebRTC data channels
+
+The host creates all three channels and one video track.
+
+| Channel | Kind | Carries |
+|---|---|---|
+| `input` | ordered, reliable | clicks, scrolling, keys, text |
+| `moves` | unordered, no retransmission | pointer moves only |
+| `control` | ordered, reliable | displays, quality, clipboard |
+
+Each input event is one JSON message. `n` is an increasing integer shared by both input channels. `x` and `y` are within 0..1 of the display being viewed.
+
+| Message | Meaning |
+|---|---|
+| `{t:'m', n, x, y}` | move, at most about 125 per second |
+| `{t:'b', n, b, d, x, y}` | button `b`: 0 left, 1 middle, 2 right; `d` true means pressed |
+| `{t:'w', n, dx, dy}` | scroll in pixels; positive is down or right |
+| `{t:'k', n, c, d}` | key by `KeyboardEvent.code`; the list is `KEYS` |
+| `{t:'x', n, s}` | type a Unicode string, at most 1000 characters; for on-screen keyboards and input methods |
+| `{t:'r', n}` | release every key and button; send when the app loses focus or goes to the background |
+
+`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?}`, `{t:'clip', text}`, and `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters).
+
+`SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
+
+## 8. Versioning
+
+`PROTOCOL_VERSION` is currently 1. Adding an optional field or a new message type does not bump it, and unknown fields must be ignored. Bump it only when an old app can no longer talk to a new one, and log the change below. The server refuses a wrong version with `unsupported_version`, and the app must then ask the person to update.
+
+## 9. Change log
+
+- v1: first version.
+- v1, 2026-12-24, backward compatible; rebuild against `@noidesk/core` to get it:
+  - Reconnecting: a session opened while the link is coming back is no longer resumed before it is opened, a pending retry no longer disturbs a link reopened by hand, and only a refused WebSocket (not an unreachable server) switches to the HTTPS channel.
+  - `APP_NAME` holds the name people see.
+  - `session.resume`, `payload.kind = 'restart'`, `n` in `offer` and `answer`, and the `hb` beat on `moves`.
+  - `stats` and `locked` on `control`. `LinkStats` gains `network` (`lan`, `internet`, `relay`), `latencyMs`, `receiveMs`, `encodeMs`, `hardware`, `limitedBy` and `loss`.
+  - `client.setServer(url, 'main' | 'alt')` and `identity.altServerUrl` for a fallback address. `client.probe()` quickly checks the link when an app wakes up or returns from the background.
+  - `POST /auth/recovery-codes` and `client.renewRecoveryCodes(password)`.
+  - The server allows the origins `capacitor://localhost` and `https://localhost` by default.
+  - A device that was just approved can receive control at once, without reconnecting.
+  - `GET /ice` may return several TURN servers (coturn or Cloudflare).
+  - Fallback message link over HTTPS (`/api/v1/channel`).
+  - Passwords are normalised to Unicode NFC before hashing. History has a new kind, `password.reset`.
+  - **Approving a device now lets it control machines without asking again.** Every approval screen must say so. Each machine can still be set to ask every time or to refuse control.
+  - `PASSWORD_MIN` (6) and `passwordProblem(password)`, shared by the server and every app.
+  - `SHORTCUTS`, and Alt+Tab to Cmd+Tab mapping in `ViewerSession.key()`.

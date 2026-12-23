@@ -1,24 +1,32 @@
-# Thử NoiDesk trong cùng một mạng
+# Thử LRemote trong cùng một mạng
 
 Bản 0.1.3, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
-Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó. Đã có tài khoản từ bản trước thì cài đè lên, tài khoản và thiết bị vẫn còn.
+Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó.
+
+## Đã cài bản NoiDesk trước đó
+
+LRemote là tên mới của NoiDesk. Tài khoản, thiết bị và cài đặt cũ vẫn dùng tiếp.
+
+- **Windows:** bấm chuột phải vào biểu tượng NoiDesk ở khay, chọn **Thoát**, rồi cài LRemote đè lên. **Đừng gỡ NoiDesk trước**, vì trình gỡ của bản cũ xoá luôn tài khoản trên máy chủ.
+- **Mac:** thoát NoiDesk, kéo LRemote vào thư mục Ứng dụng, rồi xoá NoiDesk cũ. macOS có thể hỏi lại quyền Ghi màn hình và Trợ năng.
+- **Mở LRemote lần đầu:** app hỏi một lần, bấm **Cho vào thẳng** ngay trên máy đó để các thiết bị đã duyệt vào mà không phải hỏi.
 
 ## 1. Cài
 
 **Windows**
 
-1. Giải nén tệp zip, chạy **Cai-dat.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
+1. Giải nén tệp zip, chạy **LRemote-0.1.3-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
 2. Tường lửa hỏi thì cho phép **mạng riêng**. Bước này bắt buộc nếu Windows làm máy chủ.
 
 **Mac**
 
 1. Chọn tệp theo chip, xem ở menu Apple > Giới thiệu về máy Mac này. Chip M dùng **Mac-AppleSilicon**, chip Intel dùng **Mac-Intel**.
-2. Giải nén, kéo **NoiDesk** vào thư mục Ứng dụng.
+2. Giải nén, kéo **LRemote** vào thư mục Ứng dụng.
 3. Bản thử chưa ký nên macOS sẽ chặn. Mở Terminal, chạy lệnh này:
 
 ```bash
-xattr -cr /Applications/NoiDesk.app && open /Applications/NoiDesk.app
+xattr -cr /Applications/LRemote.app && open /Applications/LRemote.app
 ```
 
 4. macOS hỏi về **Mạng nội bộ** thì bấm Cho phép.
@@ -59,20 +67,21 @@ Bấm **Điều khiển** ở máy này. Thiết bị đã duyệt vào thẳng,
 
 Mục tiêu trong cùng mạng: 55 đến 60 fps và trễ dưới 50 ms. Đây là mục tiêu, chưa phải số đo trên máy thật.
 
-Khi đã có máy chủ qua internet (xem CAI-DAT.md), làm lại bảng này với một máy dùng 4G. Đường truyền sẽ ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
+Khi đã có máy chủ qua internet (xem INSTALL.md), làm lại bảng này với một máy dùng 4G. Đường truyền sẽ ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
 
 ## 5. Thử bằng trình duyệt
 
 Trên máy khác trong mạng, mở `https://...:8787` của máy chủ, chấp nhận cảnh báo chứng chỉ rồi đăng nhập và duyệt như trên.
 
 - **Máy tính:** điều khiển được đầy đủ.
-- **iPhone, iPad:** xem được màn hình, chưa điều khiển bằng cảm ứng. Safari thường chặn kênh tin với chứng chỉ tự ký, nên từ bản 0.1.2 app tự chuyển sang kênh khác. Phần này đã thử bằng cách giả lập WebSocket hỏng, chưa thử trên iPhone thật.
+- **iPhone, iPad:** xem và điều khiển bằng cảm ứng. **Chế độ chuột** dùng ngón tay như bàn di chuột, **chế độ chạm** bấm đúng chỗ ngón tay chạm. Hai ngón để cuộn, chụm để phóng to. Phần cảm ứng mới thử trên iPhone và iPad giả lập, chưa thử trên máy thật.
+- **Bị treo ở bước nối:** Safari thường chặn một kênh nối khi chứng chỉ do máy tự tạo. App tự chuyển sang kênh khác sau vài giây.
 
 ## 6. Khi không được
 
 - **Báo sai mật khẩu:** bấm **Hiện** để xem chữ đã gõ. Quên thì vào **Cài đặt > Quên mật khẩu hiện tại** trên máy đang làm máy chủ, hoặc **Quên mật khẩu?** ở màn hình đăng nhập của máy đó. Thiết bị đã duyệt không bị ảnh hưởng.
 
-- **Máy kia không nối được tới máy chủ:** hai máy phải cùng mạng, không phải mạng khách; tắt VPN. Windows làm máy chủ thì mở Tường lửa Windows > Cho phép ứng dụng, đánh dấu NoiDesk ở cả hai cột.
-- **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền Trợ năng. Đã bật mà vẫn vậy thì xoá NoiDesk khỏi danh sách rồi thêm lại.
+- **Máy kia không nối được tới máy chủ:** hai máy phải cùng mạng, không phải mạng khách; tắt VPN. Windows làm máy chủ thì mở Tường lửa Windows > Cho phép ứng dụng, đánh dấu LRemote ở cả hai cột.
+- **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền Trợ năng. Đã bật mà vẫn vậy thì xoá LRemote khỏi danh sách rồi thêm lại.
 - **Đen màn hình trên Mac:** thiếu quyền Ghi màn hình.
 - **Windows: không bấm được vào cửa sổ chạy quyền quản trị** hoặc hộp hỏi quản trị: bản này chưa làm được.
