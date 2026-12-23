@@ -1,5 +1,5 @@
 import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brand } from './App.js';
 import { errorText, platformText, timeText } from './env.js';
 import { Code, Dialog, LinkNote, onSubmit, PasswordField, Problem, useAction } from './ui.js';
@@ -8,7 +8,7 @@ interface Row extends DeviceView {
   code: string;
   trusted: boolean;
 }
-type Open = { kind: 'approve' | 'trust' | 'rename' | 'revoke'; device: Row } | { kind: 'history' | 'password' | 'signout' } | null;
+type Open = { kind: 'approve' | 'trust' | 'rename' | 'revoke'; device: Row } | { kind: 'add' | 'history' | 'password' | 'signout' } | null;
 
 export function Home({ client, me, link, onConnect, onSignOut }: {
   client: NoiDeskClient; me: Me; link: LinkState; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;
@@ -16,6 +16,8 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problem, setProblem] = useState('');
   const [open, setOpen] = useState<Open>(null);
+  /** Until when a new device may sign in from the internet. Kept here so that closing the dialog does not forget it. */
+  const [doorUntil, setDoorUntil] = useState<Date | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -45,6 +47,22 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
   const computers = approved.filter((d) => d.canHost).sort((a, b) => Number(b.hosting) - Number(a.hosting) || a.name.localeCompare(b.name, 'vi'));
   const others = approved.filter((d) => !d.canHost);
 
+  useEffect(() => {
+    if (!doorUntil) return;
+    const t = setTimeout(() => setDoorUntil(null), doorUntil.getTime() - Date.now());
+    return () => clearTimeout(t);
+  }, [doorUntil]);
+
+  // A new request uses up the opening. Leave the dialog so the request is in view.
+  const seen = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh = (rows ?? []).filter((d) => d.status === 'pending' && !seen.current.has(d.id));
+    if (!fresh.length) return;
+    for (const d of fresh) seen.current.add(d.id);
+    setDoorUntil(null);
+    setOpen((o) => (o?.kind === 'add' ? null : o));
+  }, [rows]);
+
   const actions = (d: Row) => (
     <span className="actions">
       <button className="link" onClick={() => setOpen({ kind: 'rename', device: d })} aria-label={`Đổi tên ${d.name}`}>Đổi tên</button>
@@ -57,6 +75,7 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
       <header className="top">
         <Brand />
         <span className="who">{me.email}</span>
+        <button className="link" onClick={() => setOpen({ kind: 'add' })}>Thêm thiết bị</button>
         <button className="link" onClick={() => setOpen({ kind: 'history' })}>Lịch sử</button>
         <button className="link" onClick={() => setOpen({ kind: 'password' })}>Đổi mật khẩu</button>
         <button className="link" onClick={() => setOpen({ kind: 'signout' })}>Đăng xuất</button>
@@ -123,6 +142,7 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
       {open?.kind === 'trust' && <Trust client={client} device={open.device} onClose={close} onDone={done} />}
       {open?.kind === 'rename' && <Rename client={client} device={open.device} onClose={close} onDone={done} />}
       {open?.kind === 'revoke' && <Revoke client={client} device={open.device} children={approvedUnder(open.device.id, rows ?? [])} onClose={close} onDone={done} />}
+      {open?.kind === 'add' && <AddDevice client={client} until={doorUntil} onOpened={setDoorUntil} onClose={close} />}
       {open?.kind === 'history' && <History client={client} onClose={close} />}
       {open?.kind === 'password' && <Password client={client} onClose={close} />}
       {open?.kind === 'signout' && (
@@ -220,9 +240,25 @@ function Revoke({ client, device, children, onClose, onDone }: DeviceDialog & { 
   );
 }
 
+/** A server at home refuses unknown devices from the internet until an approved device lets one in. */
+function AddDevice({ client, until, onOpened, onClose }: { client: NoiDeskClient; until: Date | null; onOpened: (until: Date) => void; onClose: () => void }) {
+  const { busy, error, run } = useAction();
+  return (
+    <Dialog title="Thêm thiết bị" onClose={onClose}>
+      <p><strong>Cùng mạng:</strong> mở {APP_NAME} hoặc trang này trên thiết bị mới rồi đăng nhập.</p>
+      <p><strong>Từ internet:</strong> bấm nút dưới đây trước, rồi đăng nhập trên thiết bị mới.</p>
+      {until
+        ? <p className="notice" role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
+        : <button className="primary" disabled={busy} onClick={() => void run(async () => onOpened(await client.allowNewDevice()))}>Cho thiết bị mới vào từ internet, 10 phút</button>}
+      <Problem text={error} />
+      <div className="buttons"><button onClick={onClose}>Đóng</button></div>
+    </Dialog>
+  );
+}
+
 const KINDS: Record<string, string> = {
   'account.created': 'Tạo tài khoản', 'login.failed': 'Đăng nhập sai mật khẩu', 'device.requested': 'Xin vào tài khoản', 'device.recovered': 'Vào bằng mã khôi phục',
-  'device.approved': 'Duyệt thiết bị', 'device.revoked': 'Thu hồi thiết bị', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ',
+  'device.approved': 'Duyệt thiết bị', 'pairing.opened': 'Mở cho thiết bị mới từ internet', 'device.revoked': 'Thu hồi thiết bị', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ',
   'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 

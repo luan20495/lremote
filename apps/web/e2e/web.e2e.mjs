@@ -744,6 +744,60 @@ try {
     await s2.close();
   });
 
+  await step('new device from the internet: refused until an approved device lets one in', async () => {
+    const home = await serve({ tunnelPort: 0 });
+    const outside = `http://localhost:${home.tunnelPort}`;
+    await page.goto(home.url);
+    await button('Chưa có tài khoản? Tạo mới').click();
+    await signIn('Home browser');
+    await page.getByLabel('Tôi đã lưu').check();
+    await button('Tiếp tục').click();
+    await see('Chưa có máy nào để điều khiển.', { exact: false });
+
+    await page.goto(outside);
+    await signIn('Away browser');
+    await see('Máy chủ đang khoá thiết bị mới từ internet.', { exact: false });
+    await shot('13-pairing-closed');
+
+    const openDoor = async () => {
+      await button('Thêm thiết bị').click();
+      await button('Cho thiết bị mới vào từ internet, 10 phút').click();
+      await see('Một thiết bị mới đăng nhập được tới', { exact: false });
+    };
+    await page.goto(home.url);
+    await openDoor();
+    await shot('14-add-device');
+    await button('Đóng').click();
+    await button('Thêm thiết bị').click();
+    await see('Một thiết bị mới đăng nhập được tới', { exact: false });
+    // The request arrives while the dialog is open: it gives way to the request.
+    const { NoiDeskClient, MemoryStore } = await import('@noidesk/core');
+    const phone = new NoiDeskClient({ store: new MemoryStore() });
+    await phone.login({ serverUrl: outside, email: EMAIL, password: PASS, name: 'Away phone', platform: 'ios', canHost: false });
+    await button('Xem mã và duyệt').waitFor();
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    await button('Lịch sử').click();
+    await see('Mở cho thiết bị mới từ internet');
+    await button('Đóng').click();
+
+    // One opening admits one device only.
+    await page.goto(outside);
+    await signIn('Away browser');
+    await see('Máy chủ đang khoá thiết bị mới từ internet.', { exact: false });
+    await page.goto(home.url);
+    await openDoor();
+    await page.goto(outside);
+    await signIn('Away browser');
+    await see('Chờ duyệt trình duyệt này');
+    await page.goto(home.url);
+    await page.locator('li', { hasText: 'Away browser' }).getByRole('button', { name: 'Xem mã và duyệt' }).click();
+    await button('Mã khớp, duyệt').click();
+    await page.goto(outside);
+    await see('Chưa có máy nào để điều khiển.', { exact: false });
+    phone.disconnect();
+    await home.close();
+  });
+
   await step('no JavaScript or CSP errors on the page', async () => {
     const real = errors.filter((e) => !/Failed to load resource|WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(e));
     assert.deepEqual(real, []);

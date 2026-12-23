@@ -44,6 +44,10 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 
 `src/touch/{gestures,typing,view}.ts` are copies of `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@noidesk/core` so both apps share one version.
 
+## New devices from the internet
+
+A server at home refuses unknown devices from the internet with `pairing_closed`. **Thêm thiết bị** on an approved device lets one new device sign in within ten minutes; it still needs approval. Nothing changes on the local network.
+
 ## Tests
 
 ```bash
