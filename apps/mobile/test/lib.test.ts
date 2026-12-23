@@ -212,9 +212,10 @@ test('every shortcut key exists in the protocol', async () => {
 test('the key row matches each OS', () => {
   assert.deepEqual(modOrder(false), ['ctrl', 'meta', 'alt', 'shift']);
   assert.deepEqual(modOrder(true), ['ctrl', 'alt', 'meta', 'shift']);
-  const win = systemFirst(false).map((s) => s.hint);
-  const mac = systemFirst(true).map((s) => s.hint);
-  for (const h of ['Win', 'Alt Tab', 'Win D', 'Win E', 'Win Shift S', 'Ctrl Shift Esc']) assert.ok(win.slice(0, 8).includes(h), h);
-  for (const h of ['⌘ Space', '⌘ Tab', '⌃ ↑', '⌘ Q', '⇧ ⌘ 4', '⌥ ⌘ Esc']) assert.ok(mac.slice(0, 8).includes(h), h);
+  const codes = (mac: boolean) => systemFirst(mac).map((s) => s.codes.join('+'));
+  const win = codes(false);
+  for (const c of ['MetaLeft', 'AltLeft+Tab', 'MetaLeft+KeyD', 'MetaLeft+KeyE', 'MetaLeft+ShiftLeft+KeyS', 'ControlLeft+ShiftLeft+Escape', 'ControlLeft+KeyC']) assert.ok(win.includes(c), c);
+  for (const c of ['MetaLeft+Space', 'MetaLeft+Tab', 'ControlLeft+ArrowUp', 'MetaLeft+KeyQ', 'MetaLeft+ShiftLeft+Digit4', 'MetaLeft+AltLeft+Escape', 'MetaLeft+KeyC']) assert.ok(codes(true).includes(c), c);
+  assert.ok(systemFirst(false).every((s) => !/[()]/.test(s.label)));
   assert.equal(win.length, shortcuts(false).length);
 });

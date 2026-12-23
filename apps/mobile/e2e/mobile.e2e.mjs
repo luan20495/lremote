@@ -271,7 +271,7 @@ try {
     logged.length = 0;
     await press('Tổ hợp phím');
     await shot('07b-combinations');
-    await press('Ra màn hình nền');
+    await press('Hiện màn hình nền');
     await until('Win D', () => keysSent() === '+MetaLeft +KeyD -KeyD -MetaLeft');
     await press('Tổ hợp phím');
     logged.length = 0;
@@ -383,6 +383,7 @@ try {
       await extra.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Laptop mới', platform: 'mac', canHost: true });
     }, server.url);
     await page.getByText('Laptop mới xin vào tài khoản').waitFor({ timeout: 5000 });
+    assert.ok(await page.getByText('mà không phải hỏi lại').isVisible(), 'approval must state what it grants');
     await shot('16-approve-device');
     await press('Duyệt');
     await until('approved', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));

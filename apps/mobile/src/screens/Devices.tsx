@@ -57,6 +57,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
         <section class="ask" key={d.id}>
           <h2>{d.name} xin vào tài khoản</h2>
           <p>Chỉ duyệt khi đây là thiết bị của bạn và mã trên màn hình của nó giống mã này.</p>
+          <p>Duyệt xong, thiết bị này xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.</p>
           <Code publicKey={d.publicKey} />
           <Approve client={client} device={d} onError={setError} />
         </section>

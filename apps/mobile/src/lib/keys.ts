@@ -1,4 +1,6 @@
 /** Shortcuts for the remote computer's OS, and mapping from characters to physical keys. */
+import { SHORTCUTS } from '@noidesk/core';
+
 export type Mod = 'ctrl' | 'alt' | 'shift' | 'meta';
 export const MOD_CODE: Record<Mod, string> = { ctrl: 'ControlLeft', alt: 'AltLeft', shift: 'ShiftLeft', meta: 'MetaLeft' };
 /** Same order as on a real keyboard for each OS. */
@@ -8,48 +10,40 @@ export const modLabel = (m: Mod, mac: boolean): string =>
   mac ? { ctrl: '⌃ Control', alt: '⌥ Option', shift: '⇧ Shift', meta: '⌘ Command' }[m] : { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Win' }[m];
 
 export interface Shortcut { label: string; hint: string; codes: string[] }
-const C = 'ControlLeft', A = 'AltLeft', S = 'ShiftLeft', M = 'MetaLeft';
+const C = 'ControlLeft', S = 'ShiftLeft', M = 'MetaLeft';
 
-const WINDOWS: Shortcut[] = [
-  { label: 'Chép', hint: 'Ctrl C', codes: [C, 'KeyC'] },
-  { label: 'Dán', hint: 'Ctrl V', codes: [C, 'KeyV'] },
-  { label: 'Cắt', hint: 'Ctrl X', codes: [C, 'KeyX'] },
-  { label: 'Hoàn tác', hint: 'Ctrl Z', codes: [C, 'KeyZ'] },
-  { label: 'Làm lại', hint: 'Ctrl Y', codes: [C, 'KeyY'] },
-  { label: 'Chọn hết', hint: 'Ctrl A', codes: [C, 'KeyA'] },
-  { label: 'Lưu', hint: 'Ctrl S', codes: [C, 'KeyS'] },
-  { label: 'Đổi cửa sổ', hint: 'Alt Tab', codes: [A, 'Tab'] },
-  { label: 'Menu Start', hint: 'Win', codes: [M] },
-  { label: 'Ra màn hình nền', hint: 'Win D', codes: [M, 'KeyD'] },
-  { label: 'Mở thư mục', hint: 'Win E', codes: [M, 'KeyE'] },
-  { label: 'Chụp một vùng', hint: 'Win Shift S', codes: [M, S, 'KeyS'] },
-  { label: 'Đổi bộ gõ', hint: 'Win Space', codes: [M, 'Space'] },
-  { label: 'Quản lý tác vụ', hint: 'Ctrl Shift Esc', codes: [C, S, 'Escape'] },
-  { label: 'Đóng cửa sổ', hint: 'Alt F4', codes: [A, 'F4'] },
-];
-const MAC: Shortcut[] = [
-  { label: 'Chép', hint: '⌘ C', codes: [M, 'KeyC'] },
-  { label: 'Dán', hint: '⌘ V', codes: [M, 'KeyV'] },
-  { label: 'Cắt', hint: '⌘ X', codes: [M, 'KeyX'] },
-  { label: 'Hoàn tác', hint: '⌘ Z', codes: [M, 'KeyZ'] },
-  { label: 'Làm lại', hint: '⇧ ⌘ Z', codes: [S, M, 'KeyZ'] },
-  { label: 'Chọn hết', hint: '⌘ A', codes: [M, 'KeyA'] },
-  { label: 'Lưu', hint: '⌘ S', codes: [M, 'KeyS'] },
-  { label: 'Đổi app', hint: '⌘ Tab', codes: [M, 'Tab'] },
-  { label: 'Spotlight', hint: '⌘ Space', codes: [M, 'Space'] },
-  { label: 'Mission Control', hint: '⌃ ↑', codes: [C, 'ArrowUp'] },
-  { label: 'Chụp một vùng', hint: '⇧ ⌘ 4', codes: [S, M, 'Digit4'] },
-  { label: 'Đổi bộ gõ', hint: '⌃ Space', codes: [C, 'Space'] },
-  { label: 'Buộc thoát', hint: '⌥ ⌘ Esc', codes: [A, M, 'Escape'] },
-  { label: 'Đóng cửa sổ', hint: '⌘ W', codes: [M, 'KeyW'] },
-  { label: 'Thoát app', hint: '⌘ Q', codes: [M, 'KeyQ'] },
-];
-export const shortcuts = (mac: boolean) => (mac ? MAC : WINDOWS);
-/** OS-specific combinations come first in the key row while typing; copy, paste and the rest follow. */
-export const systemFirst = (mac: boolean): Shortcut[] => {
-  const all = shortcuts(mac);
-  return [...all.slice(7), ...all.slice(0, 7)];
+const EDITING: Record<'mac' | 'windows', Shortcut[]> = {
+  windows: [
+    { label: 'Chép', hint: 'Ctrl + C', codes: [C, 'KeyC'] },
+    { label: 'Dán', hint: 'Ctrl + V', codes: [C, 'KeyV'] },
+    { label: 'Cắt', hint: 'Ctrl + X', codes: [C, 'KeyX'] },
+    { label: 'Hoàn tác', hint: 'Ctrl + Z', codes: [C, 'KeyZ'] },
+    { label: 'Làm lại', hint: 'Ctrl + Y', codes: [C, 'KeyY'] },
+    { label: 'Chọn hết', hint: 'Ctrl + A', codes: [C, 'KeyA'] },
+    { label: 'Lưu', hint: 'Ctrl + S', codes: [C, 'KeyS'] },
+  ],
+  mac: [
+    { label: 'Chép', hint: '⌘ C', codes: [M, 'KeyC'] },
+    { label: 'Dán', hint: '⌘ V', codes: [M, 'KeyV'] },
+    { label: 'Cắt', hint: '⌘ X', codes: [M, 'KeyX'] },
+    { label: 'Hoàn tác', hint: '⌘ Z', codes: [M, 'KeyZ'] },
+    { label: 'Làm lại', hint: '⇧ ⌘ Z', codes: [S, M, 'KeyZ'] },
+    { label: 'Chọn hết', hint: '⌘ A', codes: [M, 'KeyA'] },
+    { label: 'Lưu', hint: '⌘ S', codes: [M, 'KeyS'] },
+    { label: 'Đóng cửa sổ', hint: '⌘ W', codes: [M, 'KeyW'] },
+  ],
 };
+const os = (mac: boolean) => (mac ? 'mac' : 'windows');
+
+/** The shared list from the core, with "Name (keys)" split in two. Esc already has its own key in the row. */
+const systemShortcuts = (mac: boolean): Shortcut[] =>
+  SHORTCUTS[os(mac)].filter((s) => s.codes.join() !== 'Escape').map(({ label, codes }) => {
+    const m = /^(.*?) \((.*)\)$/.exec(label);
+    return { label: m?.[1] ?? label, hint: m?.[2] ?? '', codes };
+  });
+export const shortcuts = (mac: boolean): Shortcut[] => [...EDITING[os(mac)], ...systemShortcuts(mac)];
+/** OS-specific combinations come first in the key row while typing; copy, paste and the rest follow. */
+export const systemFirst = (mac: boolean): Shortcut[] => [...systemShortcuts(mac), ...EDITING[os(mac)]];
 
 export const extraKeys = (mac: boolean): { label: string; code: string; name?: string }[] => [
   { label: 'Esc', code: 'Escape' }, { label: 'Tab', code: 'Tab' },

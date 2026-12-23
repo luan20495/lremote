@@ -67,6 +67,14 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
     if (arrow.current) arrow.current.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }, []);
 
+  // Most hosts accept without asking, so mention the consent dialog only when the answer is slow.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const t = setTimeout(() => setSlow(true), 2000);
+    return () => clearTimeout(t);
+  }, [session]);
+
   // --- Session ---
   useEffect(() => {
     setState({ state: 'waiting' });
@@ -379,7 +387,7 @@ export function Session({ client, device, onExit }: { client: NoiDeskClient; dev
         {state.state !== 'ended' && !shown && (
           <div class="cover" role="status">
             <h1>{device.name}</h1>
-            <p>{state.state === 'waiting' ? 'Đang chờ máy kia nhận phiên. Nếu có hộp thoại trên máy đó, hãy bấm đồng ý.' : 'Đang nối hình ảnh…'}</p>
+            <p>{state.state !== 'waiting' ? 'Đang nối hình ảnh…' : slow ? 'Đang chờ máy kia nhận phiên. Nếu có hộp thoại trên máy đó, hãy bấm đồng ý.' : 'Đang gọi máy kia…'}</p>
             <Button kind="plain" onClick={leave}>Huỷ</Button>
           </div>
         )}
