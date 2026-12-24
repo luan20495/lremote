@@ -52,10 +52,15 @@ export const systemFirst = (mac: boolean): Shortcut[] => {
   return [...all.slice(7), ...all.slice(0, 7)];
 };
 
-export const extraKeys = (mac: boolean): { label: string; code: string; name?: string }[] => [
+export interface SingleKey { label: string; code: string; name?: string }
+/** Keys needed most while typing. They follow the modifiers at the start of the key row. */
+export const mainKeys: SingleKey[] = [
   { label: 'Esc', code: 'Escape' }, { label: 'Tab', code: 'Tab' },
   { label: '←', code: 'ArrowLeft', name: 'Mũi tên trái' }, { label: '↑', code: 'ArrowUp', name: 'Mũi tên lên' },
   { label: '↓', code: 'ArrowDown', name: 'Mũi tên xuống' }, { label: '→', code: 'ArrowRight', name: 'Mũi tên phải' },
+];
+/** Rarely used keys, at the end of the key row, after the shortcuts. */
+export const moreKeys = (mac: boolean): SingleKey[] => [
   mac ? { label: '⌦', code: 'Delete', name: 'Xoá tới' } : { label: 'Del', code: 'Delete' }, { label: 'Home', code: 'Home' }, { label: 'End', code: 'End' },
   { label: 'PgUp', code: 'PageUp' }, { label: 'PgDn', code: 'PageDown' },
   ...Array.from({ length: 12 }, (_, i) => ({ label: `F${i + 1}`, code: `F${i + 1}` })),

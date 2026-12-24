@@ -1,7 +1,7 @@
 import { KEYS, toVideoPoint, type ViewerSession } from '@lremote/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Gestures, type Button, type Mode } from './gestures.js';
-import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, systemFirst, type Mod } from './keys.js';
+import { charToKey, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, systemFirst, type Mod, type SingleKey } from './keys.js';
 import { PAD, TypeBuffer } from './typing.js';
 import { View } from './view.js';
 
@@ -285,6 +285,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
     },
   }), [session, view, cursor, paint, tapKeys]);
 
+  const single = (k: SingleKey) => <button key={k.code} aria-label={k.name ?? k.label} onClick={() => tapKeys([k.code])}>{k.label}</button>;
   const keyboard = on && (
     <>
       <textarea ref={field} className="ghost" tabIndex={-1} aria-label="Gõ sang máy kia" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
@@ -308,20 +309,18 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
         // Block mousedown so that touching the key row does not blur the input.
         <div className="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
           <button className="hide" onClick={() => field.current?.blur()}>Cất</button>
-          <div className="rows">
-            <div className="row">
-              {modOrder(mac).map((m) => (
-                <button key={m} aria-pressed={mods.has(m)} onClick={() => {
-                  const next = new Set(live.current.mods);
-                  if (!next.delete(m)) next.add(m);
-                  setMods((live.current.mods = next));
-                }}>{modLabel(m, mac)}</button>
-              ))}
-              {extraKeys(mac).map((k) => <button key={k.code} aria-label={k.name ?? k.label} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
-            </div>
-            <div className="row">
-              {systemFirst(mac).map((k) => <button key={k.label} title={k.hint} onClick={() => tapKeys(k.codes)}>{k.label}</button>)}
-            </div>
+          {/* One row that scrolls sideways: the on-screen keyboard already takes half the height. */}
+          <div className="row">
+            {modOrder(mac).map((m) => (
+              <button key={m} aria-pressed={mods.has(m)} onClick={() => {
+                const next = new Set(live.current.mods);
+                if (!next.delete(m)) next.add(m);
+                setMods((live.current.mods = next));
+              }}>{modLabel(m, mac)}</button>
+            ))}
+            {mainKeys.map(single)}
+            {systemFirst(mac).map((k) => <button key={k.label} title={k.hint} onClick={() => tapKeys(k.codes)}>{k.label}</button>)}
+            {moreKeys(mac).map(single)}
           </div>
         </div>
       )}

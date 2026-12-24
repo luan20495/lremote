@@ -39,7 +39,7 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 - **Touch mode:** a tap clicks the spot touched, and a long press is a right click. Default on tablets.
 - **Both modes:** two fingers scroll, a pinch zooms, three fingers pan.
 - **Pointer:** drawn locally, 14 to 20 px tall depending on the zoom, with its tip on the click point. It flashes yellow whenever a click is sent, so a flash with no effect points to the remote machine.
-- **Keyboard:** the on-screen keyboard types straight into the remote machine, including Vietnamese input methods. The key row follows the host system.
+- **Keyboard:** the on-screen keyboard types straight into the remote machine, including Vietnamese input methods. The keys above it sit in one row that scrolls sideways, and they follow the host system: modifiers, Esc, Tab, arrows, shortcuts, then the rarely used keys. The strip with fill-in icons or arrows between that row and the iPhone keyboard belongs to the browser and iOS; web pages have no official way to hide it.
 - **Full screen:** the picture fills the page and only a small floating group remains, with the keyboard and toolbar buttons. Rotating a phone to landscape turns it on.
 - **Home Screen:** iPhone browsers keep their own bars. Adding the page to the Home Screen opens it without them.
 
