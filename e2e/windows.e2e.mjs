@@ -521,9 +521,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    assert.equal((await asAdministrator('net', 'user', 'lremote-test', password, '/add')).code, 0);
-    await asAdministrator('net', 'localgroup', 'Administrators', 'lremote-test', '/add');
-    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$c = New-Object PSCredential('lremote-test', (ConvertTo-SecureString '${password}' -AsPlainText -Force)); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
+    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
     assert.equal(made.code, 0, made.out);
     const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 20_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${made.out}`); });
     const r = {};
