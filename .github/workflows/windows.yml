@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
       - shell: bash
         run: |
-          reg query 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' | tr -d '\r'
+          reg query 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | tr -d '\r'
           cd tools/lock-probe
           gcc -O2 -municode -DUNICODE -D_UNICODE -static -s '-DSECURE_DESKTOP=L"Winlogon"' -DLOCK=LockWorkStation probe.c -o probe.exe -lgdi32 -luser32 -ladvapi32 -lwtsapi32 -ld3d11 -ldxgi
           printf '\n\n\n' | ./probe.exe || true
