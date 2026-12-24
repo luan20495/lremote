@@ -67,7 +67,9 @@ async function main() {
     await new Promise((r) => sim.stdout.once('data', r));
     const link = (a, b, p) => sim.stdin.write(`${a} ${b} ${p.delay} ${p.jitter ?? 0} ${p.loss ?? 0} ${p.kbit ?? 0} ${p.queue ?? 150} ${Number(p.block ?? 0)}\n`);
     const fast = { delay: 0.25 };
-    link(1, 2, fast); link(1, 3, fast); link(2, 3, fast);
+    const v6 = process.env.BENCH_ROUTES && existsSync('/proc/net/if_inet6');
+    link(1, 2, v6 ? { ...fast, block: 6 } : fast); link(1, 3, fast); link(2, 3, fast);
+    if (v6) for (const [i, ns] of [[1, 'ndA'], [2, 'ndB']]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
 
     for (const d of [':91', ':92']) procs.push(spawn('Xvfb', [d, '-screen', '0', '1300x800x24'], { stdio: 'ignore' }));
     await sleep(1200); // Until the displays accept windows.
@@ -160,8 +162,7 @@ async function main() {
       console.log(`TURN: counted ${((c1 - c0) / 1e6).toFixed(2)} MB, the network card saw ${((n1 - n0) / 1e6).toFixed(2)} MB (${((over - 1) * 100).toFixed(1)} % over)`);
       if (over < 1 || over > 1.15) throw new Error('the count is off');
       // Two machines whose IPv4 routers keep them apart, both with public IPv6: no TURN needed.
-      if (!existsSync('/proc/net/if_inet6')) return void console.log('IPv6: skipped, this kernel has none');
-      for (const [i, ns] of [[1, 'ndA'], [2, 'ndB']]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
+      if (!v6) return void console.log('IPv6: skipped, this kernel has none');
       link(1, 2, { delay: 15, block: 4 });
       const t6 = await view('dispatchEvent(new Event("online")), performance.now()');
       await until('direct over IPv6', () => view(`log.at(-1)?.network === 'internet'`), 30_000).catch(async (e) => {
