@@ -63,6 +63,7 @@ The app on the PC only carries the messages and cannot read them. `packages/prot
 What gets worse, and what stays:
 
 - A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. Revoke it, then press **Cập nhật** ("update") on the PC.
+- A program of the same person can keep the helper's four connections busy. Input then goes the ordinary way, as if this were off.
 - The picture still comes from the app. A malicious program that takes over the app could show the controlling person a false picture and lead them to click on something else.
 - The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
 
