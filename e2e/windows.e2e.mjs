@@ -429,27 +429,21 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     assert.throws(() => writeFileSync(`${folder}\\LRemoteInput.exe`, 'x'), /EPERM|EACCES|EBUSY/);
     const kernel32 = koffi.load('kernel32.dll');
     const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)');
+    const ProcessIdToSessionId = kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
     const pids = (await asAdministrator('powershell', '-NoProfile', '-Command', '(Get-Process LRemoteInput).Id')).out.trim().split(/\s+/).map(Number);
     assert.ok(pids.length === 2, `service and helper: ${pids}`);
     // What Windows wrote on the two processes, for the log.
-    const advapi32 = koffi.load('advapi32.dll');
-    const GetSecurityInfo = advapi32.func('uint32 __stdcall GetSecurityInfo(intptr handle, int type, uint32 what, void *a, void *b, void *c, void *d, _Out_ intptr *sd)');
-    const ToText = advapi32.func('int __stdcall ConvertSecurityDescriptorToStringSecurityDescriptorW(intptr sd, uint32 revision, uint32 what, _Out_ str16 *text, void *size)');
-    for (const pid of pids) {
-      const h = OpenProcess(0x20000, 0, pid);
-      const [sd, text] = [[0], [null]];
-      if (h && !GetSecurityInfo(h, 6, 0x4 | 0x10 | 0x1, null, null, null, null, sd)) ToText(sd[0], 1, 0x4 | 0x10 | 0x1, text, null);
-      console.log(`     ${pid}: ${text[0] ?? 'cannot be read'}`);
-    }
-    // The same, read with higher rights.
     const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
     console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
-    const open = pids.flatMap((pid) => [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
+    // Administrators may stop a service, and this account's administrator group is always on, unlike on a PC. So for the service, leave that one out.
+    const own = (pid) => { const s = [0]; ProcessIdToSessionId(pid, s); return s[0] !== 0; };
+    const open = pids.flatMap((pid) => [...(own(pid) ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
+    assert.equal(pids.filter(own).length, 1);
     assert.equal(open.join(), '', open.join());
     // Speaks to the pipe itself, without B's key.
     const session = [0];
-    kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)')(process.pid, session);
+    ProcessIdToSessionId(process.pid, session);
     const P = await import('../packages/protocol/dist/index.js');
     const mine = await P.generateDeviceKey();
     const s = connect(`\\\\.\\pipe\\LRemoteInput.${session[0]}`);

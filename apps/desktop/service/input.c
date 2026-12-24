@@ -655,11 +655,6 @@ int input_press(void) {
   BYTE b;
   int k;
   own_paths();
-  /* Windows starts a process with the usual permissions of its account, whatever the service asked for. */
-  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(CLOSED, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) {
-    SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, sa.lpSecurityDescriptor);
-    LocalFree(sa.lpSecurityDescriptor);
-  }
   if (!read_list(&allowed) || !my_sid(who, 128)) return NO_LIST;
   if (!load_ciphers()) return NO_CIPHERS;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
