@@ -3,7 +3,7 @@
  * Linux, root, with gcc, iproute2, coturn and Xvfb. Run: npm run bench:net
  * "click to picture": from sending a click to the pixel changing colour on the viewer, that is, the full loop.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -164,7 +164,13 @@ async function main() {
       for (const [i, ns] of [[1, 'ndA'], [2, 'ndB']]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
       link(1, 2, { delay: 15, block: 4 });
       const t6 = await view('dispatchEvent(new Event("online")), performance.now()');
-      await until('direct over IPv6', () => view(`log.at(-1)?.network === 'internet'`), 45_000);
+      await until('direct over IPv6', () => view(`log.at(-1)?.network === 'internet'`), 30_000).catch(async (e) => {
+        const seen = '.then((r) => [...r.values()].filter((x) => /candidate/.test(x.type)).map((x) => x.type === "candidate-pair" ? [r.get(x.localCandidateId)?.address, r.get(x.remoteCandidateId)?.address, x.state].join(" ") : [x.type, x.candidateType, x.address, x.url].join(" ")).join("\\n"))';
+        console.log('ping:', String(spawnSync('ip', ['netns', 'exec', 'ndA', 'ping', '-6', '-c', '2', '-W', '1', '2001:db8:9:2::2']).stdout));
+        console.log('viewer:', await view(`s.pc.getStats()${seen}`));
+        console.log('host:', await host(`sim.agent.current.pc.getStats()${seen}`));
+        throw e;
+      });
       console.log(`IPv6: ${await view(`s.pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); const p = r.get(t.selectedCandidatePairId); return r.get(p.localCandidateId).address + ' to ' + r.get(p.remoteCandidateId).address; })`)}, found by itself after ${Math.round(await view(`performance.now() - ${t6}`))} ms`);
     } else if (!process.env.BENCH_QUICK) {
       link(1, 2, { delay: 15, jitter: 2, kbit: 50_000 });
