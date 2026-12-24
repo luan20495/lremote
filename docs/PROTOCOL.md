@@ -167,7 +167,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 | `{t:'x', n, s}` | type a Unicode string, at most 1000 characters; for on-screen keyboards and input methods |
 | `{t:'r', n}` | release every key and button; send when the app loses focus or goes to the background |
 
-`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds, and `{t:'cursor', id?, png?, x?, y?, scale?}` when the pointer changes shape, for viewers that asked. The picture comes once per id; no id means hidden. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters), `{t:'view', hz?, cursor?}` (what this viewer can show, and whether it draws the pointer itself) and `{t:'desktop'}` (show the desktop, to get away from a window that takes no remote input).
+`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds, and `{t:'cursor', id?, png?, x?, y?, scale?}` when the pointer changes shape, for viewers that asked. The picture comes once per id; no id means hidden. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters) and `{t:'view', hz?, cursor?}` (what this viewer can show, and whether it draws the pointer itself).
 
 `SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
 
@@ -185,7 +185,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
   - New devices may sign in from the internet at any time. `pairing_closed` now means that strangers have used up the tries. ▸ Reword the texts about the ten minutes.
   - `cursor` and `view` on `control`, `opts.drawCursor` and the `cursor` event. ▸ Draw the pointer from it. `setRefreshRate(hz)` for displays above 60 Hz.
   - Buttons 3 and 4, `s` on `w`, event `z`, keys F13 to F24, Pause and the Japanese and Korean keys. `attachKeyboardMouse()` sends them all by itself.
-  - `desktop` on `control` and `showDesktop()`. ▸ Offer it while `info.refused`. `refused` now also covers a window with higher rights that is in front and swallows every move.
+  - `refused` now also covers a window with higher rights that is in front: Windows then drops every move and click, over any window. ▸ Say that, instead of "the other windows still work".
   - `LinkStats` gains `kbPerPicture`, `keyFrames`, `resent` and `encoder`.
 - v1, 2026-12-24, backward compatible; rebuild against `@lremote/core` to get it:
   - Packages are `@lremote/*` and the client class is `LRemoteClient`. Signed texts are accepted under two names, see section 5. The server also allows the origin `app://lremote`, and `GET /health` returns the name `lremote`.

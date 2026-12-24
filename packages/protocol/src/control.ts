@@ -30,8 +30,6 @@ export type ViewerControl =
   | { t: 'quality'; mode: QualityMode }
   /** What the viewer can use: pictures per second of its display, and whether it draws the pointer itself. */
   | { t: 'view'; hz?: number; cursor?: boolean }
-  /** Shows the desktop, to get away from a window that takes no remote input. For hosts that report `refused`. */
-  | { t: 'desktop' }
   | { t: 'clip'; text: string };
 
 export function parseViewerControl(raw: unknown): ViewerControl | null {
@@ -46,8 +44,6 @@ export function parseViewerControl(raw: unknown): ViewerControl | null {
       const hz = m['hz'];
       return { t: 'view', ...(typeof hz === 'number' && hz >= 1 && hz <= 1000 ? { hz } : {}), ...(typeof m['cursor'] === 'boolean' ? { cursor: m['cursor'] } : {}) };
     }
-    case 'desktop':
-      return { t: 'desktop' };
     case 'clip':
       return typeof m['text'] === 'string' && m['text'].length <= MAX_CLIPBOARD ? { t: 'clip', text: m['text'] } : null;
     default:

@@ -359,8 +359,6 @@ export class ViewerSession extends Emitter<Events> {
   }
   setDisplay = (id: string) => this.ctl({ t: 'display', id });
   setQuality = (mode: QualityMode) => this.ctl({ t: 'quality', mode });
-  /** Gets away from a window that takes no remote input, see `info.refused`. */
-  showDesktop = () => this.ctl({ t: 'desktop' });
   sendClipboard = (text: string) => text.length <= MAX_CLIPBOARD && this.ctl({ t: 'clip', text });
 
   private async stats(): Promise<void> {

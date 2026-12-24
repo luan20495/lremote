@@ -163,7 +163,7 @@ async function main() {
       if (!existsSync('/proc/net/if_inet6')) return void console.log('IPv6: skipped, this kernel has none');
       for (const [i, ns] of [[1, 'ndA'], [2, 'ndB']]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
       link(1, 2, { delay: 15, block: 4 });
-      const t6 = await view('performance.now()');
+      const t6 = await view('dispatchEvent(new Event("online")), performance.now()');
       await until('direct over IPv6', () => view(`log.at(-1)?.network === 'internet'`), 45_000);
       console.log(`IPv6: ${await view(`s.pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); const p = r.get(t.selectedCandidatePairId); return r.get(p.localCandidateId).address + ' to ' + r.get(p.remoteCandidateId).address; })`)}, found by itself after ${Math.round(await view(`performance.now() - ${t6}`))} ms`);
     } else if (!process.env.BENCH_QUICK) {

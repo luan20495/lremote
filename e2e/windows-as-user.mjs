@@ -9,28 +9,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import koffi from 'koffi';
 
-// Keeps its rights, so that it can bring Notepad to the front when the test asks for it with a file.
+// Keeps its rights, so that it can bring Notepad to the front, and put it away, when the test asks for it with a file.
 if (process.argv[2] === 'front') {
   const { existsSync, rmSync } = await import('node:fs');
   const user32 = koffi.load('user32.dll');
   const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
   const SetForegroundWindow = user32.func('int __stdcall SetForegroundWindow(intptr window)');
   const keybd_event = user32.func('void __stdcall keybd_event(uint8 key, uint8 scan, uint32 flags, uintptr extra)');
-  const { execFileSync } = await import('node:child_process');
-  const sys = join(process.env.SystemRoot, 'System32');
+  const ShowWindow = user32.func('int __stdcall ShowWindow(intptr window, int how)');
   setInterval(() => {
-    // On this runner the Windows shell has an administrator's rights too. Stop it, so that the test can start one with ordinary rights.
-    if (existsSync(`${process.argv[3]}-shell`)) {
-      try {
-        execFileSync(join(sys, 'reg.exe'), ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon', '/v', 'AutoRestartShell', '/t', 'REG_DWORD', '/d', '0', '/f']);
-        execFileSync(join(sys, 'taskkill.exe'), ['/f', '/im', 'explorer.exe']);
-      } catch (e) { console.log('could not stop the shell:', e.message.split('\n')[0]); }
-      rmSync(`${process.argv[3]}-shell`);
+    if (existsSync(`${process.argv[3]}-away`)) {
+      ShowWindow(FindWindowW('Notepad', null), 6);
+      rmSync(`${process.argv[3]}-away`);
     }
     if (!existsSync(process.argv[3])) return;
     // Windows lets a program change the front window only after it has seen some input.
     keybd_event(0x12, 0, 0, 0);
     keybd_event(0x12, 0, 2, 0);
+    ShowWindow(FindWindowW('Notepad', null), 9);
     SetForegroundWindow(FindWindowW('Notepad', null));
     rmSync(process.argv[3]);
   }, 100);

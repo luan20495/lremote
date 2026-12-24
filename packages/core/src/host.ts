@@ -29,7 +29,6 @@ export interface HostBridge {
   writeClipboard(text: string): void;
   locked?(): Promise<boolean>;
   refused?(): Promise<boolean>;
-  showDesktop?(): void;
   /** Reports the shape of the pointer now and whenever it changes, until called with null or the session ends. */
   watchCursor?(report: ((c: Omit<Extract<HostControl, { t: 'cursor' }>, 't'>) => void) | null): void;
 }
@@ -304,8 +303,6 @@ class HostSession {
       this.hostHz = d.hz;
       await this.applyQuality();
       await this.sendInfo();
-    } else if (m.t === 'desktop') {
-      bridge.showDesktop?.();
     } else if (m.t === 'view') {
       this.viewerHz = m.hz ?? this.viewerHz;
       if (m.cursor !== undefined) {

@@ -17,7 +17,6 @@ interface Bridge {
   input(e: InputEvent[]): void;
   writeClipboard(t: string): void;
   watchCursor(on: boolean): void;
-  showDesktop(): void;
   onCursor(fn: (c: NativeCursor) => void): void;
   state(s: { signedIn: boolean; link: string }): void;
   pending(name: string): void;
@@ -66,7 +65,6 @@ const bridge: HostBridge = {
   canInput: () => native.canInput(),
   locked: () => native.locked(),
   refused: () => native.refused(),
-  showDesktop: () => native.showDesktop(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
   watchCursor(report) {

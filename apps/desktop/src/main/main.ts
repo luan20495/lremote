@@ -1,6 +1,5 @@
 import { APP_NAME } from '@lremote/core';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, Tray, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
-import { execFile } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -327,10 +326,6 @@ handle(fromAgent, 'host:end', () => host.end());
 handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
 handle(fromAgent, 'host:refused', () => host.refused);
-listen(fromAgent, 'host:show-desktop', () => {
-  // The same thing as Win+D, done by the Windows shell, so it also works in front of an administrator's window.
-  if (host.controlledBy && process.platform === 'win32') execFile(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'explorer.exe'), ['shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}'], () => undefined);
-});
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
 listen(fromAgent, 'host:pending', (name: unknown) => {
   const n = new Notification({ title: 'Thiết bị mới xin vào', body: `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.` });
