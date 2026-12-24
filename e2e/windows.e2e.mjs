@@ -490,6 +490,12 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await probe.close();
   };
 
+  /** Both sides, for the log of a failure. */
+  const state = async () => {
+    const host = await soon('A', (await A.win('agent')).evaluate(async () => { const c = agent.current; const t = c?.stream?.getVideoTracks()[0]; return JSON.stringify(c && { ended: c.ended, secure: c.secure, guarded: c.guarded, key: !!c.guardKey, size: t?.getSettings().height, track: t?.readyState, pictures: c.feed?.pictures, locked: await window.host.locked() }); })).catch((e) => e.message);
+    const viewer = await soon('B', remote.evaluate(() => JSON.stringify([session.state, session.reachesAdministrator, session.info]))).catch((e) => e.message);
+    return `ordinary: ${ordinary()}; A: ${host}; B: ${viewer}; setup.log: ${existsSync(`${folder}\\setup.log`) ? readFileSync(`${folder}\\setup.log`, 'utf8').slice(-600) : 'none'}`;
+  };
   const password = `Lr-${crypto.randomUUID()}`;
   /** Lifts the lock picture, types, and presses Enter. */
   const unlock = async (between = async () => {}) => {
@@ -550,12 +556,12 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
 
   await step('secure desktop: a session that starts while the PC is locked', async () => {
     assert.ok(user32.func('int __stdcall LockWorkStation()')());
-    await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('second-lock'); throw new Error(`${e.message} ${ordinary()} ${await remote.evaluate(() => JSON.stringify([session.state, session.reachesAdministrator, session.info]))} setup.log: ${readFileSync(`${folder}\\setup.log`, 'utf8').slice(-600)}`); });
+    await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('second-lock'); throw new Error(`${e.message} ${await state()}`); });
     await remote.evaluate(() => session.end());
     await sleep(1500);
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
     await until('connected', async () => await remote.evaluate(() => session.state === 'connected'), 20_000).catch(async (e) => { throw new Error(`${e.message}: ${await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | '))}`); });
-    await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); const a = await (await A.win('agent')).evaluate(async () => { const c = agent.current; const t = c.stream.getVideoTracks()[0]; return JSON.stringify({ secure: c.secure, guarded: c.guarded, key: !!c.guardKey, set: t.getSettings(), state: t.readyState, pictures: c.feed.pictures, locked: await host.locked() }); }); throw new Error(`${e.message} ${a} ${await remote.evaluate(() => JSON.stringify([session.reachesAdministrator, session.info]))}`); });
+    await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); throw new Error(`${e.message} ${await state()}`); });
     await unlock();
   });
 
