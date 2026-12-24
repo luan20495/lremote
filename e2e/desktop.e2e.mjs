@@ -167,7 +167,7 @@ try {
     await box.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
     await ui.getByText(`Đã đặt lại mật khẩu của ${EMAIL}`).waitFor();
     assert.match(await app.evaluate(() => globalThis.asked), new RegExp(EMAIL));
-    await ui.getByRole('button', { name: 'Thiết bị' }).click();
+    await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
   await step('B signs in, A compares the code and approves', async () => {

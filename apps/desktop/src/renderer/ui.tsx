@@ -489,7 +489,7 @@ function AdminWindows({ s: { admin, controlledBy }, me }: { s: Status; me: Me })
       {admin.on && missing.length > 0 && <p className="caution">Chưa có trong danh sách: {missing.map((d) => d.name).join(', ')}. Bấm Cập nhật để thêm.</p>}
       {stale && !missing.length && <p className="caution">Danh sách hoặc phiên bản đã cũ. Bấm Cập nhật.</p>}
       <div className="row wrap">
-        {!admin.on ? <button disabled={admin.busy || !!controlledBy || !mine.length} onClick={go(all)}>Bật cho {mine.length} thiết bị của tôi</button> : <>
+        {!admin.on ? <button disabled={admin.busy || !!controlledBy || !mine.length} onClick={go(all)}>{mine.length ? `Bật cho ${mine.length} thiết bị của tôi` : 'Bật'}</button> : <>
           {(stale || missing.length > 0) && <button disabled={admin.busy || !!controlledBy || !mine.length} onClick={go(all)}>Cập nhật</button>}
           <button disabled={admin.busy || !!controlledBy} onClick={go(null)}>Tắt</button></>}
       </div>

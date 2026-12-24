@@ -44,7 +44,7 @@ const step = async (name, fn) => {
     console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}\n     ${e.message.split('\n')[0]}`);
+    console.log(`FAIL ${name}\n     ${e.message.split('\n').filter((l) => l.trim()).slice(0, 8).join(' | ')}`);
   }
 };
 
@@ -278,7 +278,7 @@ const details = async () => {
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
   const steps = await turn(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
-  const fine = await turn(() => { for (let i = 0; i < 5; i++) session.wheel(0, -10); });
+  const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
   assert.equal(steps, -240, 'two steps of 120');
   // X11 knows only whole steps.
   if (process.platform === 'win32') assert.equal(fine, 60, `a trackpad moves by less than a step: ${fine}`);
@@ -430,16 +430,17 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const kernel32 = koffi.load('kernel32.dll');
     const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)');
     const ProcessIdToSessionId = kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
-    const pids = (await asAdministrator('powershell', '-NoProfile', '-Command', '(Get-Process LRemoteInput).Id')).out.trim().split(/\s+/).map(Number);
+    const found = (await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process LRemoteInput | ForEach-Object { "$($_.Id) $($_.SessionId)" }')).out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number));
+    const pids = found.map(([pid]) => pid);
+    const helper = found.find(([, session]) => session !== 0)?.[0];
     assert.ok(pids.length === 2, `service and helper: ${pids}`);
     // What Windows wrote on the two processes, for the log.
     const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
     console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
     // Administrators may stop a service, and this account's administrator group is always on, unlike on a PC. So for the service, leave that one out.
-    const own = (pid) => { const s = [0]; ProcessIdToSessionId(pid, s); return s[0] !== 0; };
-    const open = pids.flatMap((pid) => [...(own(pid) ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
-    assert.equal(pids.filter(own).length, 1);
+    const open = pids.flatMap((pid) => [...(pid === helper ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
+    assert.ok(helper);
     assert.equal(open.join(), '', open.join());
     // Speaks to the pipe itself, without B's key.
     const session = [0];
