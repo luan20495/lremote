@@ -1,6 +1,6 @@
 # Thử LRemote trong cùng một mạng
 
-Bản 0.1.8, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
+Bản 0.1.9, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
 Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó.
 
@@ -16,7 +16,7 @@ LRemote là tên mới của NoiDesk. Tài khoản, thiết bị và cài đặt
 
 **Windows**
 
-1. Giải nén tệp zip, chạy **LRemote-0.1.8-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
+1. Giải nén tệp zip, chạy **LRemote-0.1.9-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
 2. Tường lửa hỏi thì cho phép **mạng riêng**. Bước này bắt buộc nếu Windows làm máy chủ.
 
 **Mac**

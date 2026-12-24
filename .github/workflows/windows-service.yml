@@ -20,11 +20,20 @@ jobs:
           npm run build
           apps/desktop/service/build.sh apps/desktop/native
       - name: The server in Node mode
-        shell: bash
-        run: E2E_HOME="$PWD/seed" node e2e/service.e2e.mjs
+        shell: pwsh
+        run: |
+          $env:E2E_HOME = "$PWD\seed"
+          node e2e/service.e2e.mjs
+          exit $LASTEXITCODE
+      # The same steps as tools/pack-linux.sh, which makes the installers people get.
       - name: Package
-        working-directory: apps/desktop
-        run: npx electron-builder --win dir --x64
+        shell: bash
+        run: |
+          tools/stage.sh win32-x64 node_modules/@koromix/koffi-win32-x64 apps/desktop/release/stage
+          E=$(node -p "require('./node_modules/electron/package.json').version")
+          cd apps/desktop
+          npx electron-builder --win dir --x64 -c.directories.app=release/stage -c.electronVersion="$E" -c.npmRebuild=false
+          ls release/win-unpacked/resources release/win-unpacked/resources/service
       - name: The service
         shell: pwsh
         # The data comes from the server of the step before.

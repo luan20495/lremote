@@ -78,6 +78,23 @@ static BOOL delete_tree(const WCHAR *dir) {
   return RemoveDirectoryW(dir);
 }
 
+/* Antivirus software can hold a file for a moment after its program has ended. */
+static BOOL move_soon(const WCHAR *from, const WCHAR *to) {
+  int k;
+  for (k = 0; k < 40; k++) {
+    if (MoveFileExW(from, to, 0)) return TRUE;
+    if (GetLastError() != ERROR_ACCESS_DENIED && GetLastError() != ERROR_SHARING_VIOLATION) return FALSE;
+    Sleep(250);
+  }
+  return FALSE;
+}
+
+static BOOL delete_soon(const WCHAR *dir) {
+  int k;
+  for (k = 0; k < 40 && !delete_tree(dir); k++) Sleep(250);
+  return !exists(dir);
+}
+
 static BOOL same_content(const WCHAR *a, const WCHAR *b) {
   static BYTE x[65536], y[65536];
   DWORD n = 0, m = 0;
@@ -253,12 +270,18 @@ static int state(void) {
 
 static BOOL stop_service(void) {
   SERVICE_STATUS st = { 0 };
+  SERVICE_STATUS_PROCESS now = { 0 };
+  DWORD n;
   int k;
+  HANDLE p = NULL;
   SC_HANDLE s = open_service(SERVICE_STOP | SERVICE_QUERY_STATUS);
   if (!s) return FALSE;
+  if (QueryServiceStatusEx(s, SC_STATUS_PROCESS_INFO, (BYTE *)&now, sizeof now, &n) && now.dwProcessId) p = OpenProcess(SYNCHRONIZE, FALSE, now.dwProcessId);
   ControlService(s, SERVICE_CONTROL_STOP, &st);
   for (k = 0; k < 300 && QueryServiceStatus(s, &st) && st.dwCurrentState != SERVICE_STOPPED; k++) Sleep(100);
   CloseServiceHandle(s);
+  /* It says "stopped" a moment before it ends, and until then its file cannot be moved or deleted. */
+  if (p) { WaitForSingleObject(p, 10000); CloseHandle(p); }
   return st.dwCurrentState == SERVICE_STOPPED;
 }
 
@@ -356,7 +379,8 @@ static int turn_off(const WCHAR *owner) {
   firewall(FALSE);
   delete_tree(control);
   delete_tree(data);
-  delete_tree(program);
+  /* When the uninstaller calls the copy in this folder, that one file has to stay. */
+  if (_wcsnicmp(self, program, wcslen(program))) delete_soon(program); else delete_tree(program);
   return OK;
 }
 
@@ -369,12 +393,12 @@ static int update(const WCHAR *app) {
   delete_tree(next);
   if (!copy_program(app, next)) { delete_tree(next); note(L"copying the new version failed", GetLastError()); return COPY; }
   if (!stop_service()) { delete_tree(next); return SERVICE; }
-  if (!MoveFileExW(program, old, 0)) { delete_tree(next); start_service(); return COPY; }
-  if (MoveFileExW(next, program, 0) && start_service()) { delete_tree(old); return OK; }
+  if (!move_soon(program, old)) { delete_tree(next); start_service(); return COPY; }
+  if (move_soon(next, program) && start_service()) { delete_tree(old); return OK; }
   /* Back to the version that worked. */
   stop_service();
-  delete_tree(program);
-  MoveFileExW(old, program, 0);
+  delete_soon(program);
+  move_soon(old, program);
   delete_tree(next);
   note(L"the new version did not start; went back", 0);
   start_service();

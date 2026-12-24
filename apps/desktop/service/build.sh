@@ -3,8 +3,10 @@
 set -e
 O=$(mkdir -p "${1:?output folder}" && cd "$1" && pwd); cd "$(dirname "$0")"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-P=x86_64-w64-mingw32-; command -v ${P}gcc >/dev/null || P=
+# Linux has both tools with a prefix only. GitHub's Windows machines have gcc with and without it, windres only without.
+tool() { command -v "x86_64-w64-mingw32-$1" || command -v "$1" || { echo "MinGW-w64 is missing: no $1" >&2; exit 1; }; }
+GCC=$(tool gcc); WINDRES=$(tool windres)
 cp service.rc service.manifest service.ico "$T/"
-(cd "$T" && ${P}windres service.rc -O coff -o service.res)
-${P}gcc -O2 -Wall -Wextra -Wno-missing-field-initializers -municode -mwindows -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -static -s service.c "$T/service.res" -o "$O/LRemoteService.exe" \
+(cd "$T" && "$WINDRES" service.rc -O coff -o service.res)
+"$GCC" -O2 -Wall -Wextra -Wno-missing-field-initializers -municode -mwindows -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -static -s service.c "$T/service.res" -o "$O/LRemoteService.exe" \
   -ladvapi32 -lshell32 -lole32 -luuid -luser32 -lbcrypt

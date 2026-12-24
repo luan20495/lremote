@@ -48,7 +48,7 @@ Step 'starts with Windows, under its own account' {
   & sc.exe qprivs LRemoteServer 512 | Out-String | Write-Host
   $s.PathName
 }
-& icacls $dir "$dir\data" "$dir\control" "$dir\data\server.key" "$dir\control\status.json" $program | Write-Host
+foreach ($p in $dir, "$dir\data", "$dir\control", "$dir\data\server.key", "$dir\control\status.json", $program) { & icacls.exe $p | Write-Host }
 
 Step 'an ordinary person cannot read the accounts, send requests or replace the program' {
   $word = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + '!aA1'
@@ -59,7 +59,7 @@ Step 'an ordinary person cannot read the accounts, send requests or replace the 
     $out = "$env:PUBLIC\plain.txt"
     $try = @"
 `$r = @{}
-function T(`$n, `$f) { try { & `$f | Out-Null; `$r[`$n] = 'ALLOWED' } catch { `$r[`$n] = 'denied' } }
+function T(`$n, `$f) { try { & `$f | Out-Null; `$r[`$n] = 'ALLOWED' } catch { `$r[`$n] = 'denied (' + (`$_.Exception.Message -replace '[;\r\n]', ' ') + ')' } }
 `$ErrorActionPreference = 'Stop'
 T 'read key' { Get-Content '$dir\data\server.key' }
 T 'list data' { Get-ChildItem '$dir\data' }

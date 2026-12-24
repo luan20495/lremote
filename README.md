@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.8. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-24, desktop version 0.1.9. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|

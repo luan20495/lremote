@@ -1,6 +1,6 @@
 # Windows service
 
-Status, 2026-12-24: the product owner agreed to a service, and the server part is built (0.1.8). The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
+Status, 2026-12-24: the product owner agreed to a service, and the server part is built (0.1.9). The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
 
 ## The server at boot (built)
 
