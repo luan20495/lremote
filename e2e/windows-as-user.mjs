@@ -17,6 +17,7 @@ if (process.argv[2] === 'front') {
   const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
   const SetForegroundWindow = user32.func('int __stdcall SetForegroundWindow(intptr window)');
   const keybd_event = user32.func('void __stdcall keybd_event(uint8 key, uint8 scan, uint32 flags, uintptr extra)');
+  const MoveWindow = user32.func('int __stdcall MoveWindow(intptr window, int x, int y, int w, int h, int paint)');
   const ShowWindow = user32.func('int __stdcall ShowWindow(intptr window, int how)');
   setInterval(() => {
     // A command that needs an administrator, as if the person had answered Windows' prompt.
@@ -36,6 +37,8 @@ if (process.argv[2] === 'front') {
     keybd_event(0x12, 0, 0, 0);
     keybd_event(0x12, 0, 2, 0);
     ShowWindow(FindWindowW('Notepad', null), 9);
+    // Beside the window that counts clicks, which opens at the bottom left.
+    MoveWindow(FindWindowW('Notepad', null), 500, 80, 480, 340, 1);
     SetForegroundWindow(FindWindowW('Notepad', null));
     rmSync(process.argv[3]);
   }, 100);
@@ -55,9 +58,17 @@ const ConvertStringSidToSidW = advapi32.func('int __stdcall ConvertStringSidToSi
 const GetLengthSid = advapi32.func('uint32 __stdcall GetLengthSid(void *sid)');
 const SetTokenInformation = advapi32.func('__stdcall', 'SetTokenInformation', 'int', ['intptr', 'int', koffi.pointer(LABEL), 'uint32']);
 
+const AdjustTokenPrivileges = advapi32.func('int __stdcall AdjustTokenPrivileges(intptr token, int none, const void *change, uint32 size, void *old, void *used)');
+
 const [token, sid] = [[0], [null]];
-const ok = OpenProcessToken(GetCurrentProcess(), 0x0080 | 0x0008, token) && ConvertStringSidToSidW('S-1-16-8192', sid)
+const ok = OpenProcessToken(GetCurrentProcess(), 0x0080 | 0x0020 | 0x0008, token) && ConvertStringSidToSidW('S-1-16-8192', sid)
   && SetTokenInformation(token[0], 25, { sid: sid[0], attributes: 0x20 }, koffi.sizeof(LABEL) + GetLengthSid(sid[0]));
+// People do not have these: take ownership, back up, restore, debug. With the last one every process can be opened.
+for (const privilege of [9, 17, 18, 20]) {
+  const change = Buffer.alloc(16);
+  [1, privilege, 0, 4].forEach((v, i) => change.writeUInt32LE(v, i * 4));
+  AdjustTokenPrivileges(token[0], 0, change, change.length, null, null);
+}
 console.log(ok ? 'running with ordinary rights' : 'COULD NOT lower rights; the test of a window with higher rights will be skipped');
 process.env.E2E_LOWERED = ok ? '1' : '';
 await import('./windows.e2e.mjs');

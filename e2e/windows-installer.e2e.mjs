@@ -98,12 +98,14 @@ const press = (it, name, exact = true) => it.ui.getByRole('button', { name, exac
 const shot = (it, name) => shots && it.ui.screenshot({ path: join(shots, `${name}.png`), fullPage: true }).catch(() => undefined);
 const EMAIL = 'owner@example.test';
 const PASS = 'a rather long password 1';
-const control = async (from, name) => {
+/** `administrator`: also wait until the helper for administrator windows takes the input. */
+const control = async (from, name, administrator = false) => {
   const row = from.ui.locator('.device', { hasText: name });
   await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
   await row.getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
   await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000);
+  if (administrator) await until('the helper accepts the device', () => remote.evaluate(() => window.session.reachesAdministrator), 20_000);
   await remote.evaluate(() => window.session.end());
   await sleep(500);
   await remote.close();
@@ -172,7 +174,7 @@ try {
     await press(A, 'Cài đặt');
     await press(A, 'Bật tự chạy');
     await until('the service', async () => { const s = await status(A); return s.service.on && !s.service.busy && s.server?.service; }, 150_000).catch(async (e) => {
-      throw new Error(`${e.message}; the page says: ${await A.ui.locator('.service').innerText()}`);
+      throw new Error(`${e.message}; the page says: ${await A.ui.locator('.service').last().innerText()}`);
     });
   };
   await step('the button "Bật tự chạy" moves the server into the service; A and B stay signed in', async () => {
@@ -205,6 +207,18 @@ try {
     assert.deepEqual([s.service.on, s.service.outdated, s.server.code], [true, false, code]);
   });
 
+  if (WINDOWS) await step('control of administrator windows, turned on with its button, takes the input of B', async () => {
+    await A.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+    await press(A, 'Cài đặt');
+    await press(A, 'Bật cho 1 thiết bị của tôi');
+    await A.ui.getByText('Dùng được: PC B.').waitFor({ timeout: 60_000 }).catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}; the page says: ${await A.ui.locator('.service').first().innerText()}`); });
+    await shot(A, '1b-administrator-windows');
+    const s = await status(A);
+    assert.deepEqual([s.admin.on, s.admin.outdated, s.admin.devices.length], [true, false, 1]);
+    await press(A, 'Thiết bị');
+    await control(B, 'PC A', true);
+  });
+
   await step('uninstalled: the service, its program and its firewall rules are gone, the data is handed back', async () => {
     await quit(A);
     await pc.uninstall();
@@ -212,6 +226,8 @@ try {
     assert.ok(existsSync(join(programData, 'LRemote', 'handover', 'server.key')), 'handover');
     if (WINDOWS) {
       assert.ok(!existsSync(join(process.env.ProgramFiles, 'LRemote Server')), 'program folder');
+      assert.ok(!existsSync(join(process.env.ProgramFiles, 'LRemote Input')), 'folder of the input helper');
+      assert.doesNotMatch(spawnSync('sc.exe', ['query', 'LRemoteInput'], { encoding: 'utf8' }).stdout, /RUNNING|STOPPED/);
       assert.notEqual(spawnSync('netsh.exe', ['advfirewall', 'firewall', 'show', 'rule', 'name=LRemote Server']).status, 0, 'firewall');
     }
     assert.ok(existsSync(join(appData, 'settings.json')), 'the app keeps its settings');

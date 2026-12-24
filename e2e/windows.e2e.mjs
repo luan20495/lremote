@@ -396,6 +396,8 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await remote.evaluate(() => { for (const c of ['KeyL', 'KeyR']) { session.key(c, true); session.key(c, false); } session.text(' Tiếng Việt 👍'); });
     await until('Notepad has unsaved text', async () => title() !== before, 5000);
     await screenshot('3d-typed-into-administrator-window');
+    writeFileSync(`${process.env.E2E_FRONT}-away`, '');
+    await until('Notepad put away', async () => !existsSync(`${process.env.E2E_FRONT}-away`), 5000);
     assert.equal(await soon('B', remote.evaluate(() => session.info.refused)), false);
     return `title of the window: ${title()}`;
   });
@@ -409,7 +411,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const pids = (await asAdministrator('powershell', '-NoProfile', '-Command', '(Get-Process LRemoteInput).Id')).out.trim().split(/\s+/).map(Number);
     assert.ok(pids.length === 2, `service and helper: ${pids}`);
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
-    for (const pid of pids) for (const access of [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000]) assert.equal(OpenProcess(access, 0, pid), 0, `access ${access.toString(16)} to ${pid}`);
+    for (const pid of pids) for (const access of [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000]) assert.equal(OpenProcess(access, 0, pid), 0, `access ${access.toString(16)} to ${pid} of ${pids}`);
     // Speaks to the pipe itself, without B's key.
     const session = [0];
     kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)')(process.pid, session);
