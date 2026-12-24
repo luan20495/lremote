@@ -245,5 +245,6 @@ try {
 for (const a of apps) try { a.app.process().kill(); } catch { /* gone */ }
 if (!WINDOWS) spawnSync(join(root, 'e2e/fake-service.mjs'), ['off'], { env: { ...process.env, ...fake } });
 await sleep(1000);
-rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+// On Windows a program that is still closing can hold its files. That says nothing about the steps above.
+try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { console.log(`Not cleaned up: ${e.message}`); }
 process.exit();
