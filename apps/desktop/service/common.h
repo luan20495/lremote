@@ -35,5 +35,6 @@ void input_paths(const WCHAR *program_files);
 int input_state(void);
 int input_run(void);
 int input_press(void);
+int input_check(void);
 int input_off(void);
 #endif

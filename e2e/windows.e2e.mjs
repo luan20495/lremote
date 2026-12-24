@@ -32,7 +32,7 @@ const until = async (what, fn, ms = 20_000) => {
 };
 /** A hung app never answers: give up on it, or the whole run hangs too. */
 const soon = (what, p, ms = 5000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
-setTimeout(() => { console.log('FAILED: the whole test took more than 7 minutes'); process.exit(1); }, 420_000).unref();
+setTimeout(() => { console.log('FAILED: the whole test took more than 9 minutes'); process.exit(1); }, 540_000).unref();
 let failed = 0;
 /** E2E_ONLY: part of a name, to repeat some steps without the others. */
 const only = process.env.E2E_ONLY && new RegExp(process.env.E2E_ONLY);
@@ -432,15 +432,14 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const ProcessIdToSessionId = kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
     const found = (await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process LRemoteInput | ForEach-Object { "$($_.Id) $($_.SessionId)" }')).out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number));
     const pids = found.map(([pid]) => pid);
-    const helper = found.find(([, session]) => session !== 0)?.[0];
-    assert.ok(pids.length === 2, `service and helper: ${pids}`);
+    const helpers = found.filter(([, session]) => session !== 0).map(([pid]) => pid);
+    assert.ok(pids.length === 3 && helpers.length === 2, `service, gatekeeper and hands: ${found.join(' | ')}`);
     // What Windows wrote on the two processes, for the log.
     const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
     console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
     // Administrators may stop a service, and this account's administrator group is always on, unlike on a PC. So for the service, leave that one out.
-    const open = pids.flatMap((pid) => [...(pid === helper ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
-    assert.ok(helper);
+    const open = pids.flatMap((pid) => [...(helpers.includes(pid) ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
     assert.equal(open.join(), '', open.join());
     // Speaks to the pipe itself, without B's key.
     const session = [0];
@@ -467,6 +466,77 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     assert.equal(await where(), at);
     s.destroy();
     assert.equal(await reaches(), true, 'the session of B is not disturbed');
+  });
+
+  const HKLM = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System';
+  const setting = (name, value) => asAdministrator('reg', 'add', HKLM, '/v', name, '/t', 'REG_DWORD', '/d', String(value), '/f');
+  const OpenInputDesktop = user32.func('intptr __stdcall OpenInputDesktop(uint32 flags, int inherit, uint32 access)');
+  const CloseDesktop = user32.func('int __stdcall CloseDesktop(intptr desktop)');
+  /** Ordinary programs may open the ordinary desktop and no other. */
+  const ordinary = () => { const d = OpenInputDesktop(0, 0, 1); if (d) CloseDesktop(d); return !!d; };
+  /** A pixel of what B sees, in 0..1. The sign on the secure desktop is at the top, in the middle. */
+  const pixel = (x, y) => soon('B', remote.evaluate(([x, y]) => { const v = document.querySelector('video'); const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'); c.drawImage(v, 0, 0); return [...c.getImageData(Math.floor(x * (v.videoWidth - 1)), Math.floor(y * (v.videoHeight - 1)), 1, 1).data].slice(0, 3); }, [x, y]));
+  const signShown = async () => { const [r, g, b] = await pixel(0.25, 0.006); return r > 140 && g < 80 && b < 80; };
+  /** In the log, because that can be read from everywhere. */
+  const picture = async (name) => console.log(`PICTURE ${name} ${await soon('B', remote.evaluate(async () => { const v = document.querySelector('video'); const c = new OffscreenCanvas(640, 480); c.getContext('2d').drawImage(v, 0, 0, 640, 480); const b = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.6 })).arrayBuffer()); return btoa(Array.from(b, (x) => String.fromCharCode(x)).join('')); }))}`);
+  const arrives = async () => {
+    await probe.open();
+    await click(...probe.at);
+    await until('a click on the ordinary desktop', async () => (await probe.log('mousedown')).length === 1, 5000);
+    await probe.close();
+  };
+
+  await step('secure desktop: B sees the lock screen with the sign on it, types the password and is back', async () => {
+    const password = `Lr-${crypto.randomUUID()}`;
+    assert.equal((await asAdministrator('net', 'user', process.env.USERNAME, password)).code, 0);
+    await setting('disablecad', 1); // As on a PC, unlike on a server.
+    assert.ok(user32.func('int __stdcall LockWorkStation()')());
+    await until('locked', async () => !ordinary(), 10_000);
+    await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('lock-nosign'); throw e; });
+    await picture('lock-1');
+    assert.equal(await soon('B', remote.evaluate(() => session.info.locked)), false, 'nothing to warn about');
+    await remote.evaluate(() => { session.key('Space', true); session.key('Space', false); });
+    await sleep(2500);
+    await picture('lock-2');
+    await remote.evaluate((p) => session.text(p), password);
+    await sleep(700);
+    await picture('lock-3');
+    await remote.evaluate(() => { session.key('Enter', true); session.key('Enter', false); });
+    await until('unlocked', async () => ordinary(), 15_000).catch(async (e) => { await picture('lock-stuck'); throw e; });
+    await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
+    await arrives();
+    assert.equal(await soon('B', remote.evaluate(() => session.state)), 'connected');
+  });
+
+  await step('secure desktop: B answers an administrator prompt', async () => {
+    await setting('ConsentPromptBehaviorAdmin', 2);
+    const proof = 'C:\\Users\\Public\\lremote-uac.txt';
+    // A task with the limited rights that people's programs have.
+    const run = `powershell -NoProfile -WindowStyle Hidden -Command Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'`;
+    const made = await asAdministrator('schtasks', '/create', '/tn', 'lremote-uac', '/tr', run, '/sc', 'once', '/st', '00:00', '/rl', 'LIMITED', '/it', '/f');
+    assert.equal(made.code, 0, made.out);
+    await asAdministrator('schtasks', '/run', '/tn', 'lremote-uac');
+    await until('the prompt', async () => !ordinary(), 20_000);
+    await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('uac-nosign'); throw e; });
+    await sleep(1500);
+    await picture('uac');
+    await remote.evaluate(() => session.combo('AltLeft', 'KeyY'));
+    await until('answered', async () => ordinary(), 8000);
+    await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8')), 10_000);
+    await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
+    await arrives();
+    await setting('ConsentPromptBehaviorAdmin', 0);
+  });
+
+  await step('secure desktop: a session that starts while the PC is locked', async () => {
+    assert.ok(user32.func('int __stdcall LockWorkStation()')());
+    await until('B sees the sign', signShown, 10_000);
+    await remote.evaluate(() => session.end());
+    await sleep(1500);
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    await until('connected', async () => await remote.evaluate(() => session.state === 'connected'), 20_000).catch(async (e) => { throw new Error(`${e.message}: ${await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | '))}`); });
+    await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); throw e; });
+    return 'left locked';
   });
 
   await step('turned off: everything is removed, and B goes on the ordinary way', async () => {

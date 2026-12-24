@@ -394,8 +394,9 @@ int wmain(int argc, WCHAR **argv) {
   /* This file starts from a folder that other programs can write to, so load system libraries only from the system. */
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   GetModuleFileNameW(NULL, self, PATHS);
-  /* These two already run from their own folder, and the helper has no variables that would tell it where that is. */
+  /* These already run from their own folder, and the helpers have no variables that would tell them where that is. */
   if (argc == 2 && !wcscmp(argv[1], L"input-run")) return input_run();
+  if (argc == 2 && !wcscmp(argv[1], L"input-check")) return input_check();
   if (argc == 2 && !wcscmp(argv[1], L"input-press")) return input_press();
   if (FAILED(SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, NULL, &folder))) return FAILED;
   join(program, folder, TITLE);
