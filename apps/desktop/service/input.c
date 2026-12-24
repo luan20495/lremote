@@ -41,10 +41,17 @@ enum { NO_LIST = 31, NO_CIPHERS = 32, NO_PIPE = 33 };
 
 static WCHAR folder[PATHS], exe[PATHS], list[PATHS];
 
-void input_paths(const WCHAR *program_files) {
-  join(folder, program_files, L"LRemote Input");
+static void paths(void) {
   join(exe, folder, L"LRemoteInput.exe");
   join(list, folder, L"devices.txt");
+}
+void input_paths(const WCHAR *program_files) { join(folder, program_files, L"LRemote Input"); paths(); }
+/* For the two that run from there. */
+static void own_paths(void) {
+  wcscpy(folder, self);
+  *wcsrchr(folder, L'\\') = 0;
+  paths();
+  wcscpy(log_folder, folder);
 }
 int input_state(void) { return service_state(NAME); }
 
@@ -107,9 +114,10 @@ static int turn_on(const WCHAR *owner, int count, WCHAR **keys) {
   if (count < 2 || count > DEVICES + 1) return USAGE;
   for (k = 0; k < count; k++) if (!is_base64url(keys[k], KEY)) return USAGE;
   if (had && !stop_service(NAME)) return SERVICE;
-  /* Protected, and readable by everyone, so the app can show who is on the list. */
+  /* Protected, and readable by everyone, so the app can show who is on the list. The label keeps out programs with ordinary
+     rights even where the person's administrator group is always on. */
   if (!had) delete_tree(folder);
-  if (!exists(folder) && !make_folder(folder, L"(A;OICI;0x1200a9;;;BU)")) return COPY;
+  if (!exists(folder) && !make_folder(folder, L"(A;OICI;0x1200a9;;;BU)S:(ML;OICI;NW;;;HI)")) return COPY;
   swprintf(next, PATHS, L"%ls.new", exe);
   swprintf(old, PATHS, L"%ls.old", exe);
   DeleteFileW(old);
@@ -299,7 +307,6 @@ static void WINAPI service_main(DWORD argc, WCHAR **argv) {
   stopping = CreateEventW(NULL, TRUE, FALSE, NULL);
   changed = CreateEventW(NULL, FALSE, TRUE, NULL);
   if (!(handle = RegisterServiceCtrlHandlerExW(NAME, on_control, NULL))) return;
-  wcscpy(log_folder, folder);
   limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof limit);
   if (!load_sessions()) SetEvent(stopping);
@@ -322,6 +329,7 @@ static void WINAPI service_main(DWORD argc, WCHAR **argv) {
 
 int input_run(void) {
   SERVICE_TABLE_ENTRYW table[] = { { NAME, service_main }, { NULL, NULL } };
+  own_paths();
   return StartServiceCtrlDispatcherW(table) ? OK : FAILED;
 }
 
@@ -644,6 +652,7 @@ int input_press(void) {
   DWORD session = 0, n;
   BYTE b;
   int k;
+  own_paths();
   if (!read_list(&allowed) || !my_sid(who, 128)) return NO_LIST;
   if (!load_ciphers()) return NO_CIPHERS;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

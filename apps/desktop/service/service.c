@@ -394,6 +394,9 @@ int wmain(int argc, WCHAR **argv) {
   /* This file starts from a folder that other programs can write to, so load system libraries only from the system. */
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   GetModuleFileNameW(NULL, self, PATHS);
+  /* These two already run from their own folder, and the helper has no variables that would tell it where that is. */
+  if (argc == 2 && !wcscmp(argv[1], L"input-run")) return input_run();
+  if (argc == 2 && !wcscmp(argv[1], L"input-press")) return input_press();
   if (FAILED(SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, NULL, &folder))) return FAILED;
   join(program, folder, TITLE);
   wcscpy(log_folder, program);
@@ -406,8 +409,6 @@ int wmain(int argc, WCHAR **argv) {
 
   if (argc == 2 && !wcscmp(argv[1], L"run")) return StartServiceCtrlDispatcherW(table) ? OK : FAILED;
   if (argc == 2 && !wcscmp(argv[1], L"state")) return service_state(NAME);
-  if (argc == 2 && !wcscmp(argv[1], L"input-run")) return input_run();
-  if (argc == 2 && !wcscmp(argv[1], L"input-press")) return input_press();
   if (argc == 2 && !wcscmp(argv[1], L"input-state")) return input_state();
   /* Nothing to remove, so no reason to ask for rights. */
   if (argc == 2 && !wcscmp(argv[1], L"remove") && service_state(NAME) == NONE && input_state() == NONE) return OK;
