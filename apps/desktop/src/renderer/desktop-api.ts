@@ -5,12 +5,15 @@ export interface Status {
   agent: { signedIn: boolean; link: string };
   autostart: boolean;
   server: LocalServer | null;
+  service: { supported: boolean; on: boolean; busy: boolean; outdated: boolean };
 }
 export interface LocalServer {
   port: number;
   tunnel: number | null;
   code: string;
   addresses: string[];
+  /** The version Windows runs as a service, if it does. */
+  service?: string;
 }
 export interface DesktopApi {
   info(): Promise<{ platform: 'mac' | 'windows' | 'linux'; name: string; version: string }>;
@@ -23,6 +26,8 @@ export interface DesktopApi {
   setUnattended(id: string, publicKey: string | null): Promise<Status>;
   startServer(): Promise<LocalServer>;
   serverConfig(): Promise<string>;
+  /** Windows only. Asks the person, then Windows asks for administrator rights. */
+  service(what: 'on' | 'off' | 'update' | 'config'): Promise<void>;
   /** These two only work on the machine that runs the server. false: the person pressed Cancel. */
   serverEmails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<boolean>;

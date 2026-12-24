@@ -7,6 +7,7 @@ mkdir -p "$P/out"
 case $1 in
 win)
   "$R/tools/stage.sh" win32-x64 "$P/koffi/win32-x64" "$P/stage-win"
+  "$R/apps/desktop/service/build.sh" "$R/apps/desktop/native"
   cd "$R/apps/desktop"
   PATH=$P/bin:$PATH npx electron-builder --win nsis --x64 -c.directories.app="$P/stage-win" -c.directories.output="$P/out-win" -c.electronVersion="$E" -c.npmRebuild=false > "$P/win.log" 2>&1 || { grep -m3 -iE "error|⨯" "$P/win.log"; exit 1; }
   # Browsers sometimes rename a downloaded .exe, so ship it inside a zip.

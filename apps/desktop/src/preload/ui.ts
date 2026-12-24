@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('desktop', {
   setUnattended: call('app:unattended'),
   startServer: call('app:start-server'),
   serverConfig: call('app:server-config'),
+  service: call('app:service'),
   serverEmails: call('app:server-emails'),
   resetPassword: call('app:reset-password'),
   stopServer: call('app:stop-server'),

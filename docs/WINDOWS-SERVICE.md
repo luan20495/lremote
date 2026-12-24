@@ -1,14 +1,48 @@
-# Windows service for unattended access: design
+# Windows service
 
-Status: design only, 2026-12-24. Nothing here is built, and it waits for the product owner's decisions at the end.
+Status, 2026-12-24: the product owner agreed to a service, and the server part is built (0.1.8). The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
+
+## The server at boot (built)
+
+Turned off by default. In Settings, the person at the PC presses **Bật tự chạy** ("run by itself"); Windows asks for administrator rights once. From then on the server runs from the moment the PC starts. The PC itself can still be controlled only after someone signs in.
+
+| Piece | Where | Rights |
+|---|---|---|
+| `LRemoteService.exe on, off, update, config` | `apps/desktop/service/service.c`, started by the app | Administrator, for a few seconds, after the Windows prompt |
+| `LRemoteService.exe run` | A copy in `%ProgramFiles%\LRemote Server`, started by Windows | None: the virtual account `NT SERVICE\LRemoteServer`. Starts the server, restarts it, closes it. No network |
+| `LRemoteServer.exe` | The same folder: a copy of the app's program in Node mode, running `service.mjs` | The same account. Has the network |
+
+This part needs no LocalSystem process at all. What the service can reach:
+
+| Folder | Service | The person who turned it on | Other people |
+|---|---|---|---|
+| `%ProgramFiles%\LRemote Server` | Read | Read | Read |
+| `%ProgramData%\LRemote\data`: accounts, keys, settings, `service.log` | Read, write | Nothing | Nothing |
+| `%ProgramData%\LRemote\control`: status and requests | Read, write | Read, write | Nothing |
+
+- **Data moves, it is never shared.** `on` copies the server's data and reads every file back. If the service does not come up, everything is removed and the app's own server continues with the original. Once it runs, the app keeps that original as `server.before-service` and never uses it again, because old data could bring back a revoked device. `off` copies the data to `handover`, and the app takes it from there.
+- **Requests that need a person at the PC**, such as resetting a password, go through files in `control`, encrypted for the running server. Nothing was added to the network.
+- **Firewall.** `on` opens port 8787 for this one program: everywhere on private and domain networks, for the same subnet on public ones. `off` closes it.
+- **Sleep.** The PC does not sleep while the service runs.
+- **Updates.** Updating the app does not touch the service, because that needs administrator rights. Settings then offer **Cập nhật dịch vụ** ("update service"). A version that does not start is rolled back.
+- **Uninstalling the app** removes the service too and leaves the data in `handover`.
+- **Not from a remote session.** The app refuses while the PC is being controlled, and Windows shows its prompt where remote input does not reach.
+
+One weakness remains: the app itself is installed in the person's own folder, so a malicious program already running as that person could replace the installer part before they approve the Windows prompt. That is true of every per-user installer. It is why the lock screen part, which needs LocalSystem, should wait for a signed installer.
+
+`setup.log` in the program folder records what `on` and `update` did. To build the helper: `apps/desktop/service/build.sh <folder>` with MinGW-w64.
+
+Tests: `e2e/service.e2e.mjs` (the server in Node mode), `e2e/service-app.e2e.mjs` (the app moving its data, with a stand-in for the helper), and the `Windows service` workflow, which checks permissions, restarts, updates and removal on a real Windows.
+
+# Lock screen and sign-in: design
 
 ## Goal
 
-Today LRemote works only after someone signs in to Windows, and it cannot show the lock screen or administrator prompts. After a power cut, a person has to go to the PC, or Windows has to sign in by itself. The service removes that choice.
+LRemote controls a PC only after someone signs in to Windows, and it cannot show the lock screen or administrator prompts. After a power cut, a person has to go to the PC, or Windows has to sign in by itself. This part would remove that choice.
 
 | Situation | Today | With the service |
 |---|---|---|
-| After a restart, before sign-in | Server and PC unreachable | Server runs; the sign-in screen can be seen and used |
+| After a restart, before sign-in | Server runs with the service above; the PC cannot be controlled | The sign-in screen can be seen and used |
 | Lock screen | Picture stops, input is ignored | Seen and used |
 | Administrator prompts (UAC) | Picture freezes | Seen; answering them is a separate switch, off by default |
 
@@ -55,7 +89,7 @@ Rules for the build:
 ## Order of work
 
 1. **Probe.** A small test program for the real PC that answers three questions: can the helper see the lock screen, click on it, and type into the password box on that Windows version. Everything else depends on the answer.
-2. **Server in the service.** The server starts with Windows, and data moves out of the user's folder.
+2. **Server in the service.** Done, see above.
 3. **Lock screen and sign-in.**
 4. **UAC prompts**, if wanted.
 5. **Credential provider**, only if typing is blocked.
@@ -64,6 +98,6 @@ What can be tested on Linux with Wine: installing, starting and stopping the ser
 
 ## Decisions for the product owner
 
-1. May LRemote install a service with the highest rights on the PC? The installer would ask for administrator approval once.
+1. May LRemote install a service with the highest rights on the PC? The installer would ask for administrator approval once. **Yes, 2026-12-24.**
 2. Should a remote session be able to answer administrator prompts?
 3. Buy a code-signing certificate before this ships? Without one, Windows and antivirus software are more likely to warn about or block a program like this. Prices are in [DESIGN.md](DESIGN.md), section 8.

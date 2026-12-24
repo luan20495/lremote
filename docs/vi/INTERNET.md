@@ -26,9 +26,9 @@ Các bước này soạn theo tài liệu Cloudflare đọc ngày 23 và 24/12/2
 
 1. Trong LRemote, mở **Cài đặt**, bật **Mở LRemote khi đăng nhập vào máy** và **Không cho máy ngủ**. Đóng cửa sổ thì máy chủ vẫn chạy ở khay.
 2. Vào BIOS của PC, tìm mục tên kiểu **Restore on AC Power Loss** hoặc **After Power Failure**, chọn **Power On**.
-3. LRemote chỉ chạy sau khi có người đăng nhập Windows. Chọn một trong hai:
-   - **Tự đăng nhập Windows:** máy chủ và điều khiển từ xa tự có lại sau khi mất điện. Đổi lại, ai ngồi vào PC cũng vào được Windows. Dùng công cụ **Autologon** của Microsoft Sysinternals.
-   - **Không tự đăng nhập:** an toàn hơn, nhưng sau khi mất điện phải có người tới đăng nhập PC thì mọi máy mới nối lại được.
+3. Ngồi tại PC, vào **Cài đặt** > **Máy chủ**, bấm **Bật tự chạy** rồi cho phép khi Windows hỏi quyền quản trị (cần bản 0.1.8 trở lên). Từ đó máy chủ chạy ngay khi PC bật, kể cả chưa ai đăng nhập Windows, nên các máy khác nối lại được với nhau.
+4. Điều khiển chính PC này vẫn phải chờ có người đăng nhập Windows. Muốn điều khiển được PC ngay sau khi mất điện thì để Windows tự đăng nhập bằng công cụ **Autologon** của Microsoft Sysinternals. Đổi lại, ai ngồi vào PC cũng vào được Windows.
+5. Sau này sửa **Cấu hình qua internet** xong thì bấm **Áp dụng cấu hình**. Cập nhật app xong mà thấy nút **Cập nhật dịch vụ** thì bấm nút đó.
 
 Đừng khoá màn hình PC bằng Windows + L nếu muốn điều khiển nó từ xa: bản này chưa điều khiển được màn hình khoá.
 

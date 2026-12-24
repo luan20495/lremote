@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
-import { askServer, localServer, serverConfigFile, startLocalServer, stopLocalServer } from './local-server.js';
+import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
@@ -50,7 +50,7 @@ const host = new HostControl({
   info: () => agent?.webContents.send('host:permissions'),
 });
 
-const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), autostart: app.getLoginItemSettings().openAtLogin });
+const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), autostart: app.getLoginItemSettings().openAtLogin });
 const broadcast = () => ui?.webContents.send('status', status());
 
 // --- Windows ---
@@ -217,6 +217,20 @@ handle(fromUi, 'app:start-server', async () => {
 });
 handle(fromUi, 'app:server-config', () => shell.openPath(serverConfigFile()));
 handle(fromUi, 'app:stop-server', () => stopLocalServer());
+/** Off by default, and only for someone at the PC: Windows shows its administrator prompt where a remote session cannot reach it. */
+handle(fromUi, 'app:service', async (what: unknown) => {
+  if (!ui || (what !== 'on' && what !== 'off' && what !== 'update' && what !== 'config')) return;
+  if (host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
+  if (what === 'on') {
+    const { response } = await dialog.showMessageBox(ui, {
+      type: 'question', message: 'Cho máy chủ tự chạy khi PC bật?',
+      detail: 'LRemote cài một dịch vụ Windows, nên máy chủ chạy cả khi chưa ai đăng nhập. Windows sẽ hỏi quyền quản trị một lần. Máy chủ ngừng khoảng một phút, còn tài khoản và thiết bị đã duyệt vẫn giữ nguyên.\n\nKhi bật mục này, PC không tự ngủ.',
+      buttons: ['Bật', 'Huỷ'], defaultId: 0, cancelId: 1,
+    });
+    if (response !== 0 || host.controlledBy) return;
+  }
+  await changeService(what, broadcast);
+});
 handle(fromUi, 'app:server-emails', () => askServer({ do: 'emails' }));
 /** Resetting a password needs no old password, so someone must be at the server machine itself. */
 handle(fromUi, 'app:reset-password', async (email: unknown, next: unknown) => {
@@ -324,7 +338,8 @@ else {
     tray.on('double-click', showUi);
     updateTray();
     const up = settings().runServer ? startLocalServer(broadcast).catch((e: Error) => console.error(e.message)) : Promise.resolve();
-    void up.then(startAgent);
+    // A service may still be starting; the receiving side keeps trying by itself.
+    void (settings().service ? Promise.resolve() : up).then(startAgent);
     if (accessUndecided()) showUi();
     else if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
     // macOS does not tell us when permissions change in System Settings.

@@ -405,6 +405,26 @@ function RenewCodes() {
   );
 }
 
+/** Lets Windows run the server from the moment the PC starts. */
+function Service({ s: { service, server } }: { s: Status }) {
+  const [error, setError] = useState('');
+  const go = (what: 'on' | 'off' | 'update' | 'config') => () => { setError(''); desktop.service(what).catch((e) => setError(errorText(e))); };
+  return (
+    <div className="service">
+      <p><b>Tự chạy khi PC bật</b>: {service.busy ? 'đang đổi, chờ khoảng một phút…' : !service.on ? 'đang tắt' : server ? 'đang bật' : 'đã bật, nhưng máy chủ chưa chạy'}</p>
+      <p className="muted small">{service.on ? 'Máy chủ chạy cả khi chưa ai đăng nhập Windows, và PC không tự ngủ. Sửa tệp cấu hình xong thì bấm Áp dụng cấu hình.' : 'Máy chủ chạy ngay khi PC bật, kể cả sau khi mất điện và chưa ai đăng nhập Windows. Điều khiển chính PC này vẫn cần có người đăng nhập trước.'}</p>
+      {service.on && service.outdated && <p className="caution">Dịch vụ đang chạy bản {server?.service}, cũ hơn app. Bấm Cập nhật dịch vụ.</p>}
+      <div className="row wrap">
+        {!service.on ? <button disabled={service.busy} onClick={go('on')}>Bật tự chạy</button> : <>
+          {(service.outdated || !server) && <button disabled={service.busy} onClick={go('update')}>{server ? 'Cập nhật dịch vụ' : 'Cài lại dịch vụ'}</button>}
+          {server && <button disabled={service.busy} onClick={go('config')}>Áp dụng cấu hình</button>}
+          <button disabled={service.busy} onClick={go('off')}>Tắt tự chạy</button></>}
+      </div>
+      {error && <p className="bad" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () => void }) {
   const [pw, setPw] = useState({ current: '', next: '' });
   const [msg, setMsg] = useState('');
@@ -426,7 +446,8 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
         <Permissions s={s} /></div>
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
-        {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button><button onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button></div>}
+        {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button>{!s.service.on && <button disabled={s.service.busy} onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}</div>}
+        {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>

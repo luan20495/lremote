@@ -10,7 +10,7 @@ await Promise.all([
   build({ ...node, entryPoints: { main: 'src/main/main.ts', 'input-process': 'src/main/input-process.ts', selftest: 'src/main/input/selftest.ts', 'input.test': 'src/main/input/input.test.ts' } }),
   // The embedded server, so trying it on a local network takes a single app.
   build({
-    ...node, entryPoints: { server: 'src/main/server-entry.ts' }, external: ['electron', '@electric-sql/pglite', 'pg-native', '@nestjs/microservices', '@nestjs/microservices/*', '@nestjs/websockets', '@nestjs/websockets/*', 'class-transformer', 'class-transformer/*', 'class-validator'],
+    ...node, entryPoints: { server: 'src/main/server-entry.ts', service: 'src/main/service-entry.ts' }, external: ['electron', '@electric-sql/pglite', 'pg-native', '@nestjs/microservices', '@nestjs/microservices/*', '@nestjs/websockets', '@nestjs/websockets/*', 'class-transformer', 'class-transformer/*', 'class-validator'],
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" }, keepNames: true,
   }),
   // Preload scripts run in the sandbox, so they must be single-file CommonJS.

@@ -1,7 +1,9 @@
 import { APP_NAME } from '@lremote/core';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { homeServerEnv } from './server-env.js';
+import { askService, configureService, installService, readStatus, removeService, serviceSupported, takeBack, updateService } from './service.js';
 import { saveSettings, settings } from './settings.js';
 import { DIST } from './windows.js';
 
@@ -12,6 +14,8 @@ export interface LocalServer {
   addresses: string[];
   /** Port for a tunnel client on this machine, or null if something else holds it. */
   tunnel: number | null;
+  /** Set when Windows runs the server as a service: the version it runs. */
+  service?: string;
 }
 
 let proc: UtilityProcess | null = null;
@@ -20,8 +24,6 @@ let stopping = false;
 let failures = 0;
 let running: LocalServer | null = null;
 export const localServer = () => running;
-
-const KEYS = ['STUN_URLS', 'TURN_URLS', 'TURN_SECRET', 'CF_TURN_KEY_ID', 'CF_TURN_API_TOKEN', 'SIGNUP_CODE', 'ALLOWED_ORIGINS'];
 
 /** Config file of the embedded server; a template is created if it does not exist. */
 export function serverConfigFile(): string {
@@ -40,28 +42,15 @@ export function serverConfigFile(): string {
   return file;
 }
 
-function serverConfig(): Record<string, string> {
-  const out: Record<string, string> = {};
-  try {
-    for (const line of readFileSync(join(app.getPath('userData'), 'server.env.txt'), 'utf8').split(/\r?\n/)) {
-      const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
-      if (m && m[2] && KEYS.includes(m[1]!)) out[m[1]!] = m[2];
-    }
-  } catch {
-    // No config file yet.
-  }
-  return out;
-}
-
 /** Runs the server inside the app, for the local network only. Its data lives in the app's folder. */
 export function startLocalServer(changed: () => void): Promise<LocalServer> {
+  if (settings().service) return followService(changed);
   if (running) return Promise.resolve(running);
   stopping = false;
   return new Promise((resolve, reject) => {
-    const web = join(DIST, 'web');
     const p = (proc = utilityProcess.fork(join(DIST, 'server.mjs'), [], {
       serviceName: `${APP_NAME} Server`, stdio: 'pipe',
-      env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['LREMOTE_LOCAL_PORT'] ?? '8787', TUNNEL_PORT: process.env['LREMOTE_TUNNEL_PORT'] ?? '8788', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
+      env: { ...process.env, ...homeServerEnv({ settings: join(app.getPath('userData'), 'server.env.txt'), data: join(app.getPath('userData'), 'server'), web: join(DIST, 'web') }) },
     }));
     p.stderr?.on('data', (d: Buffer) => console.error('server:', d.toString().trim()));
     p.once('message', (m: { ok: boolean; error?: string } & LocalServer) => {
@@ -87,15 +76,88 @@ export function startLocalServer(changed: () => void): Promise<LocalServer> {
   });
 }
 
-export function stopLocalServer(): void {
+/** Resolves once the process is gone, because its data must not be copied while it writes. */
+function stopProcess(): Promise<void> {
   stopping = true;
+  const p = proc;
+  if (!p) return Promise.resolve();
+  return new Promise((resolve) => {
+    p.once('exit', () => resolve());
+    p.postMessage({ do: 'stop' });
+  });
+}
+
+export function stopLocalServer(): void {
+  if (settings().service) throw new Error('Tắt mục tự chạy khi PC bật trước.');
   saveSettings({ runServer: false });
-  proc?.postMessage({ do: 'stop' });
+  void stopProcess();
+}
+
+let following: NodeJS.Timeout | null = null;
+/** The service starts and stops by itself; this only keeps the app's picture of it current. */
+async function followService(changed: () => void): Promise<LocalServer> {
+  // Removed without this app, for example by an administrator: take the data back and run the server here again.
+  if (await takeBack()) {
+    saveSettings({ service: false });
+    return startLocalServer(changed);
+  }
+  const look = () => {
+    const s = settings().service ? readStatus() : null;
+    const before = JSON.stringify(running);
+    running = s && { port: s.port, fingerprint: s.fingerprint, code: s.code, addresses: s.addresses, tunnel: s.tunnel, service: s.version };
+    if (JSON.stringify(running) === before) return;
+    if (running) saveSettings({ pins: { ...settings().pins, [`localhost:${running.port}`]: running.fingerprint } });
+    changed();
+  };
+  following ??= setInterval(look, 2000);
+  look();
+  for (let i = 0; !running && i < 60; i++) await new Promise((r) => setTimeout(r, 1000));
+  if (!running) throw new Error('Dịch vụ máy chủ chưa chạy.');
+  return running;
+}
+function unfollow(): void {
+  if (following) clearInterval(following);
+  following = running = null;
+}
+
+let changing = false;
+export const serviceStatus = () => ({ supported: serviceSupported(), on: !!settings().service, busy: changing, outdated: !!running?.service && running.service !== app.getVersion() });
+
+/** The person has said yes in the app; Windows then asks for administrator rights itself. */
+export async function changeService(what: 'on' | 'off' | 'update' | 'config', changed: () => void): Promise<void> {
+  if (changing) throw new Error('Đang đổi dịch vụ, chờ một chút.');
+  if ((what === 'on') === !!settings().service) return;
+  if (what === 'on' && !running) throw new Error('Máy này chưa làm máy chủ.');
+  changing = true;
+  changed();
+  try {
+    if (what === 'update') return await updateService();
+    if (what === 'config') return await configureService(serverConfigFile());
+    if (what === 'on') {
+      await stopProcess();
+      try {
+        await installService(serverConfigFile());
+        saveSettings({ service: true, runServer: true });
+      } finally {
+        // After a refusal or a failure the app's own server simply continues.
+        await startLocalServer(changed);
+      }
+    } else {
+      await removeService();
+      unfollow();
+      saveSettings({ service: false });
+      await startLocalServer(changed);
+    }
+  } finally {
+    changing = false;
+    changed();
+  }
 }
 
 /** Talks to the server process directly, not over the network: only someone at this machine can. */
 let asked = 0;
 export function askServer(what: { do: 'emails' } | { do: 'reset-password'; email: string; next: string }): Promise<unknown> {
+  if (settings().service) return askService(what);
   const p = proc;
   if (!p || !running) return Promise.reject(new Error('Máy này không làm máy chủ.'));
   const id = ++asked;

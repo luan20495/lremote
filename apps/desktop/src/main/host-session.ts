@@ -218,8 +218,8 @@ export class HostControl {
     this.sign = { x: Math.max(a.x, Math.min(a.x + a.width - width, x)), y: a.y + (this.small ? 0 : 8), width, height };
     win.setBounds(this.sign);
     if (process.platform === 'darwin') return;
-    // Resizing the window itself lets clicks reach what is underneath. If the system insists on a larger one, cut it to
-    // shape. Leave the shape alone otherwise: an empty one makes the window ignore clicks on Linux, despite the documentation.
+    // Resizing the window itself lets clicks reach what is underneath. If the system insists on a larger one, as
+    // Windows does (72×39 for 72×10), cut it to shape. Leave the shape alone otherwise: an empty one makes the window ignore clicks on Linux, despite the documentation.
     const b = win.getBounds();
     const cut = b.width > width + 2 || b.height > height + 2;
     if (cut || this.shaped) win.setShape([{ x: 0, y: 0, width, height }]);

@@ -77,7 +77,7 @@ Cutting the direct route mid-session froze the picture for 4.3 seconds before it
 | Asleep | No. There is an option to keep the machine awake | Wake-on-LAN, later |
 | Mac lock screen | Unknown until tried on a real Mac | Possibly a separate pre-login process |
 | Windows lock screen | No | A Windows service installed with administrator rights |
-| After a restart, before sign-in | No | A Windows service; on a Mac, a pre-login agent and the `persistent-content-capture` entitlement, which must be requested from Apple. With FileVault on, nothing works before the disk is unlocked |
+| After a restart, before sign-in | The server runs if its Windows service is on. Controlling that machine: no | A Windows service; on a Mac, a pre-login agent and the `persistent-content-capture` entitlement, which must be requested from Apple. With FileVault on, nothing works before the disk is unlocked |
 | Windows administrator prompts and elevated windows | No. Windows blocks input from ordinary apps | A Windows service, or a signed app with uiAccess |
 
 ## 6. Keyboard

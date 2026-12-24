@@ -25,6 +25,8 @@ mac:
 win:
   target: [nsis]
   icon: build/icon.png
+  # Built by service/build.sh. See docs/WINDOWS-SERVICE.md.
+  extraResources: [{ from: native/LRemoteService.exe, to: service/LRemoteService.exe }]
 nsis:
   # The id Windows knows the installed app by. It comes from the first app id and must never change, or updates install a second copy.
   guid: 1f110eac-d5f8-5d7b-8bba-2bc1822b0aed

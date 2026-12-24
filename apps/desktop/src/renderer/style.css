@@ -52,5 +52,6 @@ fieldset { border: 0; padding: 0; margin: 0 0 14px; } legend { padding: 0; margi
 /* full screen: floating toolbar that ignores the pointer while hidden */
 .bar.float { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); width: max-content; max-width: 100vw; border: 1px solid #2c353f; border-top: 0; border-radius: 0 0 12px 12px; box-shadow: 0 6px 24px #000a; } .bar.away { visibility: hidden; }
 .tip { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px; background: #1a2027e6; font-size: 13px; pointer-events: none; }
+.service { border-top: 1px solid var(--line, #2c353f); margin: 12px 0; padding-top: 4px; }
 /* logo */
 .logo { width: 28px; height: 28px; display: block; } .logo.big { width: 64px; height: 64px; margin-bottom: 14px; }

@@ -24,6 +24,8 @@ export interface Settings {
   keepAwake: boolean;
   /** This machine runs the server for the local network. */
   runServer: boolean;
+  /** Windows runs that server as a service, so it works before anyone signs in. */
+  service?: boolean;
 }
 
 const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };

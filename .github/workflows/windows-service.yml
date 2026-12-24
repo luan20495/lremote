@@ -1,0 +1,31 @@
+# Installs the server as a Windows service on a real Windows and checks permissions, restarts, updates and removal.
+# Manual trigger only: Windows minutes cost twice as much as Linux minutes.
+name: Windows service
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Build
+        shell: bash
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          npm run build
+          apps/desktop/service/build.sh apps/desktop/native
+      - name: The server in Node mode
+        shell: bash
+        run: E2E_HOME="$PWD/seed" node e2e/service.e2e.mjs
+      - name: Package
+        working-directory: apps/desktop
+        run: npx electron-builder --win dir --x64
+      - name: The service
+        shell: pwsh
+        # The data comes from the server of the step before.
+        run: ./e2e/windows-service.ps1 -App "$PWD\apps\desktop\release\win-unpacked" -Data "$PWD\seed\data"

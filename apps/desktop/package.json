@@ -1,7 +1,7 @@
 {
   "name": "@lremote/desktop",
   "productName": "LRemote",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "type": "module",
   "description": "LRemote for Mac and Windows",
@@ -13,7 +13,7 @@
     "selftest": "node build.mjs && node dist/selftest.mjs",
     "test": "node build.mjs && node --test dist/input.test.mjs",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win"
+    "dist:win": "npm run build && bash service/build.sh native && electron-builder --win"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

@@ -17,19 +17,20 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.7. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-24, desktop version 0.1.8. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
-| Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6 and confirmed on GitHub's Windows Server 2025, not yet on a PC. Upgrading from 0.1.4, with Wine and between real Linux builds |
+| Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6, and the shrinking sign, fixed in 0.1.7: both confirmed on GitHub's Windows Server 2025, not yet on a PC. Upgrading from 0.1.4, with Wine and between real Linux builds |
 | Controlling a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
+| Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine. Permissions are not enforced there; the `Windows service` workflow checks them |
 | Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
 | Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
 | Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | Nothing yet | Simulated networks with a local coturn, and the tunnel listener with imitated tunnel requests. Never run behind a real Cloudflare Tunnel |
 
-Does not work yet: the Windows lock screen and administrator prompts, access before sign-in, file transfer, sound and automatic updates.
+Does not work yet: the Windows lock screen and administrator prompts, controlling a PC before someone signs in, file transfer, sound and automatic updates.
 
 ## Architecture
 
@@ -152,7 +153,7 @@ To reach it from the internet, follow [docs/vi/INTERNET.md](docs/vi/INTERNET.md)
 ## Known limits and next work
 
 1. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
-2. Unattended access: a Windows service for the lock screen, pre-login and administrator prompts. The [design](docs/WINDOWS-SERVICE.md) waits for the owner's decisions.
+2. Unattended access. The server can already start with Windows, before anyone signs in ([how](docs/WINDOWS-SERVICE.md)). Still open: the lock screen, the sign-in screen and administrator prompts. The first two wait for a test on a real PC, the last for the owner's decision.
 3. File transfer.
 4. Signed builds, then automatic updates.
 
