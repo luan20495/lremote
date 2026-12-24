@@ -6,10 +6,25 @@ on:
     inputs:
       compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
       only: { type: string, default: '', description: 'Only steps whose name matches this pattern' }
+      probe: { type: boolean, default: false, description: 'Only run tools/lock-probe: can a LocalSystem helper see and use the lock screen here' }
 permissions:
   contents: read
 jobs:
+  probe:
+    if: ${{ inputs.probe }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          reg query 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' | tr -d '\r'
+          cd tools/lock-probe
+          gcc -O2 -municode -DUNICODE -D_UNICODE -static -s '-DSECURE_DESKTOP=L"Winlogon"' -DLOCK=LockWorkStation probe.c -o probe.exe -lgdi32 -luser32 -ladvapi32 -lwtsapi32 -ld3d11 -ldxgi
+          printf '\n\n\n' | ./probe.exe || true
+          cat ket-qua.txt
   setup:
+    if: ${{ !inputs.probe }}
     runs-on: ubuntu-latest
     outputs: { refs: '${{ steps.refs.outputs.refs }}' }
     steps:
