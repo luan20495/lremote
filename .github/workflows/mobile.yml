@@ -96,17 +96,17 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: lremote-ios-simulator, path: '${{ runner.temp }}/lremote-simulator.zip', retention-days: 30 }
       - name: Smoke test on Simulator
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           mkdir -p shots
           app=apps/mobile/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
           swiftc -O apps/mobile/e2e/ocr.swift -o ocr
           udid() { xcrun simctl list devices available | grep "$1" | head -1 | grep -oE '[0-9A-F-]{36}'; }
-          # Booting takes most of the time, so both devices boot at once.
-          for kind in iPhone iPad; do xcrun simctl boot "$(udid $kind)"; done
+          # One device at a time: two booting at once overload the runner, and then neither finishes. A boot takes about 3 minutes.
           for kind in iPhone iPad; do
             id=$(udid $kind)
-            xcrun simctl bootstatus "$id" > /dev/null
+            echo "Booting $kind"
+            xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" > /dev/null
             xcrun simctl install "$id" "$app"
             xcrun simctl launch "$id" uk.toolsmcp.lremote
             for i in 1 2 3 4 5 6; do
