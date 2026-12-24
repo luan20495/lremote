@@ -88,6 +88,7 @@ await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
 remote.on('console', (m) => console.log('[remote]', m.text()));
+(await A.win('agent')).on('console', (m) => console.log('[agent]', m.text()));
 const again = setInterval(() => void remote.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText === 'Kết nối lại'); if (b) { console.log(document.querySelector('.over').innerText); b.click(); } }).catch(() => undefined), 5000);
 await until('B controls A', () => remote.evaluate(() => globalThis.session?.state === 'connected' && session.info?.canInput), 60_000).catch(async (e) => {
   console.log('     B shows:', await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | ')).catch((x) => x.message));
@@ -326,14 +327,17 @@ if (process.env.E2E_LOWERED === '1') await step('with an administrator window in
     'minimise and restore own window': () => A.app.evaluate(({ BrowserWindow }) => { const x = new BrowserWindow({ width: 300, height: 200 }); x.minimize(); setTimeout(() => { x.restore(); x.focus(); }, 300); setTimeout(() => x.destroy(), 2500); }),
     'steal focus': () => A.app.evaluate(({ app, BrowserWindow }) => { const x = new BrowserWindow({ width: 300, height: 200 }); app.focus({ steal: true }); x.moveTop(); x.focus(); setTimeout(() => x.destroy(), 2500); }),
   };
-  for (const [name, go] of Object.entries(ways)) {
+  const attempt = async (name) => {
     await front();
-    await go();
+    await ways[name]();
     await sleep(2000);
     console.log(`     ${name}: the pointer ${await works() ? 'moves again' : 'stays'}, B told: ${await refused()}`);
-    await inLog(name.replaceAll(' ', '-'));
     await sleep(700);
-  }
+  };
+  globalThis.escape = attempt;
+  for (const name of ['nothing', 'minimise and restore own window', 'steal focus']) await attempt(name);
+  // Leave Notepad out of the way for the steps that follow.
+  await A.app.evaluate(({ app }) => app.focus({ steal: true }));
   await probe.close();
   await show();
   await sleep(500);
@@ -368,6 +372,18 @@ await step('the sign opens under the pointer of B, and its button ends the sessi
   const b = await (await A.win('banner')).getByRole('button', { name: 'Ngắt' }).boundingBox();
   await click(s.x + (b.x + b.width / 2) / s.dw, s.y + (b.y + b.height / 2) / s.dh);
   await until('ended', () => remote.evaluate(() => session.state === 'ended'), 6000);
+});
+
+if (process.env.E2E_LOWERED === '1') await step('past an administrator window with a shell of ordinary rights', async () => {
+  const { writeFileSync, existsSync } = await import('node:fs');
+  await remote.evaluate(() => document.querySelector('.over button')?.click());
+  await until('connected again', () => remote.evaluate(() => session.state === 'connected'));
+  writeFileSync(`${process.env.E2E_FRONT}-shell`, '');
+  await until('the shell stopped', async () => !existsSync(`${process.env.E2E_FRONT}-shell`), 8000);
+  await A.app.evaluate(() => void process.getBuiltinModule('node:child_process').spawn('explorer.exe', { detached: true, stdio: 'ignore' }).unref());
+  await sleep(7000);
+  await inLog('new-shell');
+  for (const name of ['showDesktop', 'ToggleDesktop', 'MinimizeAll']) { await escape(name); await inLog(name); }
 });
 
 console.log(failed ? `${failed} FAILED` : 'All steps passed');

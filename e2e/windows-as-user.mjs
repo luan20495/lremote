@@ -3,7 +3,7 @@
  * level to medium, and the apps it starts inherit that. Windows opened before keep higher rights, as an administrator
  * terminal would on someone's PC.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,17 @@ if (process.argv[2] === 'front') {
   const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
   const SetForegroundWindow = user32.func('int __stdcall SetForegroundWindow(intptr window)');
   const keybd_event = user32.func('void __stdcall keybd_event(uint8 key, uint8 scan, uint32 flags, uintptr extra)');
+  const { execFileSync } = await import('node:child_process');
+  const sys = join(process.env.SystemRoot, 'System32');
   setInterval(() => {
+    // On this runner the Windows shell has an administrator's rights too. Stop it, so that the test can start one with ordinary rights.
+    if (existsSync(`${process.argv[3]}-shell`)) {
+      try {
+        execFileSync(join(sys, 'reg.exe'), ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon', '/v', 'AutoRestartShell', '/t', 'REG_DWORD', '/d', '0', '/f']);
+        execFileSync(join(sys, 'taskkill.exe'), ['/f', '/im', 'explorer.exe']);
+      } catch (e) { console.log('could not stop the shell:', e.message.split('\n')[0]); }
+      rmSync(`${process.argv[3]}-shell`);
+    }
     if (!existsSync(process.argv[3])) return;
     // Windows lets a program change the front window only after it has seen some input.
     keybd_event(0x12, 0, 0, 0);
@@ -30,13 +40,6 @@ const flag = join(mkdtempSync(join(tmpdir(), 'front-')), 'now');
 const helper = spawn(process.execPath, [import.meta.filename, 'front', flag], { stdio: 'inherit' });
 process.on('exit', () => helper.kill());
 process.env.E2E_FRONT = flag;
-
-// On this runner the Windows shell has an administrator's rights too. Give it those of an ordinary person, as on a real PC.
-const sys = process.env.SystemRoot;
-try {
-  execFileSync(`${sys}\\System32\\reg.exe`, ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon', '/v', 'AutoRestartShell', '/t', 'REG_DWORD', '/d', '0', '/f']);
-  execFileSync(`${sys}\\System32\\taskkill.exe`, ['/f', '/im', 'explorer.exe']);
-} catch (e) { console.log('could not stop the shell:', e.message.split('\n')[0]); }
 
 const kernel32 = koffi.load('kernel32.dll');
 const advapi32 = koffi.load('advapi32.dll');
@@ -52,6 +55,4 @@ const ok = OpenProcessToken(GetCurrentProcess(), 0x0080 | 0x0008, token) && Conv
   && SetTokenInformation(token[0], 25, { sid: sid[0], attributes: 0x20 }, koffi.sizeof(LABEL) + GetLengthSid(sid[0]));
 console.log(ok ? 'running with ordinary rights' : 'COULD NOT lower rights; the test of a window with higher rights will be skipped');
 process.env.E2E_LOWERED = ok ? '1' : '';
-spawn(`${sys}\\explorer.exe`, { detached: true, stdio: 'ignore' }).unref();
-await new Promise((r) => setTimeout(r, 6000));
 await import('./windows.e2e.mjs');
