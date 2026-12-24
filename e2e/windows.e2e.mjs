@@ -486,8 +486,22 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await probe.close();
   };
 
+  const password = `Lr-${crypto.randomUUID()}`;
+  /** Lifts the lock picture, types, and presses Enter. */
+  const unlock = async (between = async () => {}) => {
+    const enter = (code) => remote.evaluate((c) => { session.key(c, true); session.key(c, false); }, code);
+    await enter('Space');
+    await sleep(2500);
+    await between('before');
+    await remote.evaluate((p) => session.text(p), password);
+    await sleep(700);
+    await between('typed');
+    await enter('Enter');
+    await until('unlocked', async () => ordinary(), 15_000).catch(async (e) => { await picture('lock-stuck'); throw e; });
+    await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
+    await arrives();
+  };
   await step('secure desktop: B sees the lock screen with the sign on it, types the password and is back', async () => {
-    const password = `Lr-${crypto.randomUUID()}`;
     assert.equal((await asAdministrator('net', 'user', process.env.USERNAME, password)).code, 0);
     await setting('disablecad', 1); // As on a PC, unlike on a server.
     assert.ok(user32.func('int __stdcall LockWorkStation()')());
@@ -495,28 +509,26 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('lock-nosign'); throw e; });
     await picture('lock-1');
     assert.equal(await soon('B', remote.evaluate(() => session.info.locked)), false, 'nothing to warn about');
-    await remote.evaluate(() => { session.key('Space', true); session.key('Space', false); });
-    await sleep(2500);
-    await picture('lock-2');
-    await remote.evaluate((p) => session.text(p), password);
-    await sleep(700);
-    await picture('lock-3');
-    await remote.evaluate(() => { session.key('Enter', true); session.key('Enter', false); });
-    await until('unlocked', async () => ordinary(), 15_000).catch(async (e) => { await picture('lock-stuck'); throw e; });
-    await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
-    await arrives();
+    await unlock((when) => picture(`lock-${when}`));
     assert.equal(await soon('B', remote.evaluate(() => session.state)), 'connected');
   });
 
   await step('secure desktop: B answers an administrator prompt', async () => {
     await setting('ConsentPromptBehaviorAdmin', 2);
     const proof = 'C:\\Users\\Public\\lremote-uac.txt';
-    // A task with the limited rights that people's programs have.
-    const run = `powershell -NoProfile -WindowStyle Hidden -Command Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'`;
+    // A task with the limited rights that people's programs have. It waits until its window is in front: a program in the
+    // background only gets a flashing button instead of the prompt.
+    const run = `conhost powershell -NoProfile -Command $host.UI.RawUI.WindowTitle = 'lremote-uac'; whoami /groups > ${proof}.before; Start-Sleep 5; Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'`;
     const made = await asAdministrator('schtasks', '/create', '/tn', 'lremote-uac', '/tr', run, '/sc', 'once', '/st', '00:00', '/rl', 'LIMITED', '/it', '/f');
     assert.equal(made.code, 0, made.out);
     await asAdministrator('schtasks', '/run', '/tn', 'lremote-uac');
-    await until('the prompt', async () => !ordinary(), 20_000);
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 20_000);
+    const r = {};
+    const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+    user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
+    const size = user32.func('int __stdcall GetSystemMetrics(int i)');
+    await click((r.left + 200) / size(0), (r.top + 12) / size(1));
+    await until('the prompt', async () => !ordinary(), 20_000).catch(async (e) => { await picture('uac-none'); throw new Error(`${e.message} ${existsSync(`${proof}.before`) ? readFileSync(`${proof}.before`, 'utf8').match(/S-1-16-\d+/) : 'the task did not run'}`); });
     await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('uac-nosign'); throw e; });
     await sleep(1500);
     await picture('uac');
@@ -535,8 +547,8 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await sleep(1500);
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
     await until('connected', async () => await remote.evaluate(() => session.state === 'connected'), 20_000).catch(async (e) => { throw new Error(`${e.message}: ${await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | '))}`); });
-    await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); throw e; });
-    return 'left locked';
+    await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); const a = await (await A.win('agent')).evaluate(async () => { const c = agent.current; const t = c.stream.getVideoTracks()[0]; return JSON.stringify({ secure: c.secure, guarded: c.guarded, key: !!c.guardKey, set: t.getSettings(), state: t.readyState, pictures: c.feed.pictures, locked: await host.locked() }); }); throw new Error(`${e.message} ${a} ${await remote.evaluate(() => JSON.stringify([session.reachesAdministrator, session.info]))}`); });
+    await unlock();
   });
 
   await step('turned off: everything is removed, and B goes on the ordinary way', async () => {
