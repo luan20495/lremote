@@ -180,6 +180,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.12, backward compatible: `guard` also reaches administrator prompts and the lock screen, whose picture comes on the same video track. No new messages.
 - v1, desktop 0.1.11, backward compatible: `guard` on `control` and encrypted input. `ViewerSession` does it all by itself; `reachesAdministrator` says whether it is in use. ▸ In the text for `refused`, name the switch in the PC's Settings.
 - v1, desktop 0.1.10, backward compatible. Web and phone apps get what lives in `@lremote/core` when they are rebuilt; what is left for them to do is marked with ▸.
   - Sessions outlive a long loss of the message link and a restart of the server: `session.back`, and `session.resume` for a session the server no longer holds. ▸ Say so while `client.link` is not `online` during a session, and reconnect by itself where `mayReconnect(reason)` is true.

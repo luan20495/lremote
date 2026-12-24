@@ -46,10 +46,10 @@ One switch in Settings, **Điều khiển cả cửa sổ quản trị và màn 
 | Program, all the same file | Rights | Does |
 |---|---|---|
 | `LRemoteInput.exe input-run`, the service `LRemoteInput` | LocalSystem, cut down to three privileges | Keeps the other two running in the desktop session of the person who turned it on. Nothing else |
-| `input-check`, the gatekeeper (`service/check.c`) | That person's ordinary token, without the administrator group, at integrity level "high" | The only one that listens to other programs. Decides whose events count |
+| `input-check`, the gatekeeper (`service/check.c`) | LocalService, a small account of Windows itself, without privileges, at integrity level "high" | The only one that listens to other programs. Decides whose events count |
 | `input-press`, the hands (`service/press.c`) | LocalSystem without its privileges | Presses keys and buttons. On the secure desktop it also shows the red sign and takes the pictures |
 
-The file is a copy of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; `service/input.c` is the service. None of the three has a connection to the network, reads files other than the list, or can start programs on request. The hands take seven short messages, from the gatekeeper only, over a pipe that the service made for the two of them.
+The file is a copy of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; `service/input.c` is the service. None of the three has a connection to the network, reads files other than the list, or can start programs on request. The hands take five short messages, from the gatekeeper only, over a pipe that the service made for the two of them.
 
 **Who may press.** The gatekeeper listens on a named pipe that only this person's programs can open, on this machine only. That is not enough: any program of the same person could open it, or take over the app, and would then control administrator windows, which Windows itself does not allow it. So the gatekeeper does not believe the app.
 
@@ -58,9 +58,13 @@ The file is a copy of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; `s
 3. The gatekeeper checks that the device is in `devices.txt`, checks the signature, and derives an AES-256-GCM key that only the two of them have.
 4. The Mac encrypts every event with it. Each carries a number that must rise, so nothing can be made up, changed or played back.
 
-The app on the PC only carries the messages and cannot read them. `packages/protocol/src/guard.ts` is the Mac's half.
+The app on the PC only carries the messages and has no key to read them. `packages/protocol/src/guard.ts` is the Mac's half.
 
-**The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the name of the controlling device; pressing the sign ends the session. Without the sign they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper; the app cannot read it.
+**Who the gatekeeper is.** Another program could open a pipe with that name first and collect what the controlling person types. So the service makes a key pair for every start. The public half goes into `session-<number>.txt` in the protected folder, the private half to the gatekeeper only. The gatekeeper signs its key of step 1 with it, and the app passes nothing on before it has checked that. On a PC without this service the app does not open the pipe at all.
+
+**Where a click lands.** The app says which display is being viewed. The hands take the nearest whole display and nothing else, so a program that takes over the app cannot bend every click towards one button.
+
+**The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the name of the controlling device; pressing the sign makes them stop at once, whatever the app does, and ends the session. Without the sign on that very desktop they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper.
 
 - **The list is fixed.** `devices.txt` holds the keys of the devices that were approved when an administrator turned this on. A device approved later has to be added in Settings, with the Windows prompt again. The PC's own key does not count, because a program running on the PC could use it.
 - **Other programs of this person** cannot stop these programs, write to their memory, read it or replace the file.
@@ -73,7 +77,7 @@ What gets worse, and what stays:
 - A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. At the lock screen it still needs the Windows password. Revoke it, then press **Cập nhật** ("update") on the PC.
 - Pictures of the lock screen and of prompts pass through the app, so a program that takes over the app during a session can see them. Windows shows passwords there as dots.
 - A program of the same person can keep the gatekeeper's four connections busy. Input then goes the ordinary way, as if this were off.
-- The picture still comes from the app. A malicious program that takes over the app could show the controlling person a false picture and lead them to click on something else.
+- The controlling device believes the app about the picture and about which key is the gatekeeper's. A malicious program that already runs as this person and takes over the app could show a false picture, hold events back, or pretend to be the gatekeeper and collect what is typed, a Windows password included. It cannot make up events, but it could lead the controlling person to click on something else. Closing this needs the gatekeeper's key stored on the controlling device; not built.
 - The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
 
 Tests: `packages/protocol` checks who is accepted. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, tries to get past the gatekeeper from an ordinary program, unlocks the lock screen by typing the password, starts a session while the PC is locked, and answers an administrator prompt.
