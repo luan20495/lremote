@@ -441,9 +441,12 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
       if (h && !GetSecurityInfo(h, 6, 0x4 | 0x10 | 0x1, null, null, null, null, sd)) ToText(sd[0], 1, 0x4 | 0x10 | 0x1, text, null);
       console.log(`     ${pid}: ${text[0] ?? 'cannot be read'}`);
     }
+    // The same, read with higher rights.
+    const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
+    console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
     const open = pids.flatMap((pid) => [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
-    assert.deepEqual(open, []);
+    assert.equal(open.join(), '', open.join());
     // Speaks to the pipe itself, without B's key.
     const session = [0];
     kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)')(process.pid, session);
