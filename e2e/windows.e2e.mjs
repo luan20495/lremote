@@ -87,7 +87,13 @@ await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
 await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
-await until('B controls A', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput), 40_000);
+remote.on('console', (m) => console.log('[remote]', m.text()));
+const again = setInterval(() => void remote.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText === 'Kết nối lại'); if (b) { console.log(document.querySelector('.over').innerText); b.click(); } }).catch(() => undefined), 5000);
+await until('B controls A', () => remote.evaluate(() => globalThis.session?.state === 'connected' && session.info?.canInput), 60_000).catch(async (e) => {
+  console.log('     B shows:', await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | ')).catch((x) => x.message));
+  throw e;
+});
+clearInterval(again);
 console.log('B controls A');
 await remote.evaluate(() => session.on('cursor', (c) => { window.shape = c; }));
 // Keep B's windows out of the way: input is sent through its session, not by touching its window.

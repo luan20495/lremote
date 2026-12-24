@@ -59,6 +59,7 @@ function Remote() {
       (window as unknown as { session: ViewerSession }).session = s;
       await s.start();
     } catch (e) {
+      console.warn('connect:', e);
       setState({ state: 'ended', reason: e instanceof ApiError && e.code === 'network' ? 'offline' : 'disconnected' });
     }
   }, []);

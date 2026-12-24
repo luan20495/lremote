@@ -25,18 +25,19 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 
 | Command | Covers | Needs |
 |---|---|---|
-| `npm test` | Protocol and server | Nothing. `TEST_DATABASE_URL` runs the server tests on a real PostgreSQL |
+| `npm test` | Protocol, core, desktop input and server | Nothing. `TEST_DATABASE_URL` runs the server tests on a real PostgreSQL |
 | `npm test -w @lremote/desktop` | Input conversion for Mac and Windows | Nothing |
 | `npm run e2e:sim` | A full session against the simulator | A display, or Xvfb on Linux |
 | `E2E_NO_WS=1 npm run e2e:sim` | The same with WebSocket blocked | Same |
 | `npm run e2e:desktop` | Two real desktop apps controlling each other | Linux with Xvfb, openbox and xterm |
 | `E2E_LOCAL=1 npm run e2e:desktop` | The same with the server inside the app | Same |
-| `npm run bench:net` | fps and latency on simulated networks | Linux, root, gcc, iproute2, coturn, Xvfb |
+| `npm run bench:net` | fps and latency on simulated networks. `BENCH_ROUTES=1`: whether TURN traffic is counted right, and a direct route over IPv6 (skipped where the kernel has no IPv6) | Linux, root, gcc, iproute2, coturn, Xvfb |
+| `npm run bench:desktop` | fps, latency, pointer and processor use of two real desktop apps. `BENCH_ROOT=<built checkout>` measures another version | Linux with Xvfb and openbox |
 | `npm run selftest -w @lremote/desktop` | Pointer movement on the machine you sit at | A real desktop |
 
-`E2E_SHOTS=<folder>` saves screenshots and `E2E_LOG=1` prints the apps' logs. For the desktop test, `E2E_REPEAT=<n>` ends and reconnects the session n times to catch rare failures, and `E2E_DISPLAY=<n>` picks the first of the two virtual displays, so several runs can go side by side. The web and phone apps have their own tests; see their READMEs.
+`E2E_SHOTS=<folder>` saves screenshots and `E2E_LOG=1` prints the apps' logs. For the desktop test, `E2E_GRACE=45000` waits the real 45 seconds in the test without a message link, `E2E_REPEAT=<n>` ends and reconnects the session n times to catch rare failures, and `E2E_DISPLAY=<n>` picks the first of the two virtual displays, so several runs can go side by side. The web and phone apps have their own tests; see their READMEs.
 
-The `Windows service` workflow (`.github/workflows/windows-service.yml`, manual) installs the server as a service on a real Windows and checks permissions, restarts, updates and removal. The `Windows installer` workflow (`.github/workflows/windows-installer.yml`, manual) builds the installers of an older commit and of this one, and `e2e/windows-installer.e2e.mjs` takes the path a person takes with them: install, become the server, update, turn on the service, connect a second machine, uninstall, install again. On Linux that script runs without arguments, with a stand-in for the installers. The `Windows input` workflow (`.github/workflows/windows.yml`, manual) runs `e2e/windows.e2e.mjs` on a real Windows desktop: two apps, clicks, the title bar and its buttons, the sign, and a window with higher rights. Give it the full id of an older commit to compare. No automated test covers real Mac input. Follow the [same-network checklist](vi/SAME-NETWORK-TEST.md) (Vietnamese) for that.
+The `Windows service` workflow (`.github/workflows/windows-service.yml`, manual) installs the server as a service on a real Windows and checks permissions, restarts, updates and removal. The `Windows installer` workflow (`.github/workflows/windows-installer.yml`, manual) builds the installers of an older commit and of this one, and `e2e/windows-installer.e2e.mjs` takes the path a person takes with them: install, become the server, update, turn on the service, connect a second machine, uninstall, install again. On Linux that script runs without arguments, with a stand-in for the installers. The `Windows input` workflow (`.github/workflows/windows.yml`, manual) runs `e2e/windows.e2e.mjs` on a real Windows desktop: two apps, clicks, the title bar and its buttons, the sign, side buttons, exact wheel steps, windows with higher rights, and the picture rate. Give it the full id of an older commit to compare. No automated test covers real Mac input. Follow the [same-network checklist](vi/SAME-NETWORK-TEST.md) (Vietnamese) for that.
 
 ## Packaging
 

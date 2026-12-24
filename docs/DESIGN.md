@@ -37,11 +37,16 @@ phone, tablet ───┘   (accounts, handshake)      └──────┐
 - **Revocation is immediate**, even mid-session, and machines remember revoked devices.
 - **Approved devices connect without asking.** This is the product owner's choice, so comparing codes at approval is the main gate. Each machine can switch to asking every time or to refusing control. Switching to direct mode is blocked while the machine is being controlled. Devices that joined by recovery code are refused until they are confirmed on that machine.
 - **Passwords need 6 characters**, and easy guesses are refused. A correct guess still only creates a pending device. Sign-in stops after 10 tries per account and 30 per address in 15 minutes, and recovery codes after 10 tries an hour. The counters are in memory, so restarting the server clears them. Raise `PASSWORD_MIN` before selling.
-- **Strangers on the internet cannot try passwords.** The app-embedded server treats anything from its tunnel listener (`127.0.0.1:8788`), with forwarding headers, or from a public address as outside. From outside, a device whose key it does not know may sign in only during a ten-minute window that an approved device opens, and the window closes after one device. The refusal comes before the password check and is the same for unknown emails, so it reveals nothing and cannot lock the owner out. A hosted server behind its own proxy does not have this lock yet.
+- **Strangers on the internet can try passwords, but not many.** The product owner chose this over a ten-minute window that someone had to open first. The app-embedded server treats anything from its tunnel listener (`127.0.0.1:8788`), with forwarding headers, or from a public address as outside. From outside, a device whose key it does not know gets 10 tries per address and account in 15 minutes, and one account takes 100 tries a day from all such devices together. After that it refuses with `pairing_closed`, and an approved device can let one new device in for ten minutes. The local network and devices with a known key are counted apart, so guessing locks out nobody the owner knows. Unknown emails get the same answers at the same pace.
+- **The approval list cannot be flooded.** Getting on it takes the right password. At most 5 devices a day come from outside, 10 can wait at once, they leave after a day, and changing the password throws them out.
+- **An approval is the last gate.** Whoever is approved controls every machine in direct mode, so the codes must be compared every time.
 - **Nobody outside can claim a fresh server.** Without an invite code, the first account can be created only from the local network.
-- **Limits per address** count one IPv6 /64 as one address. At most 200 WebSocket connections may be waiting to sign in.
+- **Limits per address** count one IPv6 /64 as one address. At most 200 WebSocket connections may be waiting to sign in, each with 10 short messages at most.
+- **A malformed address in an upgrade request stopped the server** in versions up to 0.1.9, without a sign-in and also through the tunnel. It gave no access; the app or the service started the server again. Fixed in 0.1.10.
 - **What a stranger sees through the tunnel:** the sign-in page and the protocol version. Nothing else.
 - **Forgotten password:** it can be reset only on the machine that runs the server, with a confirmation, and not while that machine is being controlled.
+
+**Compared with other products.** On 2026-12-21 TeamViewer closed a chain of flaws that let strangers run code on a machine without signing in (CVE-2026-125690, bulletin TV-2026-1017); it withholds the details. What the same kind of flaw could reach here: the server parses requests before sign-in, and runs with the rights of the person signed in, or of a virtual account with access to its own folder only when it is a Windows service. It never runs as LocalSystem.
 
 Known weak points: a stolen device that is approved and unlocked controls every machine in direct mode until it is revoked. Cloudflare ends TLS at its edge, so it can read sign-in requests, though not the picture or the keys; whoever controls the Cloudflare account could also change the web page a browser loads. If the server is compromised at the very moment a new device is added, that device could pin the wrong root. Sign-in has no TOTP or passkey yet. No outside party has audited the app.
 
@@ -51,7 +56,22 @@ Known weak points: a stolen device that is approved and unlocked controls every 
 - **Over the internet:** direct if both networks allow it, otherwise through TURN.
 - **Network change mid-session:** the app finds a new route and keeps the session for up to 45 seconds.
 - **Tunnel:** `cloudflared` on the server machine forwards a public name to the tunnel listener. Only pages, sign-in and handshakes pass through it. The [internet guide](vi/INTERNET.md) (Vietnamese) has the steps.
+- **The server gone mid-session:** the picture and the keys go on, because they do not pass through it. When it is back, or has restarted, both sides take the session up again. A device that was revoked meanwhile is cut off as soon as either the controlled machine or the server hears of it.
+- **The session itself breaks:** the desktop viewer connects again by itself for about ten minutes.
 - If the server is on the internet and both machines are offline, no new session can start. Set a fallback address in Settings when the server also has a local one.
+
+### Keeping Cloudflare TURN free
+
+Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (read at developers.cloudflare.com on 2026-12-24). So LRemote has its own.
+
+- The controlled machine counts every byte on relayed routes, both ways, plus 60 bytes a packet for headers. Against the network card, with coturn, the count was 2.9% too high, never too low. Cloudflare bills only one direction, so the real bill is lower still.
+- The server adds it up per day in its database, so restarts change nothing. At `RELAY_LIMIT_GB`, 900 by default, over the last 31 days, it stops handing out TURN and ends relayed sessions with a clear message. Direct routes and STUN go on.
+- 31 rolling days cover any billing month, whatever day it starts on.
+- Without the server, the controlled machine still stops at what was left when they last spoke.
+- Hosts older than 0.1.10 cannot count, so they get no Cloudflare TURN.
+- Through TURN the picture gets at most 8 Mb/s, 12 in sharp mode, and 2 Mb/s while the screen rests if the encoder pads.
+
+What it cannot see: other uses of the same Cloudflare account, up to 10 seconds of traffic when a machine crashes, and traffic counted while the server was away if the machine then crashes. The 100 GB margin is for these.
 
 ### Measurements
 
@@ -66,6 +86,20 @@ Measured on a 4-core Linux virtual machine with simulated networks, software enc
 
 Cutting the direct route mid-session froze the picture for 4.3 seconds before it continued through TURN. A new network address took 2.3 seconds. Losing the server for 3 seconds had no effect. Removing the receiver's display buffer brought the same-router case from 52 to 38 ms and from 47 to 57 fps.
 
+**0.1.10 compared with 0.1.9**, two real apps on the same virtual machine, 1920×1080, software encoding (`npm run bench:desktop`, 3 runs):
+
+| | 0.1.9 | 0.1.10 |
+|---|---|---|
+| fps shown | 56 to 58 | 56 to 58 |
+| Click to picture, median | 65 to 69 ms | 65 to 73 ms |
+| Pointer: hand to remote machine, median (90th percentile) | 12 to 14 ms (18 to 20) | 1.4 to 2.7 ms (3.5 to 6) |
+| Pointer updates a second | 61 | 240 to 256 |
+| Processor, controlled side | 60 to 64% of a core | the same |
+
+Of the 65 ms, about 23 are the virtual machine's screen capture, 12 the test page itself and 9.5 encoding and network.
+
+**First real machines**, a Mac controlling a Windows 11 PC through Cloudflare TURN with 0.1.9 on 2026-12-24: hardware H.264 on the PC, network 57 to 81 ms, but 1 to 2 fps and about 400 ms on a nearly still screen, at 2.7 to 14.3 Mb/s. That is 340 to 900 KB a picture. Windows captures only changes, and the hardware encoder gives each picture its share of the bits per second: with 2 pictures a second, half a second's worth each, which then takes 300 ms to arrive. `steady.ts` keeps the rate at 30 a second. That this cures it is inferred, not yet seen on that PC.
+
 **Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
 
 ## 5. Unattended access
@@ -78,7 +112,7 @@ Cutting the direct route mid-session froze the picture for 4.3 seconds before it
 | Mac lock screen | Unknown until tried on a real Mac | Possibly a separate pre-login process |
 | Windows lock screen | No | A Windows service installed with administrator rights |
 | After a restart, before sign-in | The server runs if its Windows service is on. Controlling that machine: no | A Windows service; on a Mac, a pre-login agent and the `persistent-content-capture` entitlement, which must be requested from Apple. With FileVault on, nothing works before the disk is unlocked |
-| Windows administrator prompts and elevated windows | No. Windows blocks input from ordinary apps | A Windows service, or a signed app with uiAccess |
+| Windows administrator prompts and elevated windows | No. While such a window is in front, Windows ignores the remote mouse everywhere, also over other windows (seen on Windows Server 2025). The viewer says so. Starting LRemote as administrator on that PC lifts it for windows, not for prompts | A Windows service, or a signed app with uiAccess |
 
 ## 6. Keyboard
 
@@ -87,8 +121,12 @@ An app cannot see keys that the local system keeps for itself, so each of these 
 | Keys | Sitting at Windows | Sitting at a Mac |
 |---|---|---|
 | Alt+Tab, Windows key | Reach the other machine only in full screen | |
-| Cmd+Tab, Cmd+Space, Mission Control | | Kept by macOS even in full screen. Capturing them needs a system-level hook with the Accessibility permission; not built yet |
+| Cmd+Tab, Cmd+Space, Mission Control, screenshots | | Reach the other machine in full screen, if LRemote has the Accessibility permission. Cmd+Option+Esc always stays here. Written against Apple's documentation, never run on a Mac |
 | Win+L, Ctrl+Alt+Del | Kept by Windows | Cannot be sent |
+
+**Mouse.** Compared with Microsoft's `MOUSEINPUT` and Apple's `CGEvent` documents: the two side buttons, a wheel step of exactly 120 units and finer steps for trackpads, three lines a step on a Mac, the Mac's own double-click speed, and pinching as Ctrl+wheel (Windows) or Cmd+plus and minus (Mac). The viewer shows the remote pointer's own shape at once; the picture still contains the remote pointer too, a moment behind.
+
+**Still missing:** momentum and rubber-banding when scrolling a Mac, a true pinch gesture there, keeping Caps Lock and Num Lock in step, and media keys.
 
 Ctrl+Alt+Del needs a Windows service, or a signed uiAccess app plus a policy on that PC. None of this table is confirmed on real machines yet.
 
