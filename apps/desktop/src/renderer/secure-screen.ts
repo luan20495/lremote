@@ -43,6 +43,8 @@ export class SecureScreen {
     g.getSettings = () => ({ width, height });
     this.tracks.set(g, g.writable.getWriter());
     this.show(g);
+    // Whoever reads the track starts a moment later and misses the first one, and a lock screen may not change for a while.
+    for (const ms of [50, 200, 500, 1000]) setTimeout(() => this.show(g), ms);
     return new MediaStream([g]);
   }
 
