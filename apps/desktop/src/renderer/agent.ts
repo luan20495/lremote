@@ -9,6 +9,7 @@ interface Bridge {
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
   locked(): Promise<boolean>;
+  refused(): Promise<boolean>;
   input(e: InputEvent[]): void;
   writeClipboard(t: string): void;
   state(s: { signedIn: boolean; link: string }): void;
@@ -39,6 +40,7 @@ const bridge: HostBridge = {
   input: (e) => native.input(e),
   canInput: () => native.canInput(),
   locked: () => native.locked(),
+  refused: () => native.refused(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
 };

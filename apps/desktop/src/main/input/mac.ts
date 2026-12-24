@@ -54,6 +54,7 @@ export function createMacBackend(): Backend {
   const Create = cg.func('void *CGEventCreate(void *source)');
   const GetLocation = cg.func('CGPoint CGEventGetLocation(void *event)');
   const Release = cf.func('void CFRelease(void *ref)');
+  const Trusted = cg.func('bool AXIsProcessTrusted()');
 
   const source: unknown = SourceCreate(HID_SOURCE);
   const clicks = new ClickCounter();
@@ -70,6 +71,7 @@ export function createMacBackend(): Backend {
   let restY = 0;
 
   return {
+    trusted: () => Trusted() as boolean,
     move(x, y, b) {
       const t = b === null ? { id: 0, drag: MOVED } : BUTTONS[b];
       post(MouseEvent(source, t.drag, { x, y }, t.id), 0, (e) => b !== null && SetInt(e, CLICK_STATE, clicks.current()));

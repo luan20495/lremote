@@ -158,6 +158,7 @@ function Remote() {
         ].filter(Boolean).join(' · ')}</span>
       </div>
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}
+      {live && !info?.locked && info?.refused && <div className="note">Cửa sổ này chạy bằng quyền quản trị, nên Windows không nhận bấm và gõ từ xa. Các cửa sổ khác vẫn dùng bình thường.</div>}
       {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
       {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>

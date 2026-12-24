@@ -1,6 +1,6 @@
 # Thử LRemote trong cùng một mạng
 
-Bản 0.1.5, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
+Bản 0.1.6, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
 Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó.
 
@@ -16,7 +16,7 @@ LRemote là tên mới của NoiDesk. Tài khoản, thiết bị và cài đặt
 
 **Windows**
 
-1. Giải nén tệp zip, chạy **LRemote-0.1.5-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
+1. Giải nén tệp zip, chạy **LRemote-0.1.6-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
 2. Tường lửa hỏi thì cho phép **mạng riêng**. Bước này bắt buộc nếu Windows làm máy chủ.
 
 **Mac**
@@ -63,7 +63,9 @@ Bấm **Điều khiển** ở máy này. Thiết bị đã duyệt vào thẳng,
 | fps, ms mạng, ms trễ khi kéo cửa sổ | | |
 | Ghi "phần cứng" hay "phần mềm" sau H264 | | |
 | Tắt Wi-Fi máy điều khiển 5 giây rồi bật lại, phiên tự chạy tiếp | | |
-| Bấm **Ngắt** ở máy bị điều khiển thì dừng ngay | | |
+| Bấm nút đóng, kéo thanh tiêu đề của chính cửa sổ LRemote từ xa | | |
+| Dải đỏ thu lại thành một vạch nhỏ sau khoảng 5 giây, chỉ vào thì mở ra | | |
+| Bấm **Ngắt** trên dải đỏ ở máy bị điều khiển thì dừng ngay | | |
 
 Mục tiêu trong cùng mạng: 55 đến 60 fps và trễ dưới 50 ms. Đây là mục tiêu, chưa phải số đo trên máy thật.
 

@@ -32,6 +32,9 @@ await sleep(700);
 for (const d of [DA, DB]) run('openbox', [], d);
 const typed = join(tmp, 'typed.txt');
 run('xterm', ['-u8', '-geometry', '70x14+40+420', '-fa', 'DejaVu Sans Mono', '-fs', '12', '-e', `cat > ${typed}`], DA);
+/** A window that writes down every mouse button it receives. It lies partly under the full-size sign. */
+const clicked = join(tmp, 'clicks.txt');
+run('xterm', ['-geometry', '50x8+740+0', '-e', `printf '\\033[?1000h'; stty raw -echo; cat > ${clicked}`], DA);
 
 /** E2E_LOCAL=1: no separate server; press the "use this machine as the server" button like a real person. */
 const LOCAL = process.env.E2E_LOCAL === '1';
@@ -224,14 +227,16 @@ try {
     return size;
   });
 
-  await step('B clicks into the xterm on A and types', async () => {
-    await until('connected', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput));
-    const at = (x, y) => remote.evaluate(([x, y]) => {
+  /** A point on A's screen, as a point in B's window. */
+  const at = (x, y) => remote.evaluate(([x, y]) => {
       const v = document.querySelector('video');
       const r = v.getBoundingClientRect();
       const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
       return [r.x + (r.width - v.videoWidth * k) / 2 + x * k, r.y + (r.height - v.videoHeight * k) / 2 + y * k];
-    }, [x, y]);
+  }, [x, y]);
+  const clicks = () => (existsSync(clicked) ? readFileSync(clicked, 'latin1').length / 6 : 0); // Press and release are 6 bytes each.
+  await step('B clicks into the xterm on A and types', async () => {
+    await until('connected', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput));
     await remote.mouse.click(...(await at(300, 560)));
     await sleep(200);
     // Playwright types capitals without Shift, so press the combination like a real keyboard.
@@ -247,6 +252,41 @@ try {
     await screenShot(DB, '06-controlling');
     await screenShot(DA, '07-controlled');
     return JSON.stringify(text);
+  });
+
+  await step('the sign shrinks to a mark and frees the area, opens again when pointed at, and stays for the whole session', async () => {
+    const size = () => A.app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/banner.html')).getBounds(); return `${b.width}×${b.height}`; });
+    await until('small', async () => (await size()) === '72×10', 9000);
+    const banner = await A.win('banner');
+    assert.equal(await banner.getByRole('button', { name: 'Ngắt' }).isVisible(), false);
+    assert.equal(await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/banner.html')).isVisible()), true);
+    await shot(banner, '07b-small-sign');
+    const n = clicks();
+    await remote.mouse.click(...(await at(800, 40)));
+    await until('the click lands where the sign used to be', () => clicks() === n + 2);
+    await remote.mouse.move(...(await at(640, 300)));
+    await remote.mouse.move(...(await at(640, 4)));
+    await until('opens under the pointer', async () => (await size()) === '460×44');
+    await until('name and button', () => banner.getByRole('button', { name: 'Ngắt' }).isVisible());
+    await shot(banner, '07c-open-sign');
+    await remote.mouse.move(...(await at(640, 500)));
+    await until('small again', async () => (await size()) === '72×10', 6000);
+  });
+
+  await step('clicks and keys keep arriving while the main process of A is stuck, as it is while Windows handles a title bar', async () => {
+    const n = clicks();
+    const before = readFileSync(typed, 'utf8').length;
+    let stuck = true;
+    const block = A.app.evaluate(() => { const t = Date.now(); while (Date.now() - t < 3000); }).then(() => (stuck = false));
+    await sleep(200);
+    await remote.mouse.click(...(await at(800, 60)));
+    await until('press and release', () => clicks() === n + 2, 2000);
+    await remote.mouse.click(...(await at(300, 560)));
+    await remote.keyboard.type('still here');
+    await remote.keyboard.press('Enter');
+    await until('text', () => readFileSync(typed, 'utf8').length > before, 2000);
+    assert.ok(stuck, 'the main process was still stuck');
+    await block;
   });
 
   await step('full screen: the picture fills the display, the toolbar hides, resting at the top edge shows it, and there is a way out', async () => {
@@ -279,8 +319,13 @@ try {
   });
 
   await step('closing the sign ends the session and leaves no key stuck', async () => {
+    // The first move after the window has changed size gets lost.
+    await remote.mouse.move(...(await at(640, 300)));
+    await remote.mouse.move(...(await at(640, 4)));
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
+    await until('the sign opens', () => banner.getByRole('button', { name: 'Ngắt' }).isVisible());
+    await shot(banner, '07d-sign');
     await banner.getByRole('button', { name: 'Ngắt' }).click().catch(() => undefined);
     await until('B is told', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
     await remote.keyboard.up('Shift');

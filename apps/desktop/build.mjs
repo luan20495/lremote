@@ -7,7 +7,7 @@ mkdirSync('dist', { recursive: true });
 const common = { bundle: true, sourcemap: true, logLevel: 'warning', legalComments: 'linked' };
 const node = { ...common, platform: 'node', target: 'node24', format: 'esm', outExtension: { '.js': '.mjs' }, outdir: 'dist', external: ['electron', 'koffi'] };
 await Promise.all([
-  build({ ...node, entryPoints: { main: 'src/main/main.ts', selftest: 'src/main/input/selftest.ts', 'input.test': 'src/main/input/input.test.ts' } }),
+  build({ ...node, entryPoints: { main: 'src/main/main.ts', 'input-process': 'src/main/input-process.ts', selftest: 'src/main/input/selftest.ts', 'input.test': 'src/main/input/input.test.ts' } }),
   // The embedded server, so trying it on a local network takes a single app.
   build({
     ...node, entryPoints: { server: 'src/main/server-entry.ts' }, external: ['electron', '@electric-sql/pglite', 'pg-native', '@nestjs/microservices', '@nestjs/microservices/*', '@nestjs/websockets', '@nestjs/websockets/*', 'class-transformer', 'class-transformer/*', 'class-validator'],

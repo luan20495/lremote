@@ -1,23 +1,37 @@
 import { APP_NAME, type Consent, type DisplayInfo, type InputEvent } from '@lremote/core';
-import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, powerSaveBlocker, screen, systemPreferences, type Display } from 'electron';
+import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, MessageChannelMain, powerSaveBlocker, screen, systemPreferences, utilityProcess, type Display, type MessagePortMain, type UtilityProcess } from 'electron';
 import { execFile } from 'node:child_process';
-import { createBackend, Injector } from './input/index.js';
+import { join } from 'node:path';
+import { createBackend, Injector, type Rect } from './input/index.js';
+import type { FromInput, ToInput } from './input-process.js';
 import { settings } from './settings.js';
-import { pageUrl, preload } from './windows.js';
+import { DIST, pageUrl, preload } from './windows.js';
+
+/** The sign shows the name for this long, then shrinks so it does not cover what people work on. */
+const SIGN_MS = 5000;
+const FULL = { width: 460, height: 44 };
+const SMALL = { width: 72, height: 10 };
 
 /**
- * Session state on the controlled machine. It lives in the main process because this is the only place
- * that can touch the mouse and keyboard: without a session showing its sign, every input is dropped.
+ * Session state on the controlled machine. It lives in the main process, which alone opens and closes the way to
+ * the mouse and keyboard: without a session showing its sign, every input is dropped.
  */
 export class HostControl {
-  private injector: Injector | null = null;
+  /** Presses keys and buttons; see input-process.ts for why it is a separate process. */
+  private helper: UtilityProcess | null = null;
+  private helperTrusted: boolean | null = null;
+  /** Used only when macOS trusts the app but not its helper. */
+  private own: { injector: Injector; port: MessagePortMain | null } | null = null;
+  /** The person controlling is trying to use a window that Windows keeps input away from. */
+  refused = false;
+  private signTimer: NodeJS.Timeout | null = null;
   private banner: BrowserWindow | null = null;
   private blocker: number | null = null;
   private clipTimer: NodeJS.Timeout | null = null;
   private lastClip = '';
   private peer: string | null = null;
 
-  constructor(private readonly hooks: { stop(): void; changed(): void; clip(text: string): void }) {}
+  constructor(private readonly hooks: { stop(): void; changed(): void; clip(text: string): void; info(): void }) {}
 
   /** Call once the app is ready. */
   watchDisplays(): void {
@@ -80,9 +94,45 @@ export class HostControl {
     });
   }
 
-  begin(p: { name: string; displayId: string }): void {
-    this.injector ??= new Injector(createBackend());
+  /** Starts the input process ahead of time, so the first click of a session does not wait for it. */
+  warmUp(): void {
+    if (this.helper) return;
+    const h = (this.helper = utilityProcess.fork(join(DIST, 'input-process.mjs'), [], { serviceName: `${APP_NAME} Input`, stdio: 'pipe' }));
+    h.stderr?.on('data', (d: Buffer) => console.error('input:', d.toString().trim()));
+    h.on('message', (m: FromInput) => {
+      if ('trusted' in m) this.helperTrusted = m.trusted;
+      else if (this.peer) {
+        this.refused = m.refused;
+        this.hooks.info();
+      }
+    });
+    h.on('exit', () => {
+      if (this.helper !== h) return;
+      this.helper = this.helperTrusted = null;
+      // Nobody can click any more, so end the session instead of pretending. The next one starts a new helper.
+      if (this.peer) this.hooks.stop();
+    });
+  }
+
+  private tell(m: ToInput, ports: MessagePortMain[] = []): void {
+    this.helper?.postMessage(m, ports);
+  }
+
+  /** Returns the port on which the window that talks to the network sends the input. It never passes through this process. */
+  begin(p: { name: string; displayId: string }): MessagePortMain {
+    this.end();
+    this.warmUp();
+    const { port1, port2 } = new MessageChannelMain();
     this.peer = p.name;
+    this.refused = false;
+    const rect = this.rectOf(p.displayId);
+    if (process.platform === 'darwin' && this.helperTrusted === false && systemPreferences.isTrustedAccessibilityClient(false)) {
+      const own = (this.own ??= { injector: new Injector(createBackend()), port: null });
+      own.port = port1;
+      if (rect) own.injector.setRect(rect);
+      port1.on('message', (e) => this.peer && own.port === port1 && own.injector.apply(e.data as InputEvent));
+      port1.start();
+    } else this.tell({ do: 'begin', rect }, [port1]);
     this.setDisplay(p.displayId);
     this.showBanner(p.name);
     this.blocker = powerSaveBlocker.start('prevent-display-sleep');
@@ -98,6 +148,12 @@ export class HostControl {
       }, () => undefined).finally(() => (first = false));
     }, 800);
     this.hooks.changed();
+    return port2;
+  }
+
+  private rectOf(id: string): Rect | null {
+    const d = screen.getAllDisplays().find((x) => String(x.id) === id);
+    return d ? this.bounds(d) : null;
   }
 
   private bounds(d: Display): Electron.Rectangle {
@@ -109,17 +165,14 @@ export class HostControl {
   }
 
   setDisplay(id: string): void {
-    const d = screen.getAllDisplays().find((x) => String(x.id) === id);
-    if (!d) return;
+    const rect = this.rectOf(id);
+    if (!rect) return;
     this.displayId = id;
-    this.injector?.releaseAll();
-    this.injector?.setRect(this.bounds(d));
+    if (this.own?.port) {
+      this.own.injector.releaseAll();
+      this.own.injector.setRect(rect);
+    } else this.tell({ do: 'rect', rect });
     if (this.banner && !this.banner.isDestroyed()) this.place(this.banner);
-  }
-
-  input(events: InputEvent[]): void {
-    if (!this.peer || !this.injector) return;
-    for (const e of events) this.injector.apply(e);
   }
 
   writeClipboard(text: string): void {
@@ -130,8 +183,16 @@ export class HostControl {
 
   end(): void {
     if (!this.peer) return;
-    this.injector?.releaseAll();
+    this.tell({ do: 'end' });
+    if (this.own?.port) {
+      this.own.port.close();
+      this.own.port = null;
+      this.own.injector.releaseAll();
+    }
     this.peer = null;
+    this.refused = false;
+    if (this.signTimer) clearInterval(this.signTimer);
+    this.signTimer = null;
     this.displayId = null;
     if (this.clipTimer) clearInterval(this.clipTimer);
     if (this.blocker !== null) powerSaveBlocker.stop(this.blocker);
@@ -143,15 +204,63 @@ export class HostControl {
     this.hooks.changed();
   }
 
+  private small = false;
+  private shaped = false;
+  /** Where the person dragged the sign to, as a distance from the middle of the screen. */
+  private shift = 0;
+
   private place(win: BrowserWindow): void {
-    const d = screen.getAllDisplays().find((x) => String(x.id) === this.displayId) ?? screen.getPrimaryDisplay();
-    const { width, height } = win.getBounds();
-    win.setBounds({ x: Math.round(d.workArea.x + (d.workArea.width - width) / 2), y: d.workArea.y + 8, width, height });
+    const { workArea: a } = screen.getAllDisplays().find((x) => String(x.id) === this.displayId) ?? screen.getPrimaryDisplay();
+    const { width, height } = this.small ? SMALL : FULL;
+    const x = Math.round(a.x + (a.width - width) / 2 + this.shift);
+    win.setBounds({ x: Math.max(a.x, Math.min(a.x + a.width - width, x)), y: a.y + (this.small ? 0 : 8), width, height });
+    // Resize the window itself, so clicks reach what is underneath. If the system insists on a larger one, cut it to shape.
+    const b = win.getBounds();
+    const cut = b.width > width + 2 || b.height > height + 2;
+    // Do not touch the shape otherwise: an empty one makes the window ignore clicks on Linux, despite the documentation.
+    if (process.platform !== 'darwin' && (cut || this.shaped)) win.setShape([{ x: 0, y: 0, width, height }]);
+    this.shaped = cut;
+  }
+
+  private resizeSign(win: BrowserWindow, small: boolean): void {
+    if (this.small === small || win.isDestroyed()) return;
+    if (!this.small) {
+      const { workArea: a } = screen.getDisplayMatching(win.getBounds());
+      const b = win.getBounds();
+      this.shift = b.x + b.width / 2 - (a.x + a.width / 2);
+    }
+    this.small = small;
+    win.webContents.send('banner:small', small);
+    this.place(win);
+  }
+
+  /** Watches the pointer instead of hover events, which windows without focus do not get on every system. It also sees the remote pointer. */
+  private followPointer(win: BrowserWindow): void {
+    let away = Date.now() + SIGN_MS;
+    let over = 0;
+    this.signTimer = setInterval(() => {
+      if (win.isDestroyed()) return;
+      const p = screen.getCursorScreenPoint();
+      const b = win.getBounds();
+      const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+      over = inside ? over + 1 : 0;
+      if (this.small) {
+        // Rest on it for a moment: passing by on the way to a browser tab must not open it.
+        if (over >= 3) {
+          away = Date.now() + 2000;
+          this.resizeSign(win, false);
+        }
+      } else if (inside) away = Math.max(away, Date.now() + 2000);
+      else if (Date.now() > away) this.resizeSign(win, true);
+    }, 120);
   }
 
   private showBanner(name: string): void {
+    this.small = false;
+    this.shift = 0;
+    this.shaped = false;
     const win = (this.banner = new BrowserWindow({
-      width: 460, height: 44, frame: false, transparent: true, resizable: false, movable: true, minimizable: false, maximizable: false,
+      ...FULL, frame: false, transparent: true, resizable: false, movable: true, minimizable: false, maximizable: false,
       closable: false, fullscreenable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false,
       ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
       webPreferences: { preload: preload('prompt'), sandbox: true, contextIsolation: true },
@@ -165,6 +274,7 @@ export class HostControl {
     win.webContents.on('render-process-gone', () => this.banner === win && this.hooks.stop());
     win.on('hide', () => this.banner === win && this.hooks.stop());
     void win.loadURL(pageUrl('banner', { name }));
+    this.followPointer(win);
   }
 
   ownsBanner(sender: Electron.WebContents): boolean {

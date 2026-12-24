@@ -12,6 +12,10 @@ export interface Backend {
   text(s: string): void;
   /** Current pointer position, for the self-test. */
   cursor(): { x: number; y: number };
+  /** Windows: whether the window at this point, or the one with the keyboard, belongs to a program with higher rights. The system drops input for those without an error. */
+  refuses?(at: { x: number; y: number } | null): boolean;
+  /** macOS: whether this very process may control the machine. */
+  trusted?(): boolean;
 }
 
 export interface Rect {
@@ -28,7 +32,17 @@ export class Injector {
   private rect: Rect = { x: 0, y: 0, width: 1, height: 1 };
   private pos = { x: 0, y: 0 };
 
-  constructor(private readonly backend: Backend) {}
+  private refused = false;
+  private checkedKeys = 0;
+
+  /** `onRefused` reports when input starts or stops landing on a window that ignores it. */
+  constructor(private readonly backend: Backend, private readonly onRefused?: (refused: boolean) => void) {}
+
+  private check(at: { x: number; y: number } | null): void {
+    if (!this.onRefused || !this.backend.refuses) return;
+    const now = this.backend.refuses(at);
+    if (now !== this.refused) this.onRefused((this.refused = now));
+  }
 
   setRect(r: Rect): void {
     this.rect = r;
@@ -52,6 +66,8 @@ export class Injector {
         if (e.d === this.buttons.has(e.b)) return;
         if (e.d) this.buttons.add(e.b);
         else this.buttons.delete(e.b);
+        // Before pressing, because the press may close the window.
+        if (e.d) this.check(p);
         return this.backend.button(e.b, e.d, p.x, p.y);
       }
       case 'w':
@@ -59,6 +75,10 @@ export class Injector {
       case 'k':
         if (e.d) this.keys.add(e.c); // Key repeats are still passed on.
         else if (!this.keys.delete(e.c)) return;
+        if (e.d && performance.now() - this.checkedKeys > 1000) {
+          this.checkedKeys = performance.now();
+          this.check(null);
+        }
         return this.backend.key(e.c, e.d);
       case 'x':
         return this.backend.text(e.s);

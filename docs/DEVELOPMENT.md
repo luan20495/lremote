@@ -36,7 +36,7 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 
 `E2E_SHOTS=<folder>` saves screenshots and `E2E_LOG=1` prints the apps' logs. For the desktop test, `E2E_REPEAT=<n>` ends and reconnects the session n times to catch rare failures, and `E2E_DISPLAY=<n>` picks the first of the two virtual displays, so several runs can go side by side. The web and phone apps have their own tests; see their READMEs.
 
-No automated test covers real Mac or Windows input. Follow the [same-network checklist](vi/SAME-NETWORK-TEST.md) (Vietnamese) for that.
+The `Windows input` workflow (`.github/workflows/windows.yml`, manual) runs `e2e/windows.e2e.mjs` on a real Windows desktop: two apps, clicks, dragging the title bar, the close button and the sign. Give it an older commit to compare. No automated test covers real Mac input. Follow the [same-network checklist](vi/SAME-NETWORK-TEST.md) (Vietnamese) for that.
 
 ## Packaging
 

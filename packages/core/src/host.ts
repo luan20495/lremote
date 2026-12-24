@@ -23,6 +23,7 @@ export interface HostBridge {
   clipboardEnabled(): Promise<boolean>;
   writeClipboard(text: string): void;
   locked?(): Promise<boolean>;
+  refused?(): Promise<boolean>;
 }
 
 interface Events {
@@ -302,7 +303,7 @@ class HostSession {
     const { bridge, client, opts } = this.agent;
     const info: HostControl = {
       t: 'info', name: client.me?.device.name ?? '', platform: opts.platform, displays: await bridge.displays(),
-      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: (await bridge.locked?.()) ?? false,
+      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: (await bridge.locked?.()) ?? false, refused: (await bridge.refused?.()) ?? false,
     };
     this.control.send(JSON.stringify(info));
   }

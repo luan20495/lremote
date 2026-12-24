@@ -12,7 +12,7 @@ export const MAX_CLIPBOARD = 200_000;
 
 /** Controlled machine -> controlling machine, `control` channel. */
 export type HostControl =
-  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** The machine is at its lock screen. */ locked?: boolean }
+  | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** The machine is at its lock screen. */ locked?: boolean; /** The window in use runs as administrator, and Windows drops input for it. */ refused?: boolean }
   | { t: 'clip'; text: string }
   /** Sent every 2 seconds. `encodeMs` is the average time to encode one frame. */
   | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };

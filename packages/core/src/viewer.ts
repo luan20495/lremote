@@ -18,6 +18,8 @@ export interface HostInfo {
   canInput: boolean;
   /** The other machine is at its lock screen; there may be no picture or no way to type. */
   locked?: boolean;
+  /** The window in use runs as administrator, so Windows drops clicks and keys for it. */
+  refused?: boolean;
 }
 
 export interface LinkStats {

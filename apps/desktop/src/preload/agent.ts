@@ -2,16 +2,38 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const call = (ch: string) => (...a: unknown[]) => ipcRenderer.invoke(ch, ...a);
 const send = (ch: string) => (...a: unknown[]) => ipcRenderer.send(ch, ...a);
+/** Input goes straight to the process that presses the keys, so a busy main process never delays it. */
+let port: MessagePort | null = null;
+let early: unknown[] = [];
+const closePort = () => {
+  port?.close();
+  port = null;
+  early = [];
+};
+ipcRenderer.on('host:input-port', (e) => {
+  port?.close();
+  port = e.ports[0]!;
+  for (const x of early.splice(0)) port.postMessage(x);
+});
 contextBridge.exposeInMainWorld('host', {
   displays: call('host:displays'),
   consent: call('host:consent'),
-  begin: call('host:begin'),
+  begin: (p: unknown) => {
+    closePort();
+    return ipcRenderer.invoke('host:begin', p);
+  },
   setDisplay: call('host:display'),
-  end: call('host:end'),
+  end: () => {
+    closePort();
+    return ipcRenderer.invoke('host:end');
+  },
   canInput: call('host:can-input'),
   clipboardEnabled: call('host:clipboard-enabled'),
   locked: call('host:locked'),
-  input: send('host:input'),
+  refused: call('host:refused'),
+  input: (events: unknown[]) => {
+    for (const e of events) port ? port.postMessage(e) : early.length < 200 && early.push(e);
+  },
   writeClipboard: send('host:clip-write'),
   state: send('host:state'),
   pending: send('host:pending'),

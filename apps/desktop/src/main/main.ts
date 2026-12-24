@@ -1,4 +1,4 @@
-import { APP_NAME, type InputEvent } from '@lremote/core';
+import { APP_NAME } from '@lremote/core';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -47,6 +47,7 @@ const host = new HostControl({
     updateTray();
   },
   clip: (text) => agent?.webContents.send('host:clip', text),
+  info: () => agent?.webContents.send('host:permissions'),
 });
 
 const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), autostart: app.getLoginItemSettings().openAtLogin });
@@ -100,6 +101,7 @@ function startAgent(): void {
   });
   win.on('closed', () => host.end());
   void win.loadURL(pageUrl('agent'));
+  host.warmUp();
 }
 
 function openRemote(deviceId: string, name: string): void {
@@ -260,18 +262,18 @@ handle(fromUi, 'clip:write', (t: unknown) => typeof t === 'string' && clipboard.
 
 handle(fromAgent, 'host:displays', () => host.displays());
 handle(fromAgent, 'host:consent', (p) => host.consent(p));
-handle(fromAgent, 'host:begin', (p) => host.begin(p));
+handle(fromAgent, 'host:begin', (p) => agent?.webContents.postMessage('host:input-port', null, [host.begin(p)]));
 handle(fromAgent, 'host:display', (id: string) => host.setDisplay(id));
 handle(fromAgent, 'host:end', () => host.end());
 handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
+handle(fromAgent, 'host:refused', () => host.refused);
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
 listen(fromAgent, 'host:pending', (name: unknown) => {
   const n = new Notification({ title: 'Thiết bị mới xin vào', body: `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.` });
   n.on('click', showUi);
   n.show();
 });
-listen(fromAgent, 'host:input', (e: InputEvent[]) => host.input(e));
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
 listen(fromAgent, 'host:state', (s: typeof agentState) => {
   agentState = s;

@@ -42,7 +42,7 @@ client.connect();
 const s = new ViewerSession(client, device, { viewerIsMac });
 s.on('state', ({ state, reason }) => ...);   // waiting | connecting | connected | unstable | ended
 s.on('stream', (st) => (video.srcObject = st));
-s.on('info', (i) => ...);                     // displays, canInput, locked
+s.on('info', (i) => ...);                     // displays, canInput, locked, refused
 s.on('stats', (x) => ...);                    // rttMs, latencyMs, fps, kbps, codec, network
 const detach = attachKeyboardMouse(surface, video, s);  // physical mouse and keyboard; touch is ignored
 await s.start();
@@ -163,7 +163,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 | `{t:'x', n, s}` | type a Unicode string, at most 1000 characters; for on-screen keyboards and input methods |
 | `{t:'r', n}` | release every key and button; send when the app loses focus or goes to the background |
 
-`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?}`, `{t:'clip', text}`, and `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters).
+`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, and `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters).
 
 `SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
 
@@ -177,6 +177,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 - v1, 2026-12-24, backward compatible; rebuild against `@lremote/core` to get it:
   - Packages are `@lremote/*` and the client class is `LRemoteClient`. Signed texts are accepted under two names, see section 5. The server also allows the origin `app://lremote`, and `GET /health` returns the name `lremote`.
   - `IndexedDbStore(name, previous)` moves the identity from the store's former name.
+  - `refused` on `info`: the window in use belongs to a program with higher rights, so Windows drops clicks and keys for it. Viewers should say so.
   - End reason `replaced`: the same device, or another one after the connection was lost, took over the session.
   - `pairing_closed`, `POST /pairing`, `client.allowNewDevice()` and the history kind `pairing.opened`. A server at home that is reached through a tunnel refuses devices it does not know until an approved device opens the door.
   - Reconnecting: a session opened while the link is coming back is no longer resumed before it is opened, a pending retry no longer disturbs a link reopened by hand, and only a refused WebSocket (not an unreachable server) switches to the HTTPS channel.

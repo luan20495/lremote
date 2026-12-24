@@ -1,10 +1,17 @@
 /**
  * Self-test of input on a real machine: npm run selftest -w @lremote/desktop
  * Moves the pointer to a few points and reads it back. It clicks and types nothing.
+ * `node dist/selftest.mjs refused` prints whether Windows would drop input for the window in front.
  */
+import { writeFileSync } from 'node:fs';
 import { createBackend } from './index.js';
 
 const b = createBackend();
+if (process.argv[2] === 'refused') {
+  // runas gives the program a console of its own, so also write the answer to a file.
+  writeFileSync(process.argv[3] ?? 'refused.txt', String(b.refuses?.(null)));
+  process.exit(0);
+}
 const start = b.cursor();
 let bad = 0;
 for (const [x, y] of [[200, 200], [333, 257], [101, 402], [640, 360]] as const) {
