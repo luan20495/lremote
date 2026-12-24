@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Gestures, type Clock, type Mode } from '../src/lib/gestures.ts';
 import { charToKey, extraKeys, MOD_CODE, modOrder, shortcuts, systemFirst } from '../src/lib/keys.ts';
 import { PAD, TypeBuffer, type Typed } from '../src/lib/typing.ts';
-import { View } from '../src/lib/view.ts';
+import { arrowHeight, View } from '../src/lib/view.ts';
 
 // --- Typing ---
 const show = (t: Typed[]) => t.map((x) => ('text' in x ? x.text : x.key === 'Backspace' ? '⌫'.repeat(x.times) : '⏎')).join('');
@@ -93,6 +93,19 @@ test('pointer mode: a swipe only moves the cursor', () => {
   x.g.down(1, 50, 50); x.wait(100); x.g.move(1, 70, 50); x.wait(100); x.g.move(1, 80, 50); x.g.up(1);
   assert.equal(x.take(), 'by 20,0 by 10,0');
 });
+test('a quick tap with a rolling fingertip still clicks; the same drift done slowly moves', () => {
+  for (const mode of ['pointer', 'touch'] as const) {
+    const x = rig(mode);
+    x.g.down(1, 50, 50); x.wait(60); x.g.move(1, 61, 50); x.wait(20); x.g.up(1);
+    assert.equal(x.take(), mode === 'pointer' ? '+0 -0' : 'to 61,50 +0 -0');
+  }
+  const slow = rig('pointer');
+  slow.g.down(1, 50, 50); slow.wait(200); slow.g.move(1, 61, 50); slow.g.up(1);
+  assert.equal(slow.take(), 'by 11,0');
+  const far = rig('pointer');
+  far.g.down(1, 50, 50); far.wait(60); far.g.move(1, 63, 50); far.g.up(1);
+  assert.equal(far.take(), 'by 13,0');
+});
 test('pointer mode: hold and swipe, or tap then swipe, drags', () => {
   const x = rig('pointer');
   x.g.down(1, 50, 50); x.wait(500); x.g.move(1, 60, 50); x.g.up(1);
@@ -165,6 +178,9 @@ test('never leaves a button pressed', () => {
 });
 
 // --- View ---
+test('the pointer is about 2% of the picture height, from 14 to 20 px', () => {
+  assert.deepEqual([200, 700, 850, 2000].map(arrowHeight), [14, 14, 17, 20]);
+});
 test('zooms around the fingers, leaves no gap at the edges, survives a resolution change', () => {
   const v = new View();
   v.resize(390, 700);

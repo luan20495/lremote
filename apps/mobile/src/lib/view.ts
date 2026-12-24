@@ -92,3 +92,9 @@ export class View {
       p.y < my ? my - p.y : p.y > this.box.h - my ? this.box.h - my - p.y : 0);
   }
 }
+
+/**
+ * Pointer height in CSS px. Windows draws it about 2% as tall as the screen, so it follows the zoom, but never
+ * gets too small to find on a phone or so big that it hides what it points at. Same rule as in apps/web.
+ */
+export const arrowHeight = (pictureHeight: number) => Math.max(14, Math.min(20, pictureHeight * 0.02));

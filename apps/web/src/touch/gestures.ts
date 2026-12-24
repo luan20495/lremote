@@ -1,4 +1,4 @@
-// Copied verbatim from apps/mobile/src/lib/gestures.ts so both apps behave the same. Should move into @lremote/core.
+// Same file as apps/mobile/src/lib/gestures.ts; keep both alike. Should move into @lremote/core.
 /**
  * Turns multi-finger gestures into mouse actions. Free of DOM and network access, so it can be unit tested.
  *
@@ -36,6 +36,9 @@ const realClock: Clock = {
 };
 
 const SLOP = 9;
+/** A quick tap rolls the fingertip further than a careful one, so right after touching down more drift still counts as a tap. */
+const EARLY_SLOP = 12;
+const EARLY_MS = 160;
 const TAP_MS = 350;
 const HOLD_MS = 450;
 const DOUBLE_MS = 320;
@@ -124,7 +127,7 @@ export class Gestures {
     const now = this.clock.now();
     this.fingers.set(id, { x, y });
     if (this.state === 'one') {
-      if (dist(this.start, { x, y }) < SLOP) return;
+      if (dist(this.start, { x, y }) < (now - this.startedAt < EARLY_MS ? EARLY_SLOP : SLOP)) return;
       if (this.out.mode() === 'pointer') this.state = 'move';
       else {
         // Wait a beat: two fingers landing slightly apart must not count as a drag.

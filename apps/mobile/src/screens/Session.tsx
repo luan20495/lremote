@@ -6,7 +6,7 @@ import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, shortcuts, systemFi
 import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
 import { prefs, usePref } from '../lib/prefs.ts';
 import { PAD, TypeBuffer } from '../lib/typing.ts';
-import { View } from '../lib/view.ts';
+import { arrowHeight, View } from '../lib/view.ts';
 import { Button, Icon, Sheet, type IconName } from '../ui.tsx';
 
 type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | null;
@@ -41,6 +41,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const arrow = useRef<HTMLDivElement>(null);
+  const glow = useRef<ReturnType<typeof setTimeout>>();
   const field = useRef<HTMLTextAreaElement>(null);
   const view = useRef(new View()).current;
   const buffer = useRef(new TypeBuffer()).current;
@@ -64,7 +65,10 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
     v.style.height = `${view.video.h}px`;
     v.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
     const p = view.toBox(cursor.x, cursor.y);
-    if (arrow.current) arrow.current.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    const a = arrow.current;
+    if (!a) return;
+    a.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    a.style.height = `${arrowHeight(view.video.h * view.scale)}px`;
   }, []);
 
   // Most hosts accept without asking, so mention the consent dialog only when the answer is slow.
@@ -212,6 +216,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
           for (const c of modsDown) s.key(c, true);
           s.button(b, true, cursor.x, cursor.y);
         });
+        clearTimeout(glow.current);
         arrow.current?.classList.add('down');
       },
       release(b: MouseButton) {
@@ -219,7 +224,9 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
           s.button(b, false, cursor.x, cursor.y);
           for (const c of modsDown.splice(0).reverse()) s.key(c, false);
         });
-        arrow.current?.classList.remove('down');
+        // A tap presses and releases at once, so keep the colour long enough to be seen.
+        clearTimeout(glow.current);
+        glow.current = setTimeout(() => arrow.current?.classList.remove('down'), 120);
         dropMods();
       },
       scroll(dx, dy) {
@@ -381,7 +388,8 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
         <div class="surface" ref={surface} tabIndex={0} aria-label={`Màn hình của ${device.name}`}>
           <video ref={video} class={shown ? '' : 'off'} muted autoplay playsInline disablePictureInPicture onResize={onVideoSize} onLoadedMetadata={onVideoSize} />
           <div class="arrow" ref={arrow} hidden={!shown || mode !== 'pointer' || viewOnly}>
-            <svg width="22" height="26" viewBox="0 0 22 26" aria-hidden="true"><path d="M1.500 1.500v19l5-4.600 3.200 7.300 3.600-1.600-3.200-7.100h7z" fill="#fff" stroke="#101614" stroke-width="1.600" stroke-linejoin="round" /></svg>
+            {/* The tip touches the top-left corner of the box, which sits on the click point. */}
+            <svg viewBox="0 0 12.4 19.4" aria-hidden="true"><path d="M.6.6v15.6l3.7-3.3 2.5 5.9 2.5-1.1-2.5-5.7h5z" fill="#fff" stroke="#101614" stroke-width="1.2" stroke-linejoin="round" /></svg>
           </div>
         </div>
         {state.state !== 'ended' && !shown && (
@@ -402,6 +410,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
         {state.state === 'unstable' && <p class="strip" role="status">Mạng chập chờn, đang giữ phiên…</p>}
         {shown && viewOnly && <p class="strip">Máy kia chưa cấp quyền điều khiển, nên chỉ xem được.</p>}
         {shown && !viewOnly && info?.locked && state.state !== 'unstable' && <p class="strip">Máy kia đang ở màn hình khoá, có thể chưa gõ được.</p>}
+        {shown && !viewOnly && !info?.locked && info?.refused && state.state !== 'unstable' && <p class="strip">Cửa sổ này chạy bằng quyền quản trị, nên Windows không nhận bấm và gõ từ xa.</p>}
         {toast && <p class="toast" role="status">{toast}</p>}
       </div>
 

@@ -111,8 +111,9 @@ dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 .touch .surface { position: absolute; inset: 0; overflow: hidden; }
 .touch .surface video { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; object-fit: fill; pointer-events: none; }
 .arrow { position: absolute; top: 0; left: 0; pointer-events: none; }
-.arrow svg { display: block; margin: -1px 0 0 -1px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .5)); }
-.arrow.down path { fill: #ffd15c; }
+.arrow svg { display: block; height: 100%; width: auto; overflow: visible; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .45)); }
+.arrow path { transition: fill .25s; }
+.arrow.down path { fill: #ffd15c; transition: none; }
 .touch .bar { order: 3; position: static; flex-wrap: nowrap; gap: .375rem; padding: .375rem .5rem max(.375rem, env(safe-area-inset-bottom)); }
 .touch .bar button { flex: 1 1 auto; min-height: 2.75rem; padding: .125rem .375rem; font-size: .875rem; }
 .touch .bar .danger { margin-left: 0; }

@@ -255,6 +255,38 @@ async function touchSteps() {
     await button('Đang ở chế độ cảm ứng, đổi sang chuột').tap();
   });
 
+  await step('touch: small pointer with its tip on the click point at every zoom; a quick rolling tap still clicks', async () => {
+    const portrait = page.viewportSize();
+    await page.setViewportSize({ width: 874, height: 340 });
+    await page.waitForTimeout(400);
+    const [x, y] = await center();
+    const seen = [];
+    for (const zoom of [0, 1, 2]) {
+      if (zoom) await swipe([[x - 40, y], [x + 40, y]], [[x - 110, y], [x + 110, y]]);
+      await settle();
+      const c0 = (await sim.state()).clicks;
+      await swipe([[x, y]], [[x + 15, y + 12]]);
+      await settle();
+      // 11 px of drift within 60 ms: a fingertip rolling, not a swipe.
+      await swipe([[x, y]], [[x + 11, y]], { steps: 4 });
+      const st = await until(`click at zoom ${zoom}`, async () => { const v = await sim.state(); return v.clicks === c0 + 1 && v; });
+      const b = await box();
+      const r = await page.locator('.arrow svg').evaluate((el) => { const q = el.getBoundingClientRect(); return { x: q.x, y: q.y, h: q.height }; });
+      const off = Math.hypot(r.x - (b.x + st.cursor.x * b.w), r.y - (b.y + st.cursor.y * b.h));
+      assert.ok(off < 1.5, `tip is ${off.toFixed(2)} px away from the click`);
+      assert.ok(r.h >= 13.9 && r.h <= 20.1, `pointer is ${r.h} px tall`);
+      seen.push(`${(b.h).toFixed(0)} px picture, ${r.h.toFixed(1)} px pointer, ${off.toFixed(2)} px off`);
+      await shot(`32-iphone-pointer-${zoom}`);
+      await settle();
+    }
+    await button('Mở thanh công cụ').tap();
+    await button('Thêm').tap();
+    await button('Thu hình về vừa màn hình').tap();
+    await page.setViewportSize(portrait);
+    await page.waitForTimeout(400);
+    return seen.join('; ');
+  });
+
   await step('touch: on-screen keyboard types Vietnamese, deletes, one-shot Ctrl', async () => {
     const before = (await sim.state()).text;
     await button('Bàn phím').tap();

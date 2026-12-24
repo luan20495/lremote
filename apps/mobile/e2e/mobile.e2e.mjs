@@ -187,15 +187,35 @@ try {
     await shot('05-phone-session');
   });
 
+  /** The arrow's tip sits on the remote cursor, and the arrow stays small at any zoom. */
+  const checkArrow = async () => {
+    const arrow = await page.locator('.arrow svg').boundingBox();
+    const c = (await st()).cursor;
+    const [ax, ay] = await on(c.x, c.y);
+    const off = Math.hypot(arrow.x - ax, arrow.y - ay);
+    assert.ok(off < 1.5, `the tip is ${off.toFixed(2)} px away from the remote cursor`);
+    assert.ok(arrow.height > 13.9 && arrow.height < 20.1, `the arrow is ${arrow.height} px tall`);
+  };
   await step('pointer mode: swipe moves the cursor, tap clicks', async () => {
     const [x, y] = await centre();
     await swipe([[x, y]], [[x + 60, y + 30]]);
     const s = await until('cursor', async () => { const v = await st(); return v.cursor.x > 0.6 && v.cursor.y > 0.55 && v; });
     assert.equal(s.clicks, 0);
     await page.waitForTimeout(400);
+    const flash = page.evaluate(() => new Promise((done) => {
+      const el = document.querySelector('.arrow');
+      let from = 0;
+      new MutationObserver((_, o) => {
+        if (el.classList.contains('down')) from ||= performance.now();
+        else if (from) { o.disconnect(); done(performance.now() - from); }
+      }).observe(el, { attributes: true, attributeFilter: ['class'] });
+    }));
     await tap([x, y]);
     await until('click', async () => (await st()).clicks === 1);
+    const lit = await flash;
+    assert.ok(lit >= 100, `the arrow flashed for only ${lit} ms`);
     assert.ok(near((await st()).cursor, [s.cursor.x, s.cursor.y]), 'the click must land at the cursor, not under the finger');
+    await checkArrow();
   });
   await step('two fingers: right click and scroll', async () => {
     await page.waitForTimeout(500);
@@ -227,10 +247,7 @@ try {
     const n = (await st()).clicks;
     await tap([x, y]);
     await until('click while zoomed', async () => (await st()).clicks === n + 1);
-    const arrow = await page.locator('.arrow').boundingBox();
-    const c = (await st()).cursor;
-    const [ax, ay] = await on(c.x, c.y);
-    assert.ok(Math.abs(arrow.x - ax) < 3 && Math.abs(arrow.y - ay) < 3, 'the local arrow must match the remote cursor');
+    await checkArrow();
   });
 
   await step('on-screen keyboard: Telex rewrites, delete, Enter', async () => {

@@ -26,6 +26,16 @@ export const saveSwap = (on: boolean) => store.set('lremote-swap', on ? '1' : '0
 export const homeHintSeen = () => store.get('lremote-home-hint') === '1';
 export const setHomeHintSeen = () => store.set('lremote-home-hint', '1');
 
+/** Outline of the usual arrow pointer. Its tip touches the top-left corner of the box, which sits on the click point. */
+export const Arrow = () => (
+  <svg viewBox="0 0 12.4 19.4" aria-hidden="true"><path d="M.6.6v15.6l3.7-3.3 2.5 5.9 2.5-1.1-2.5-5.7h5z" fill="#fff" stroke="#101614" strokeWidth="1.2" strokeLinejoin="round" /></svg>
+);
+/**
+ * Pointer height in CSS px. Windows draws it about 2% as tall as the screen, so it follows the zoom, but never
+ * gets too small to find on a phone or so big that it hides what it points at.
+ */
+export const arrowHeight = (pictureHeight: number) => Math.max(14, Math.min(20, pictureHeight * 0.02));
+
 export interface TouchApi {
   openKeyboard(): void;
   /** Fit the picture to the stage. */
@@ -60,7 +70,10 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
     v.style.height = `${view.video.h}px`;
     v.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
     const p = view.toBox(cursor.x, cursor.y);
-    if (arrow.current) arrow.current.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    const a = arrow.current;
+    if (!a) return;
+    a.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    a.style.height = `${arrowHeight(view.video.h * view.scale)}px`;
   }, [view, cursor, video, arrow]);
 
   // On-screen keys already carry the host's key names, so Cmd and Ctrl are not swapped again.
@@ -82,6 +95,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
 
   const gestures = useMemo(() => {
     let modsDown: string[] = [];
+    let glow: ReturnType<typeof setTimeout> | undefined;
     const place = (x: number, y: number) => {
       cursor.x = Math.max(0, Math.min(1, x));
       cursor.y = Math.max(0, Math.min(1, y));
@@ -107,6 +121,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
           for (const c of modsDown) session.key(c, true);
           session.button(b, true, cursor.x, cursor.y);
         });
+        clearTimeout(glow);
         arrow.current?.classList.add('down');
       },
       release(b: Button) {
@@ -114,7 +129,8 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
           session.button(b, false, cursor.x, cursor.y);
           for (const c of modsDown.splice(0).reverse()) session.key(c, false);
         });
-        arrow.current?.classList.remove('down');
+        // A tap presses and releases at once, so keep the colour long enough to be seen.
+        glow = setTimeout(() => arrow.current?.classList.remove('down'), 120);
         dropMods();
       },
       scroll(dx, dy) {

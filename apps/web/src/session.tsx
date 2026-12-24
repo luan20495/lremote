@@ -7,7 +7,7 @@ import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from '.
 import { attachPaste } from './paste.js';
 import type { Mode } from './touch/gestures.js';
 import { shortcuts } from './touch/keys.js';
-import { FloatingButtons, FullIcon, Guide, guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen, useTouch } from './touch/layer.js';
+import { Arrow, FloatingButtons, FullIcon, Guide, guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen, useTouch } from './touch/layer.js';
 
 const REASONS: Record<string, string> = {
   'link-lost': 'Mất kết nối tới máy chủ trong lúc chờ. Kiểm tra mạng rồi kết nối lại.',
@@ -407,7 +407,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
           <video ref={video} autoPlay muted playsInline disablePictureInPicture
             onPlaying={() => setPicture(true)} onLoadedMetadata={measure} onResize={measure} />
           {touch && mode === 'pointer' && live && picture && info?.canInput !== false && (
-            <div className="arrow" ref={arrow}><svg width="22" height="26" viewBox="0 0 22 26" aria-hidden="true"><path d="M1.5 1.5v19l5-4.6 3.2 7.3 3.6-1.6-3.2-7.1h7z" fill="#fff" stroke="#101614" strokeWidth="1.6" strokeLinejoin="round" /></svg></div>
+            <div className="arrow" ref={arrow}><Arrow /></div>
           )}
         </div>
         {!(live && picture) && (
@@ -419,6 +419,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         )}
         {state === 'unstable' && picture && <p className="float warn" role="status">Mạng chập chờn, đang giữ kết nối…</p>}
         {live && info?.canInput === false && <p className="float" role="status">Chỉ xem được. Máy kia chưa cấp quyền điều khiển chuột và bàn phím.</p>}
+        {live && info?.canInput !== false && !info?.locked && info?.refused && <p className="float" role="status">Cửa sổ này chạy bằng quyền quản trị, nên Windows không nhận bấm và gõ từ xa. Các cửa sổ khác vẫn dùng bình thường.</p>}
         {live && info?.canInput !== false && info?.locked && <p className="float" role="status">Máy kia đang ở màn hình khoá, có thể không thấy hình hoặc không gõ được.</p>}
         {incoming !== null && (
           <div className="float low" role="status">Máy kia vừa sao chép.

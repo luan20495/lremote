@@ -122,8 +122,9 @@ main.devices { max-width: 980px; }
 .surface video { position: absolute; top: 0; left: 0; transform-origin: 0 0; max-width: none; pointer-events: none; object-fit: fill; }
 .surface video.off { visibility: hidden; }
 .arrow { position: absolute; top: 0; left: 0; pointer-events: none; }
-.arrow svg { display: block; margin: -1px 0 0 -1px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .5)); }
-.arrow.down path { fill: #ffd15c; }
+.arrow svg { display: block; height: 100%; width: auto; overflow: visible; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .45)); }
+.arrow path { transition: fill .25s; }
+.arrow.down path { fill: #ffd15c; transition: none; }
 .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: #0b100e; }
 .cover p { max-width: 34ch; color: #a9b8b1; }
 .cover .btn { max-width: 320px; }

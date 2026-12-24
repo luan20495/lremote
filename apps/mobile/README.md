@@ -111,7 +111,7 @@ The end-to-end tests run in Chromium with synthesised multi-touch and input meth
 |---|---|
 | `src/lib/gestures.ts` | Multi-finger gestures to mouse actions |
 | `src/lib/typing.ts` | On-screen keyboard and Vietnamese input methods to keys |
-| `src/lib/view.ts` | Zoom, pan and coordinate mapping |
+| `src/lib/view.ts` | Zoom, pan, coordinate mapping and the size of the drawn pointer |
 | `src/lib/keys.ts` | Key rows and shortcuts for Mac and Windows |
 | `src/lib/native.ts` | Every call into native iOS and Android code |
 | `src/screens/*` | Sign-in, approval, device list with the 10-minute door for new devices, control session |

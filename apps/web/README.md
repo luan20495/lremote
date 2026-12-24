@@ -38,11 +38,12 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 - **Mouse mode:** the finger moves the remote pointer like a trackpad. A tap clicks where the pointer is. Default on phones.
 - **Touch mode:** a tap clicks the spot touched, and a long press is a right click. Default on tablets.
 - **Both modes:** two fingers scroll, a pinch zooms, three fingers pan.
+- **Pointer:** drawn locally, 14 to 20 px tall depending on the zoom, with its tip on the click point. It flashes yellow whenever a click is sent, so a flash with no effect points to the remote machine.
 - **Keyboard:** the on-screen keyboard types straight into the remote machine, including Vietnamese input methods. The key row follows the host system.
 - **Full screen:** the picture fills the page and only a small floating group remains, with the keyboard and toolbar buttons. Rotating a phone to landscape turns it on.
 - **Home Screen:** iPhone browsers keep their own bars. Adding the page to the Home Screen opens it without them.
 
-`src/touch/{gestures,typing,view}.ts` are copies of `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@lremote/core` so both apps share one version.
+`src/touch/{gestures,typing,view}.ts` are the same files as in `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@lremote/core` so both apps share one version.
 
 ## New devices from the internet
 
