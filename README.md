@@ -23,7 +23,7 @@ As of 2026-12-24, desktop version 0.1.9. The project is an unsigned internal tes
 |---|---|---|
 | Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6, and the shrinking sign, fixed in 0.1.7: both confirmed on GitHub's Windows Server 2025, not yet on a PC. Upgrading from 0.1.4, with Wine and between real Linux builds |
 | Controlling a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
-| Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine. Permissions are not enforced there; the `Windows service` workflow checks them |
+| Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine and on GitHub's Windows Server 2025, which also confirmed the permissions and the firewall rules. Not yet on Windows: the button in the app, the administrator prompt, a real restart |
 | Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
 | Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
 | Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |

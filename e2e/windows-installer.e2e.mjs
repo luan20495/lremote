@@ -1,0 +1,249 @@
+/**
+ * The path a person takes on their PC, with the real installers: install the old version, make the PC the server,
+ * update, turn on running by itself, connect a second machine, update again while the app is open, uninstall and
+ * install again. Nobody may have to sign in or be approved twice.
+ *
+ *   node e2e/windows-installer.e2e.mjs <old Setup.exe> <new Setup.exe>
+ *
+ * It changes the machine, so run it on one that is thrown away afterwards. On Linux it runs without arguments, with
+ * the built app and e2e/fake-service.mjs in place of the installers, to debug the script itself.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import electronPath from 'electron';
+import { _electron } from 'playwright-core';
+
+const WINDOWS = process.platform === 'win32';
+const [OLD_SETUP, NEW_SETUP] = process.argv.slice(2);
+if (WINDOWS && (!OLD_SETUP || !NEW_SETUP)) throw new Error('give the old and the new Setup.exe');
+const root = join(import.meta.dirname, '..');
+const tmp = mkdtempSync(join(tmpdir(), 'lremote-inst-'));
+const shots = process.env.E2E_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const soon = (what, p, ms = 10_000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
+const until = async (what, fn, ms = 40_000) => {
+  let last;
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) { try { const v = await soon(what, fn()); if (v) return v; } catch (e) { last = e; } }
+  throw new Error(`Timed out: ${what} ${last?.message.split('\n')[0] ?? ''}`);
+};
+const step = async (name, fn) => { const t = Date.now(); const note = await fn(); console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`); };
+setTimeout(() => { console.log('FAILED: more than 12 minutes'); process.exit(1); }, 720_000).unref();
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE'));
+// B reaches the server at this machine's own address, which must not go through a proxy.
+const direct = [process.env.NO_PROXY, 'localhost', ...Object.values(networkInterfaces()).flat().map((a) => a.address)].filter(Boolean).join();
+Object.assign(base, { NO_PROXY: direct, no_proxy: direct });
+
+const KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\1f110eac-d5f8-5d7b-8bba-2bc1822b0aed';
+const registry = (name) => {
+  const r = spawnSync('reg.exe', ['query', KEY, '/v', name], { encoding: 'utf8' });
+  return r.status === 0 ? /REG_SZ\s+(.*?)\s*$/m.exec(r.stdout)?.[1] ?? null : null;
+};
+const programData = WINDOWS ? process.env.ProgramData : join(tmp, 'ProgramData');
+const appData = WINDOWS ? join(process.env.APPDATA, 'LRemote') : join(tmp, 'A');
+const fake = { ProgramData: programData, LREMOTE_SERVICE_HELPER: join(root, 'e2e/fake-service.mjs'), LREMOTE_LOCAL_PORT: '8787', LREMOTE_TUNNEL_PORT: '8788', LREMOTE_TEST_ELECTRON: electronPath, LREMOTE_TEST_SERVICE: join(root, 'apps/desktop/dist/service.mjs') };
+
+/** What differs between a real Windows PC and the stand-in. */
+const pc = WINDOWS ? {
+  async install(setup, version) {
+    execFileSync(setup, ['/S'], { stdio: 'inherit', timeout: 180_000 });
+    await until(`version ${version}`, async () => registry('DisplayVersion') === version && existsSync(pc.exe()));
+  },
+  folder: () => dirname(/"([^"]+)"/.exec(registry('UninstallString'))?.[1] ?? registry('UninstallString')),
+  exe: () => join(pc.folder(), 'LRemote.exe'),
+  async uninstall() {
+    const folder = pc.folder();
+    // The command Windows itself uses. The uninstaller works on from a copy, so this returns before it is finished.
+    execFileSync(registry('QuietUninstallString'), { shell: true, stdio: 'inherit', timeout: 180_000 });
+    await until('uninstalled', async () => !registry('DisplayVersion') && !existsSync(join(folder, 'LRemote.exe')), 180_000);
+    await sleep(3000);
+  },
+  launch: () => ({ executablePath: pc.exe(), args: [], env: base }),
+  service: () => spawnSync('sc.exe', ['query', 'LRemoteServer'], { encoding: 'utf8' }).stdout,
+  async restartService() {
+    execFileSync('net.exe', ['stop', 'LRemoteServer']);
+    execFileSync('net.exe', ['start', 'LRemoteServer']);
+  },
+} : {
+  async install() { await A?.app.close().catch(() => undefined); },
+  async uninstall() { spawnSync(join(root, 'e2e/fake-service.mjs'), ['off'], { env: { ...process.env, ...fake } }); },
+  launch: () => ({ executablePath: electronPath, args: ['--no-sandbox', join(root, 'apps/desktop'), `--data=${appData}`], env: { ...base, ...fake } }),
+  service: () => (existsSync(join(programData, 'pid')) ? 'RUNNING' : ''),
+  async restartService() { spawnSync(join(root, 'e2e/fake-service.mjs'), ['update', 'x'], { env: { ...process.env, ...fake } }); },
+};
+if (!WINDOWS) mkdirSync(programData, { recursive: true });
+
+const apps = [];
+const start = async (options) => {
+  const app = await _electron.launch({ timeout: 60_000, ...options });
+  const win = (part) => until(`window ${part}`, async () => app.windows().find((w) => !w.isClosed() && w.url().includes(`/${part}.html`)));
+  const ui = await win('ui');
+  ui.setDefaultTimeout(25_000);
+  const it = { app, win, ui };
+  apps.push(it);
+  return it;
+};
+const quit = async (it) => {
+  const gone = new Promise((r) => it.app.once('close', r));
+  await it.app.evaluate(({ app }) => app.quit()).catch(() => undefined);
+  await soon('closing the app', gone, 20_000);
+  await sleep(1000);
+};
+const status = (it) => soon('status', it.ui.evaluate(() => desktop.status()));
+const online = (it) => until('online', () => it.ui.getByText('Đã nối máy chủ').isVisible(), 90_000);
+const press = (it, name, exact = true) => it.ui.getByRole('button', { name, exact }).click();
+const shot = (it, name) => shots && it.ui.screenshot({ path: join(shots, `${name}.png`), fullPage: true }).catch(() => undefined);
+const EMAIL = 'owner@example.test';
+const PASS = 'a rather long password 1';
+const control = async (from, name) => {
+  const row = from.ui.locator('.device', { hasText: name });
+  await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
+  await row.getByRole('button', { name: 'Điều khiển' }).click();
+  const remote = await from.win('remote');
+  await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000);
+  await remote.evaluate(() => window.session.end());
+  await sleep(500);
+  await remote.close();
+};
+
+const VERSION = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version;
+let A;
+let B;
+let code;
+try {
+  await step('the old version is installed, and the PC becomes the server', async () => {
+    await pc.install(OLD_SETUP, process.env.E2E_OLD_VERSION);
+    A = await start(pc.launch());
+    await press(A, 'Dùng máy này làm máy chủ');
+    await until('address', () => A.ui.getByLabel('Máy chủ').inputValue().then((v) => v.includes('localhost')));
+    await A.ui.getByLabel('Email').fill(EMAIL);
+    await A.ui.getByLabel('Mật khẩu').fill(PASS);
+    await A.ui.getByLabel('Tên máy này').fill('PC A');
+    await press(A, 'Tạo tài khoản');
+    await press(A, 'Đã lưu', false);
+    await press(A, 'Cho phép');
+    await online(A);
+    code = (await status(A)).server.code;
+    return WINDOWS ? pc.folder() : '';
+  });
+  await step('a second machine signs in over the network, is approved and controls the PC', async () => {
+    const address = (await status(A)).server.addresses[0];
+    B = await start({ executablePath: electronPath, args: [...(WINDOWS ? [] : ['--no-sandbox']), join(root, 'apps/desktop'), `--data=${join(tmp, 'B')}`], env: base });
+    await B.ui.getByLabel('Máy chủ').fill(address);
+    await B.ui.getByLabel('Email').fill(EMAIL);
+    await B.ui.getByLabel('Mật khẩu').fill(PASS);
+    await B.ui.getByLabel('Tên máy này').fill('PC B');
+    await press(B, 'Đăng nhập');
+    await press(B, 'Giống hệt, tin máy chủ này');
+    // Where this machine's own address is not a private one, the server takes B for an outsider.
+    const locked = B.ui.getByText('đang khoá thiết bị mới từ internet');
+    await B.ui.getByText('Chờ duyệt thiết bị này').or(locked).waitFor();
+    if (await locked.count()) {
+      await press(A, 'Cho thiết bị mới vào từ internet, 10 phút');
+      await A.ui.getByText('Một thiết bị mới đăng nhập được tới').waitFor();
+      await press(B, 'Đăng nhập');
+    }
+    await B.ui.getByText('Chờ duyệt thiết bị này').waitFor();
+    await press(A, 'Mã giống hệt, duyệt');
+    await press(B, 'Không, chỉ dùng', false);
+    await online(B);
+    await control(B, 'PC A');
+    return address.replace(/\d+\.\d+/, 'x.x');
+  });
+
+  await step('updated: signed in, same server, B gets back by itself', async () => {
+    await quit(A);
+    await pc.install(NEW_SETUP, VERSION);
+    A = await start(pc.launch());
+    await online(A);
+    const s = await status(A);
+    assert.equal(s.server.code, code);
+    assert.equal(s.service.on, false, 'the service stays off until someone turns it on');
+    assert.equal(s.service.supported, true);
+    await online(B);
+    await control(B, 'PC A');
+  });
+
+  const turnOn = async () => {
+    await A.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+    await press(A, 'Cài đặt');
+    await press(A, 'Bật tự chạy');
+    await until('the service', async () => { const s = await status(A); return s.service.on && !s.service.busy && s.server?.service; }, 150_000).catch(async (e) => {
+      throw new Error(`${e.message}; the page says: ${await A.ui.locator('.service').innerText()}`);
+    });
+  };
+  await step('the button "Bật tự chạy" moves the server into the service; A and B stay signed in', async () => {
+    await turnOn();
+    await shot(A, '1-service-on');
+    assert.match(pc.service(), /RUNNING/);
+    assert.equal((await status(A)).server.code, code);
+    await online(A);
+    await online(B);
+    await press(A, 'Thiết bị');
+    await control(B, 'PC A');
+  });
+  await step('the app closed and the service restarted, as after a restart of the PC: B is online without the app', async () => {
+    await quit(A);
+    await pc.restartService();
+    await sleep(3000);
+    await online(B);
+    assert.equal(await until('A shown as offline', () => B.ui.locator('.device', { hasText: 'PC A' }).getByRole('button', { name: 'Điều khiển' }).isDisabled()), true);
+    A = await start(pc.launch());
+    await online(A);
+    await control(B, 'PC A');
+  });
+  await step('Setup.exe while the app is open: the app is replaced, the service keeps running', async () => {
+    await pc.install(NEW_SETUP, VERSION);
+    assert.match(pc.service(), /RUNNING/);
+    await online(B);
+    A = await start(pc.launch());
+    await online(A);
+    const s = await status(A);
+    assert.deepEqual([s.service.on, s.service.outdated, s.server.code], [true, false, code]);
+  });
+
+  await step('uninstalled: the service, its program and its firewall rules are gone, the data is handed back', async () => {
+    await quit(A);
+    await pc.uninstall();
+    assert.doesNotMatch(pc.service(), /RUNNING|STOPPED/);
+    assert.ok(existsSync(join(programData, 'LRemote', 'handover', 'server.key')), 'handover');
+    if (WINDOWS) {
+      assert.ok(!existsSync(join(process.env.ProgramFiles, 'LRemote Server')), 'program folder');
+      assert.notEqual(spawnSync('netsh.exe', ['advfirewall', 'firewall', 'show', 'rule', 'name=LRemote Server']).status, 0, 'firewall');
+    }
+    assert.ok(existsSync(join(appData, 'settings.json')), 'the app keeps its settings');
+  });
+  await step('installed again: the app takes the data back, and nobody signs in again', async () => {
+    await pc.install(NEW_SETUP, VERSION);
+    A = await start(pc.launch());
+    await online(A);
+    const s = await status(A);
+    assert.deepEqual([s.service.on, s.server.service, s.server.code], [false, undefined, code]);
+    assert.ok(!existsSync(join(programData, 'LRemote', 'handover')));
+    await online(B);
+    await control(B, 'PC A');
+  });
+  await step('turned on and off again with the buttons', async () => {
+    await turnOn();
+    await press(A, 'Tắt tự chạy');
+    await until('own server', async () => { const s = await status(A); return !s.service.on && !s.service.busy && s.server && !s.server.service; }, 120_000);
+    await online(A);
+    assert.equal((await status(A)).server.code, code);
+    assert.doesNotMatch(pc.service(), /RUNNING|STOPPED/);
+    await online(B);
+  });
+  console.log('All steps passed');
+} catch (e) {
+  console.log(`FAIL ${e.stack}`);
+  for (const [i, a] of apps.entries()) await soon('screenshot', shot(a, `fail-${i}`) || Promise.resolve(), 5000).catch(() => undefined);
+  for (const f of [join(programData, 'LRemote/data/service.log'), join(process.env.ProgramFiles ?? '', 'LRemote Server/setup.log')]) if (existsSync(f)) console.log(f, '\n', readFileSync(f, 'utf8').slice(-3000));
+  process.exitCode = 1;
+}
+for (const a of apps) try { a.app.process().kill(); } catch { /* gone */ }
+if (!WINDOWS) spawnSync(join(root, 'e2e/fake-service.mjs'), ['off'], { env: { ...process.env, ...fake } });
+await sleep(1000);
+rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+process.exit();

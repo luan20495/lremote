@@ -32,7 +32,7 @@ One weakness remains: the app itself is installed in the person's own folder, so
 
 `setup.log` in the program folder records what `on` and `update` did. To build the helper: `apps/desktop/service/build.sh <folder>` with MinGW-w64.
 
-Tests: `e2e/service.e2e.mjs` (the server in Node mode), `e2e/service-app.e2e.mjs` (the app moving its data, with a stand-in for the helper), and the `Windows service` workflow, which checks permissions, restarts, updates and removal on a real Windows.
+Tests: `e2e/service.e2e.mjs` (the server in Node mode), `e2e/service-app.e2e.mjs` (the app moving its data, with a stand-in for the helper), and the `Windows service` workflow, which checks permissions, restarts, updates and removal on a real Windows. The `Windows installer` workflow does the same through the app's own buttons and Setup.exe.
 
 # Lock screen and sign-in: design
 

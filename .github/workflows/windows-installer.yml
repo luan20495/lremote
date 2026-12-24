@@ -1,0 +1,52 @@
+# Takes the path a person takes with the real installers: install an older version, update, turn on the service, connect
+# a second machine, uninstall and install again. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
+name: Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      from: { type: string, default: 8c3ce98, description: 'Commit of the version to update from (8c3ce98 is 0.1.7)' }
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      # The same steps as tools/pack-linux.sh, which makes the installers people get.
+      - name: Build both installers
+        shell: bash
+        env: { FROM: '${{ inputs.from }}' }
+        run: |
+          set -e
+          make_setup() {
+            cd "$1"
+            npm install --ignore-scripts --no-audit --no-fund
+            node node_modules/electron/install.js
+            npm run build
+            # Versions before 0.1.8 have no service.
+            if [ -f apps/desktop/service/build.sh ]; then apps/desktop/service/build.sh apps/desktop/native; fi
+            tools/stage.sh win32-x64 node_modules/@koromix/koffi-win32-x64 apps/desktop/release/stage
+            E=$(node -p "require('./node_modules/electron/package.json').version")
+            cd apps/desktop
+            npx electron-builder --win nsis --x64 -c.directories.app=release/stage -c.electronVersion="$E" -c.npmRebuild=false
+            ls -la release/*.exe
+          }
+          git worktree add ../old "$FROM"
+          (make_setup ../old)
+          (make_setup .)
+      - name: Install, update, turn on, uninstall, install again
+        shell: pwsh
+        env: { E2E_SHOTS: shots }
+        run: |
+          $env:E2E_OLD_VERSION = (Get-Content ../old/apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          $old = (Get-ChildItem ../old/apps/desktop/release/LRemote-*-win-x64.exe).FullName
+          $new = (Get-ChildItem apps/desktop/release/LRemote-*-win-x64.exe).FullName
+          node e2e/windows-installer.e2e.mjs $old $new
+          exit $LASTEXITCODE
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: windows-installer, path: shots, if-no-files-found: ignore, retention-days: 7 }
