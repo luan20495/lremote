@@ -35,9 +35,18 @@ function draw(): void {
     controlled ? `Controlled by ${controlled}` : 'No session',
     `Typed: ${text.slice(-60)}`, `Clicks: ${clicks}   Scroll: ${Math.round(scroll)}`,
     `Held keys: ${[...keys].join(' ')}   Held buttons: ${[...buttons].join(' ')}`,
-    `Clipboard: ${clip.slice(0, 60)}`, `Clock: ${Date.now() % 100_000}`,
+    `Clipboard: ${clip.slice(0, 60)}`, `Clock: ${Math.floor(Date.now() / (get('motion') === 'still' ? 1000 : 1)) % 100_000}`,
   ];
   lines.forEach((l, i) => g.fillText(l, 40, 130 + i * 44));
+  if (get('motion') === 'still') {
+    // A page of text on which one line changes a second, captured the way Windows does: a picture only after a change.
+    g.font = '15px monospace';
+    g.fillStyle = '#0f172a';
+    g.fillRect(40, 370, w * 0.7, h - 400);
+    g.fillStyle = '#e2e8f0';
+    const n = Math.floor(Date.now() / 1000);
+    for (let y = 0; y * 20 < h - 400; y++) g.fillText(`${y}  ${((y ? y : n) * 2654435761 % 4294967296).toString(36).repeat(9)}`, 50, 390 + y * 20);
+  }
   if (get('motion') === '1') {
     // Like scrolling a page full of text, the hardest everyday content to compress.
     g.font = '15px monospace';
@@ -58,7 +67,9 @@ function draw(): void {
   g.fillStyle = buttons.size ? '#facc15' : '#ef4444';
   g.fill();
 }
-setInterval(draw, 1000 / 60);
+if (get('motion') !== 'still') setInterval(draw, 1000 / 60);
+else setInterval(() => (draw(), captured?.requestFrame()), 1000);
+let captured: CanvasCaptureMediaStreamTrack | null = null;
 draw();
 
 function apply(e: InputEvent): void {
@@ -79,6 +90,7 @@ function apply(e: InputEvent): void {
     buttons.clear();
   }
   if (e.t !== 'm') log('input', e);
+  if (captured && e.t !== 'm') (draw(), captured.requestFrame());
 }
 
 const bridge: HostBridge = {
@@ -87,7 +99,12 @@ const bridge: HostBridge = {
     if (get('consent') === 'no-permission') throw new Error('simulated missing permission');
     shown = DISPLAYS.find((d) => d.id === id)!;
     draw();
-    return canvas.captureStream(fps);
+    if (get('motion') !== 'still') return canvas.captureStream(fps);
+    const stream = canvas.captureStream(0);
+    captured = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    draw();
+    captured.requestFrame();
+    return stream;
   },
   async consent(p): Promise<Consent> {
     log('consent', p);

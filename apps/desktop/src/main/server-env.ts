@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 
 /** What a person may set in server.env.txt. Everything else is decided here. */
-const KEYS = ['STUN_URLS', 'TURN_URLS', 'TURN_SECRET', 'CF_TURN_KEY_ID', 'CF_TURN_API_TOKEN', 'SIGNUP_CODE', 'ALLOWED_ORIGINS'];
+const KEYS = ['STUN_URLS', 'TURN_URLS', 'TURN_SECRET', 'CF_TURN_KEY_ID', 'CF_TURN_API_TOKEN', 'RELAY_LIMIT_GB', 'SIGNUP_CODE', 'ALLOWED_ORIGINS'];
 
 function readSettings(file: string): Record<string, string> {
   const out: Record<string, string> = {};

@@ -1,3 +1,4 @@
+import type { MouseButton } from '@lremote/protocol';
 import type { ViewerSession } from './viewer.js';
 
 /** 0..1 coordinates on the picture, without the black bars of object-fit: contain. Null outside the picture. */
@@ -14,6 +15,23 @@ export function toVideoPoint(video: HTMLVideoElement, clientX: number, clientY: 
 }
 
 /**
+ * A wheel that turns in steps, in steps of 100; or exact pixels from a trackpad or a free-spinning wheel. The number of
+ * pixels per step depends on zoom and display scaling, while wheelDelta is always 120 per step, so go by that.
+ */
+export function readWheel(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'> & { wheelDeltaX?: number; wheelDeltaY?: number }): { dx: number; dy: number; steps: boolean } {
+  const [wx, wy] = [e.wheelDeltaX ?? 0, e.wheelDeltaY ?? 0];
+  const whole = (w: number, d: number) => w % 120 === 0 && (w !== 0 || d === 0);
+  // Trackpads report exactly -3 per pixel, which can also land on a multiple of 120.
+  const trackpad = e.deltaMode === 0 && wx === -3 * e.deltaX && wy === -3 * e.deltaY;
+  if ((wx || wy) && !trackpad && whole(wx, e.deltaX) && whole(wy, e.deltaY)) return { dx: 0 - (wx / 120) * 100, dy: 0 - (wy / 120) * 100, steps: true };
+  const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+  return { dx: e.deltaX * k, dy: e.deltaY * k, steps: false };
+}
+
+/** Keys that input methods such as UniKey inject without a physical position. */
+const BY_NAME: Record<string, string> = { Backspace: 'Backspace', Delete: 'Delete', Enter: 'Enter', Tab: 'Tab', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Home: 'Home', End: 'End' };
+
+/**
  * Connects the physical mouse and keyboard to a session. Touch is not handled here (pointerType 'touch' is ignored).
  * `surface` must be focusable (tabindex="0"). Returns a function that detaches everything.
  */
@@ -26,7 +44,11 @@ export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElemen
     }, { signal: abort.signal, passive: false });
   const isMac = /Mac/.test(navigator.platform);
   const held = new Set<string>();
-  const button = (b: number): 0 | 1 | 2 | null => (b === 0 || b === 1 || b === 2 ? b : null);
+  const button = (b: number): MouseButton | null => (b >= 0 && b <= 4 ? (b as MouseButton) : null);
+  /** Which bit of PointerEvent.buttons belongs to each button. */
+  const BIT = [1, 4, 2, 8, 16];
+  // pointermove waits for the next frame, at most 60 times a second on most displays. The raw event does not.
+  const raw = 'onpointerrawupdate' in surface;
 
   // pointerdown/up only report the first and the last button; the ones in between arrive through pointermove.
   let buttons = 0;
@@ -47,9 +69,14 @@ export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElemen
     if (!p) return;
     if (e.button >= 0 && e.buttons !== buttons) {
       const b = button(e.button);
-      if (b !== null) session.button(b, (e.buttons & (b === 1 ? 4 : b === 2 ? 2 : 1)) !== 0, p.x, p.y);
-    } else session.move(p.x, p.y);
+      if (b !== null) session.button(b, (e.buttons & BIT[b]!) !== 0, p.x, p.y);
+    } else if (!raw) session.move(p.x, p.y);
     buttons = e.buttons;
+  });
+  if (raw) on('pointerrawupdate' as 'pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    const p = toVideoPoint(video, e.clientX, e.clientY, e.buttons !== 0);
+    if (p) session.move(p.x, p.y);
   });
   on('pointerup', (e) => {
     if (e.pointerType === 'touch') return;
@@ -61,18 +88,29 @@ export function attachKeyboardMouse(surface: HTMLElement, video: HTMLVideoElemen
   on('contextmenu', (e) => e.preventDefault());
   on('wheel', (e) => {
     e.preventDefault();
-    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
-    session.wheel(e.deltaX * k, e.deltaY * k);
+    // Browsers report a pinch on a trackpad as a wheel event with ctrlKey, though nobody holds the key.
+    if (e.ctrlKey && !held.has('ControlLeft') && !held.has('ControlRight')) return session.pinch(e.deltaY);
+    const w = readWheel(e);
+    session.wheel(w.dx, w.dy, w.steps);
   });
   on('keydown', (e) => {
     e.preventDefault();
-    if (!e.code) return;
+    if (!e.code || e.code === 'Unidentified') {
+      // An input method on this machine typed a finished character, such as ư, or corrected one.
+      const code = BY_NAME[e.key];
+      if (code) session.combo(code);
+      else if ([...e.key].length === 1) session.text(e.key);
+      return;
+    }
+    // On a Mac this key reports down when it turns on and up when it turns off. Other systems expect a full press each time.
+    if (isMac && e.code === 'CapsLock') return session.combo('CapsLock');
     held.add(e.code);
     session.key(e.code, true);
   });
   on('keyup', (e) => {
     e.preventDefault();
-    if (!e.code) return;
+    if (!e.code || e.code === 'Unidentified') return;
+    if (isMac && e.code === 'CapsLock') return session.combo('CapsLock');
     held.delete(e.code);
     session.key(e.code, false);
     // macOS sends no keyup for other keys while Cmd is held, so release them together.

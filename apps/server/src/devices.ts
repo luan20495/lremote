@@ -113,6 +113,7 @@ export class DeviceService {
   async prune(): Promise<void> {
     await this.db.query("delete from events where at < now() - interval '180 days'");
     await this.db.query("delete from remote_sessions where opened_at < now() - interval '180 days'");
+    await this.db.query('delete from relay_usage where day < current_date - 180');
   }
 
   async history(accountId: string): Promise<HistoryItem[]> {
@@ -124,6 +125,21 @@ export class DeviceService {
   async openSession(accountId: string, id: string, hostId: string, viewerId: string): Promise<void> {
     await this.db.query('insert into remote_sessions(id, account_id, host_id, viewer_id) values ($1,$2,$3,$4)', [id, accountId, hostId, viewerId]);
     await this.log(accountId, viewerId, 'session.opened', (await this.row(accountId, hostId))?.name ?? null);
+  }
+
+  /**
+   * A session that ended only because a side was out of reach, or that was running when the server stopped.
+   * Null if someone ended it, or if either device may no longer take part.
+   */
+  async lostSession(accountId: string, id: string): Promise<{ hostId: string; viewerId: string } | null> {
+    const r = (await this.db.query(
+      `select s.host_id, s.viewer_id from remote_sessions s join devices h on h.id = s.host_id join devices v on v.id = s.viewer_id
+       where s.id = $1 and s.account_id = $2 and (s.ended_at is null or s.end_reason = 'disconnected') and h.status = 'approved' and v.status = 'approved'`, [id, accountId]))[0];
+    return r ? { hostId: r['host_id'], viewerId: r['viewer_id'] } : null;
+  }
+
+  async reopenSession(id: string): Promise<void> {
+    await this.db.query('update remote_sessions set ended_at = null, end_reason = null where id = $1', [id]);
   }
 
   async closeSession(id: string, reason: string): Promise<void> {

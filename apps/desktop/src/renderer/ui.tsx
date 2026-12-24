@@ -1,7 +1,8 @@
-import { APP_NAME, ApiError, deviceCode, IndexedDbStore, LRemoteClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@lremote/core';
+import { APP_NAME, ApiError, deviceCode, IndexedDbStore, LRemoteClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me, type RelayUsage } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop, type LocalServer, type Status } from './desktop-api.js';
+import { mailHint } from './mail-hint.js';
 
 declare const DEFAULT_SERVER: string;
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
@@ -139,7 +140,10 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
   const [busy, setBusy] = useState(false);
   const [cert, setCert] = useState<Cert | null>(null);
   useEffect(() => void desktop.info().then((i) => setF((v) => ({ ...v, name: v.name || i.name }))), []);
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  /** An old error next to a corrected field would mislead, so any change clears it. */
+  const change = (k: keyof typeof f, value: string) => { setF({ ...f, [k]: value }); setError(''); };
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => change(k, e.target.value);
+  const meant = mailHint(f.email);
 
   const [own, setOwn] = useState<LocalServer | null>(null);
   const [resetting, setResetting] = useState(false);
@@ -194,7 +198,8 @@ function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void }) {
       <form className="card" noValidate onSubmit={submit}>
         <label><span>Máy chủ</span><input required value={f.serverUrl} onChange={set('serverUrl')} placeholder="https://192.168.1.10:8787" /></label>
         <label><span>Email</span><input required type="email" autoComplete="username" value={f.email} onChange={set('email')} /></label>
-        <Password label="Mật khẩu" value={f.password} onChange={(password) => { setF({ ...f, password }); setError(''); }} create={mode === 'register'} {...(mode === 'register' ? { hint: PASSWORD_HINT } : {})} />
+        {meant && <p className="muted small" role="status">Có phải bạn muốn gõ <button type="button" className="link" onClick={() => change('email', meant)}>{meant}</button>?</p>}
+        <Password label="Mật khẩu" value={f.password} onChange={(v) => change('password', v)} create={mode === 'register'} {...(mode === 'register' ? { hint: PASSWORD_HINT } : {})} />
         <label><span>Tên máy này</span><input required maxLength={80} value={f.name} onChange={set('name')} /></label>
         {mode === 'register' && <label><span>Mã mời (nếu có)</span><input value={f.signupCode} onChange={set('signupCode')} /></label>}
         {error && <p className="bad" role="alert">{error}</p>}
@@ -222,7 +227,32 @@ function ServerCard({ server }: { server: LocalServer }) {
   );
 }
 
-/** New devices are locked out from the internet until someone opens the door here. */
+const gb = (bytes: number) => `${(bytes / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: bytes < 1e11 ? 1 : 0 })} GB`;
+/** Traffic through Cloudflare, which costs money above its monthly allowance. */
+function useRelayUsage(): RelayUsage | null {
+  const [usage, setUsage] = useState<RelayUsage | null>(null);
+  useEffect(() => {
+    const look = () => void client.relayUsage().then(setUsage);
+    look();
+    const t = setInterval(look, 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return usage;
+}
+function RelayWarning() {
+  const u = useRelayUsage();
+  if (!u || u.used < u.limit * 0.8) return null;
+  return <div className="card warn" role="status">{u.used >= u.limit
+    ? <>Đã dùng hết {gb(u.limit)} qua Cloudflare trong {u.days} ngày, nên {APP_NAME} ngừng đường này để không phát sinh tiền. Hai máy cùng mạng hoặc nối thẳng được thì vẫn dùng bình thường.</>
+    : <>Đã dùng {gb(u.used)} trên mức {gb(u.limit)} qua Cloudflare trong {u.days} ngày. Tới mức đó {APP_NAME} ngừng đường này để không phát sinh tiền.</>}</div>;
+}
+function RelayLine({ here }: { here: boolean }) {
+  const u = useRelayUsage();
+  if (!u) return null;
+  return <p className="muted small">Qua Cloudflare trong {u.days} ngày: đã dùng {gb(u.used)}, tự ngừng ở {gb(u.limit)}.{here && ' Đổi mức ở nút Cấu hình qua internet, dòng RELAY_LIMIT_GB.'}</p>;
+}
+
+/** The door matters only after strangers have used up the day's password tries from the internet. */
 function AddDevice({ waiting }: { waiting: number }) {
   const [until, setUntil] = useState<Date | null>(null);
   const [error, setError] = useState('');
@@ -239,10 +269,11 @@ function AddDevice({ waiting }: { waiting: number }) {
   }, [waiting]);
   return (
     <div className="card"><h2>Thêm thiết bị</h2>
-      <p className="muted">Trong cùng mạng: mở {APP_NAME} hoặc trang web trên thiết bị mới rồi đăng nhập. Từ internet: bấm nút dưới đây trước.</p>
+      <p className="muted">Mở {APP_NAME} hoặc trang web trên thiết bị mới rồi đăng nhập. Sau đó so mã và duyệt ở đây, một lần là dùng mãi.</p>
+      <details><summary>Thiết bị mới báo máy chủ tạm không nhận?</summary><p className="muted small">Có người thử sai mật khẩu quá nhiều lần từ internet. Bấm nút dưới đây rồi đăng nhập lại trên thiết bị đó.</p>
       {until ? <p role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
-        : <button onClick={() => { setError(''); client.allowNewDevice().then(setUntil, (e) => setError(errorText(e))); }}>Cho thiết bị mới vào từ internet, 10 phút</button>}
-      {error && <p className="bad" role="alert">{error}</p>}</div>
+        : <button onClick={() => { setError(''); client.allowNewDevice().then(setUntil, (e) => setError(errorText(e))); }}>Cho thiết bị mới vào trong 10 phút</button>}
+      {error && <p className="bad" role="alert">{error}</p>}</details></div>
   );
 }
 
@@ -260,6 +291,8 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 function Pending({ me, onApproved, onSignOut }: { me: Me; onApproved: () => void; onSignOut: () => void }) {
   const code = useCode(me.device.publicKey);
   const [recovery, setRecovery] = useState('');
+  /** Closed at first: next to the device code, people take the field for the place to type that code. */
+  const [lost, setLost] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const check = () => void client.reloadMe().then((m) => m.device.status === 'approved' && onApproved(), () => undefined);
@@ -270,13 +303,15 @@ function Pending({ me, onApproved, onSignOut }: { me: Me; onApproved: () => void
   return (
     <div className="center">
       <h1>Chờ duyệt thiết bị này</h1>
-      <p>Mở {APP_NAME} trên một thiết bị đã đăng nhập, kiểm tra mã giống hệt rồi bấm Duyệt.</p>
+      <p>Không cần gõ gì ở đây. Sang một máy đã vào được tài khoản này, ví dụ máy đang làm máy chủ, mở {APP_NAME} rồi vào <b>Thiết bị</b>. Máy đó hiện mã dưới đây: giống hệt thì bấm <b>Mã giống hệt, duyệt</b>.</p>
       <div className="card" style={{ textAlign: 'center' }}><b className="code">{code}</b></div>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); client.recover(recovery).then(onApproved, (x) => setError(errorText(x))); }}>
-        <label><span>Không còn thiết bị nào? Dùng mã khôi phục</span><input value={recovery} onChange={(e) => setRecovery(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
+      <p className="muted" role="status">Đang chờ. Duyệt xong, máy này tự vào.</p>
+      {!lost ? <p><button className="link" onClick={() => setLost(true)}>Không còn thiết bị nào đã đăng nhập?</button></p> : <form className="card" onSubmit={(e) => { e.preventDefault(); client.recover(recovery).then(onApproved, (x) => setError(errorText(x))); }}>
+        <label><span>Mã khôi phục bạn đã lưu lúc tạo tài khoản</span><input autoFocus value={recovery} onChange={(e) => { setRecovery(e.target.value); setError(''); }} placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
+        <p className="muted small">Đây không phải mã thiết bị ở trên.</p>
         {error && <p className="bad" role="alert">{error}</p>}
         <button disabled={!recovery}>Dùng mã</button>
-      </form>
+      </form>}
       <button className="link" onClick={onSignOut}>Huỷ và đăng nhập lại</button>
     </div>
   );
@@ -448,6 +483,7 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
         {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button>{!s.service.on && <button disabled={s.service.busy} onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}</div>}
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
+        <RelayLine here={!!s.server} />
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
@@ -499,6 +535,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
       {tab === 'devices' && <>
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
+        <RelayWarning />
         <div className="card"><h2>Máy tính</h2>{list ? rows(live.filter((d) => d.canHost)) : <p className="muted">Đang tải…</p>}
           {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài {APP_NAME} lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
         {s.server && <ServerCard server={s.server} />}

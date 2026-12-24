@@ -3,6 +3,7 @@ import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, MessageChannel
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { createBackend, Injector, type Rect } from './input/index.js';
+import type { FromCursor } from './cursor-process.js';
 import type { FromInput, ToInput } from './input-process.js';
 import { settings } from './settings.js';
 import { DIST, pageUrl, preload } from './windows.js';
@@ -24,6 +25,7 @@ export class HostControl {
   private own: { injector: Injector; port: MessagePortMain | null } | null = null;
   /** The person controlling is trying to use a window that Windows keeps input away from. */
   refused = false;
+  private cursor: UtilityProcess | null = null;
   private signTimer: NodeJS.Timeout | null = null;
   private banner: BrowserWindow | null = null;
   private blocker: number | null = null;
@@ -31,7 +33,7 @@ export class HostControl {
   private lastClip = '';
   private peer: string | null = null;
 
-  constructor(private readonly hooks: { stop(): void; changed(): void; clip(text: string): void; info(): void }) {}
+  constructor(private readonly hooks: { stop(): void; changed(): void; clip(text: string): void; info(): void; cursor(c: FromCursor & { scale?: number }): void }) {}
 
   /** Call once the app is ready. */
   watchDisplays(): void {
@@ -52,7 +54,7 @@ export class HostControl {
       return src
         ? [{
             id: String(d.id), sourceId: src.id, label: d.label || `Màn hình ${i + 1}`, primary: d.id === primary,
-            width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor),
+            width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor), hz: Math.round(d.displayFrequency) || 60,
           }]
         : [];
     });
@@ -116,6 +118,20 @@ export class HostControl {
 
   private tell(m: ToInput, ports: MessagePortMain[] = []): void {
     this.helper?.postMessage(m, ports);
+  }
+
+  /** Sends the shape of the pointer to hooks.cursor, for viewers that draw it themselves. */
+  watchCursor(on: boolean): void {
+    this.cursor?.kill();
+    this.cursor = null;
+    if (!on || !this.peer) return;
+    const c = (this.cursor = utilityProcess.fork(join(DIST, 'cursor-process.mjs'), [], { serviceName: `${APP_NAME} Pointer`, stdio: 'pipe' }));
+    c.stderr?.on('data', (d: Buffer) => console.error('pointer:', d.toString().trim()));
+    c.on('message', (m: FromCursor) => {
+      if (this.cursor !== c) return;
+      const scale = screen.getAllDisplays().find((d) => String(d.id) === this.displayId)?.scaleFactor ?? 1;
+      this.hooks.cursor(m.id !== null && !('png' in m) ? { ...m, scale } : m);
+    });
   }
 
   /** Returns the port on which the window that talks to the network sends the input. It never passes through this process. */
@@ -184,6 +200,8 @@ export class HostControl {
   end(): void {
     if (!this.peer) return;
     this.tell({ do: 'end' });
+    this.cursor?.kill();
+    this.cursor = null;
     if (this.own?.port) {
       this.own.port.close();
       this.own.port = null;

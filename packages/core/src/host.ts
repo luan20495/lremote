@@ -4,6 +4,11 @@ import {
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
+import { RelayCount } from './relay-count.js';
+import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
+import { steady, type Steady } from './steady.js';
+import { videoPlan, type VideoPlan } from './video-plan.js';
+import { isPrivate, sameSubnet } from './viewer.js';
 
 export type Consent = 'yes' | 'denied' | 'timeout';
 
@@ -24,17 +29,14 @@ export interface HostBridge {
   writeClipboard(text: string): void;
   locked?(): Promise<boolean>;
   refused?(): Promise<boolean>;
+  showDesktop?(): void;
+  /** Reports the shape of the pointer now and whenever it changes, until called with null or the session ends. */
+  watchCursor?(report: ((c: Omit<Extract<HostControl, { t: 'cursor' }>, 't'>) => void) | null): void;
 }
 
 interface Events {
   active: { name: string; deviceId: string } | null;
 }
-
-const QUALITY: Record<QualityMode, { fps: number; bitrate: number; maxHeight: number; hint: string; prefer: RTCDegradationPreference }> = {
-  auto: { fps: 60, bitrate: 15_000_000, maxHeight: 1440, hint: 'motion', prefer: 'maintain-framerate' },
-  sharp: { fps: 60, bitrate: 30_000_000, maxHeight: 4320, hint: 'detail', prefer: 'maintain-resolution' },
-  smooth: { fps: 60, bitrate: 12_000_000, maxHeight: 1080, hint: 'motion', prefer: 'maintain-framerate' },
-};
 
 /** The side that receives control. One session at a time. */
 export class HostAgent extends Emitter<Events> {
@@ -53,7 +55,8 @@ export class HostAgent extends Emitter<Events> {
   }
 
   private async onMessage(m: ServerMessage): Promise<void> {
-    if (m.t === 'session.incoming') {
+    if (m.t === 'relay.left') this.current?.setRelayLeft(m.bytes);
+    else if (m.t === 'session.incoming') {
       // A closed browser tab says no goodbye. Do not keep people out for the 45 seconds a lost session may take to return.
       if (this.current && (this.current.peerId === m.from || this.current.lost)) this.current.end('replaced');
       if (this.current) return this.client.send({ t: 'session.end', sessionId: m.sessionId, reason: 'busy' });
@@ -93,10 +96,13 @@ export class HostAgent extends Emitter<Events> {
 class HostSession {
   private pc: RTCPeerConnection | null = null;
   private stream: MediaStream | null = null;
+  private feed: Steady | null = null;
   private sender: RTCRtpSender | null = null;
   private control: RTCDataChannel | null = null;
   private signer!: SignalSigner;
   private verifier!: SignalVerifier;
+  private readonly relay = new RelayCount();
+  private readonly rest = new RestingScreen();
   private readonly inbox: ServerMessage[] = [];
   private chain: Promise<void> = Promise.resolve();
   private ready = false;
@@ -105,6 +111,11 @@ class HostSession {
   private lastN = 0;
   private displayId = '';
   private quality: QualityMode = 'auto';
+  private plan: VideoPlan = videoPlan('auto', {});
+  private viewerHz: number | undefined;
+  private hostHz: number | undefined;
+  private captureFps = 0;
+  private sentShapes = new Set<string>();
   private pendingIce: RTCIceCandidateInit[] = [];
   private failTimer?: ReturnType<typeof setTimeout>;
   private lastClip: string | null = null;
@@ -192,7 +203,8 @@ class HostSession {
     const first = displays.find((d) => d.primary) ?? displays[0];
     if (!first) return this.end('no-permission');
     this.displayId = first.id;
-    this.stream = await bridge.capture(first.id, QUALITY.smooth.fps);
+    this.hostHz = first.hz;
+    this.stream = await bridge.capture(first.id, (this.captureFps = this.plan.fps));
     if (this.ended) return this.stopStream(this.stream);
     // The sign appears BEFORE any frame leaves the machine.
     this.began = true;
@@ -200,14 +212,16 @@ class HostSession {
     if (this.ended) return void bridge.end();
     this.agent.emit('active', { name: this.peer.name, deviceId: this.peer.id });
 
-    const { iceServers } = await client.ice();
+    const { iceServers, relayLeft } = await client.ice();
     if (this.ended) return;
+    if (relayLeft !== undefined) this.relay.left = relayLeft;
     const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.agent.opts.rtc }));
     pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
     pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
     const track = this.stream.getVideoTracks()[0]!;
     this.watch(track);
-    const tr = pc.addTransceiver(track, { direction: 'sendonly', streams: [this.stream] });
+    this.feed = steady(track, () => this.onPicture());
+    const tr = pc.addTransceiver(this.feed.track, { direction: 'sendonly', streams: [this.stream] });
     this.sender = tr.sender;
     preferCodec(tr);
     const input = pc.createDataChannel('input');
@@ -235,7 +249,7 @@ class HostSession {
       clearInterval(this.restartTimer);
       this.failTimer = this.restartTimer = undefined;
       void this.applyQuality();
-      this.statsTimer ??= setInterval(() => void this.sendStats(), 2000);
+      this.statsTimer ??= setInterval(() => void this.sendStats().catch((e: unknown) => console.warn('stats:', e)), 2000);
     } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
       // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
@@ -276,6 +290,7 @@ class HostSession {
     if (!m || this.ended) return;
     if (m.t === 'quality') {
       this.quality = m.mode;
+      this.plan = videoPlan(m.mode, { relayed: this.plan.relayed });
       await this.applyQuality();
     } else if (m.t === 'clip') {
       if (!(await bridge.clipboardEnabled())) return;
@@ -284,18 +299,53 @@ class HostSession {
     } else if (m.t === 'display') {
       const d = (await bridge.displays()).find((x) => x.id === m.id);
       if (!d || d.id === this.displayId) return;
-      const next = await bridge.capture(d.id, QUALITY.smooth.fps);
+      await this.capture(d.id, this.plan.fps, () => bridge.setDisplay(d.id));
+      if (this.ended) return;
+      this.hostHz = d.hz;
+      await this.applyQuality();
+      await this.sendInfo();
+    } else if (m.t === 'desktop') {
+      bridge.showDesktop?.();
+    } else if (m.t === 'view') {
+      this.viewerHz = m.hz ?? this.viewerHz;
+      if (m.cursor !== undefined) {
+        this.sentShapes.clear();
+        bridge.watchCursor?.(m.cursor ? (c) => this.sendCursor(c) : null);
+      }
+    }
+  }
+
+  /** Swaps the running capture for another without a gap in the picture. One at a time; null keeps the display. */
+  private capture(displayId: string | null, fps: number, before?: () => Promise<void>): Promise<void> {
+    return (this.swap = this.swap.catch(() => undefined).then(async () => {
+      if (this.ended) return;
+      const id = displayId ?? this.displayId;
+      const next = await this.agent.bridge.capture(id, fps);
       if (this.ended) return this.stopStream(next);
       const track = next.getVideoTracks()[0]!;
       this.watch(track);
-      await bridge.setDisplay(d.id);
-      await this.sender!.replaceTrack(track);
+      await before?.();
+      const feed = steady(track, () => this.onPicture());
+      await this.sender!.replaceTrack(feed.track);
+      this.feed?.stop();
+      this.feed = feed;
       if (this.stream) this.stopStream(this.stream);
       this.stream = next;
-      this.displayId = d.id;
-      await this.applyQuality();
-      await this.sendInfo();
+      this.displayId = id;
+      this.captureFps = fps;
+    }));
+  }
+  private swap: Promise<void> = Promise.resolve();
+
+  /** The picture travels once per shape; after that its id is enough. */
+  private sendCursor(c: Omit<Extract<HostControl, { t: 'cursor' }>, 't'>): void {
+    if (this.control?.readyState !== 'open') return;
+    const known = c.id !== undefined && this.sentShapes.has(c.id);
+    if (c.id !== undefined) {
+      if (this.sentShapes.size > 200) this.sentShapes.clear();
+      this.sentShapes.add(c.id);
     }
+    this.control.send(JSON.stringify({ t: 'cursor', ...(known ? { id: c.id! } : c) } satisfies HostControl));
   }
 
   async sendInfo(): Promise<void> {
@@ -309,18 +359,34 @@ class HostSession {
   }
 
   private async sendStats(): Promise<void> {
-    if (this.control?.readyState !== 'open' || !this.sender) return;
+    if (!this.pc || !this.sender) return;
     let o: any = null;
-    (await this.sender.getStats()).forEach((s: any) => {
+    let lan = false;
+    let relayed = false;
+    const all = await this.pc.getStats() as unknown as Map<string, any>;
+    this.relay.read(all);
+    this.reportRelay(false);
+    if (this.relay.spent) return this.end('relay-limit');
+    if (this.control?.readyState !== 'open') return;
+    all.forEach((s: any) => {
       if (s.type === 'outbound-rtp' && s.kind === 'video') o = s;
+      const pair = s.type === 'transport' && all.get(s.selectedCandidatePairId);
+      const [mine, theirs] = [all.get(pair?.localCandidateId), all.get(pair?.remoteCandidateId)];
+      if (mine?.candidateType === 'relay' || theirs?.candidateType === 'relay') relayed = true;
+      else if (mine && theirs) lan ||= isPrivate(theirs.address) || sameSubnet(mine.address, theirs.address);
     });
     if (!o || this.control?.readyState !== 'open') return;
+    if (this.lastOut && this.rest.sample(o.bytesSent - this.lastOut.bytesSent, o.timestamp - this.lastOut.timestamp)) void this.applyQuality();
     const l = this.lastOut ?? { framesEncoded: 0, totalEncodeTime: 0 };
     this.lastOut = o;
     const frames = o.framesEncoded - l.framesEncoded;
     const limit = o.qualityLimitationReason;
+    const encodeMs = frames > 0 ? Math.round(((o.totalEncodeTime - l.totalEncodeTime) / frames) * 10_000) / 10 : null;
+    // A still screen says nothing about the encoder, so wait for a second's worth of pictures.
+    if (frames >= 30 || relayed !== this.plan.relayed) await this.replan({ hardware: o.powerEfficientEncoder, encodeMs, encodedHeight: o.frameHeight, lan, relayed });
+    if (this.control?.readyState !== 'open') return;
     this.control.send(JSON.stringify({
-      t: 'stats', encodeMs: frames > 0 ? Math.round(((o.totalEncodeTime - l.totalEncodeTime) / frames) * 10_000) / 10 : null,
+      t: 'stats', encodeMs,
       hardware: o.powerEfficientEncoder ?? null, encoder: o.encoderImplementation ?? null,
       limitedBy: limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
     } satisfies HostControl));
@@ -332,16 +398,47 @@ class HostSession {
     this.control.send(JSON.stringify({ t: 'clip', text } satisfies HostControl));
   }
 
+  private onPicture(): void {
+    if (this.rest.picture(performance.now())) void this.applyQuality();
+  }
+  setRelayLeft(bytes: number): void {
+    this.relay.left = bytes;
+  }
+  /** About every 10 seconds, only while the server can hear it. The count waits here otherwise, and the limit still holds. */
+  private reportRelay(now: boolean): void {
+    const { client } = this.agent;
+    if (client.link !== 'online') return;
+    const bytes = this.relay.take(now);
+    if (bytes) client.send({ t: 'relay', sessionId: this.id, bytes });
+  }
+
+  private async replan(f: { hardware: boolean | null; encodeMs: number | null; encodedHeight: number; lan: boolean; relayed: boolean }): Promise<void> {
+    const next = videoPlan(this.quality, { ...f, hostHz: this.hostHz, viewerHz: this.viewerHz }, this.plan);
+    if (next.fps === this.plan.fps && next.maxHeight === this.plan.maxHeight && next.bitrate === this.plan.bitrate) return;
+    this.plan = next;
+    if (next.fps > this.captureFps) {
+      try {
+        await this.capture(null, next.fps);
+      } catch (e) {
+        // The old capture is still running, so stay with what it gives.
+        console.warn('faster capture:', e);
+        this.hostHz = this.captureFps;
+      }
+    }
+    await this.applyQuality();
+  }
+
   private async applyQuality(): Promise<void> {
-    const q = QUALITY[this.quality];
+    const q = this.plan;
     const track = this.sender?.track;
-    if (!this.sender || !track) return;
+    const source = this.stream?.getVideoTracks()[0];
+    if (!this.sender || !track || !source) return;
     track.contentHint = q.hint;
-    const height = track.getSettings().height ?? 1080;
+    const height = source.getSettings().height ?? 1080;
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
-    p.encodings[0]!.maxBitrate = q.bitrate;
+    p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : q.bitrate;
     p.encodings[0]!.maxFramerate = q.fps;
     p.encodings[0]!.scaleResolutionDownBy = Math.max(1, height / q.maxHeight);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
@@ -350,7 +447,7 @@ class HostSession {
   /** The person withdrew the permission or unplugged the display mid-session. */
   private watch(track: MediaStreamTrack): void {
     track.onended = () => {
-      if (track === this.sender?.track) this.end('no-permission');
+      if (track === this.stream?.getVideoTracks()[0]) this.end('no-permission');
     };
   }
   private stopStream(s: MediaStream): void {
@@ -369,10 +466,12 @@ class HostSession {
   private close(): void {
     if (this.ended) return;
     this.ended = true;
+    this.reportRelay(true);
     clearTimeout(this.failTimer);
     clearInterval(this.statsTimer);
     clearInterval(this.restartTimer);
     clearInterval(this.beat);
+    this.feed?.stop();
     if (this.stream) this.stopStream(this.stream);
     this.pc?.close();
     if (this.began) void this.agent.bridge.end();

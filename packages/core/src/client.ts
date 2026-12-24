@@ -1,6 +1,6 @@
 import {
   APP_NAME, approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
-  type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type Me, type Platform, type ServerMessage,
+  type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type ServerMessage,
 } from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 import { HttpChannel } from './http-channel.js';
@@ -192,7 +192,7 @@ export class LRemoteClient extends Emitter<Events> {
     await this.opts.store.save(id);
   }
   /** Cancels all old recovery codes and creates 8 new ones. */
-  /** Lets one new device sign in from the internet within ten minutes. On the local network it is not needed. */
+  /** Lets one new device sign in from the internet within ten minutes, after too many wrong passwords from there have closed that way. */
   allowNewDevice = async () => new Date((await this.call<{ until: string }>('POST', '/pairing', {})).until);
 
   renewRecoveryCodes = async (password: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password })).recoveryCodes;
@@ -262,7 +262,9 @@ export class LRemoteClient extends Emitter<Events> {
   revoke = (deviceId: string, cascade = false) => this.call('DELETE', `/devices/${deviceId}${cascade ? '?cascade=1' : ''}`);
   rename = (deviceId: string, name: string) => this.call('PATCH', `/devices/${deviceId}`, { name });
   history = () => this.call<HistoryItem[]>('GET', '/history');
-  ice = () => this.call<{ iceServers: RTCIceServer[] }>('GET', '/ice');
+  ice = () => this.call<IceAnswer>('GET', '/ice');
+  /** null: this server meters no TURN. Older servers do not know the question. */
+  relayUsage = () => this.call<RelayUsage | null>('GET', '/relay').catch(() => null);
 
   // --- HTTP ---
 
@@ -356,7 +358,7 @@ export class LRemoteClient extends Emitter<Events> {
       opened = true;
       if (!viaHttp) this.refused = 0;
       // The HTTPS channel already authenticated with the token when it opened.
-      if (!viaHttp) ws.send(JSON.stringify({ t: 'auth', token: this.token!.value, role: this.opts.role ?? 'ui', v: PROTOCOL_VERSION } satisfies ClientMessage));
+      if (!viaHttp) ws.send(JSON.stringify({ t: 'auth', token: this.token!.value, role: this.opts.role ?? 'ui', v: PROTOCOL_VERSION, ...(this.opts.role === 'host' ? { meters: true as const } : {}) } satisfies ClientMessage));
       beat = setInterval(() => {
         if (Date.now() - this.heard > 45_000) ws.close();
         else ws.send('{"t":"ping"}');
@@ -375,6 +377,9 @@ export class LRemoteClient extends Emitter<Events> {
         for (const q of this.queue.splice(0)) ws.send(JSON.stringify(q));
         this.emit('devices', undefined);
       } else if (m.t === 'devices') this.emit('devices', undefined);
+      else if (m.t === 'session.back') {
+        if (this.live.has(m.sessionId)) ws.send(JSON.stringify({ t: 'session.resume', sessionId: m.sessionId } satisfies ClientMessage));
+      }
       else if (m.t === 'signed-out') void this.forget();
       else if (m.t !== 'pong') this.emit('message', m);
     };

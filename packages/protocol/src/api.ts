@@ -50,6 +50,19 @@ export interface HistoryItem {
   detail: string | null;
 }
 
+export interface IceAnswer {
+  iceServers: { urls: string | string[]; username?: string; credential?: string }[];
+  /** Bytes that may still go through TURN; left out when nothing is metered. At 0 the list holds no TURN. */
+  relayLeft?: number;
+}
+
+/** Traffic through metered TURN over the last `days` days, in bytes. */
+export interface RelayUsage {
+  used: number;
+  limit: number;
+  days: number;
+}
+
 export type ServerMessage =
   | { t: 'ready' }
   | { t: 'devices' }
@@ -57,16 +70,23 @@ export type ServerMessage =
   | { t: 'session.incoming'; sessionId: string; from: string }
   | { t: 'signal'; sessionId: string; from: string; body: string; sig: string }
   | { t: 'session.ended'; sessionId: string; reason: string }
+  /** The other side came back to a session the server had given up on. A device still in it answers with session.resume. */
+  | { t: 'session.back'; sessionId: string }
+  /** Answers `relay`: bytes that may still go through TURN before the server's limit. */
+  | { t: 'relay.left'; bytes: number }
   | { t: 'error'; code: string; sessionId?: string }
   | { t: 'pong' };
 
 export type ClientMessage =
-  | { t: 'auth'; token: string; role: 'ui' | 'host'; v: number }
+  /** `meters`: this host counts what it sends through TURN. Without that the server hands out no metered TURN for its sessions. */
+  | { t: 'auth'; token: string; role: 'ui' | 'host'; v: number; meters?: true }
   | { t: 'session.open'; sessionId: string; hostId: string }
   | { t: 'signal'; sessionId: string; body: string; sig: string }
   | { t: 'session.end'; sessionId: string; reason: string }
   /** After the message link reconnects: take back a running session. */
   | { t: 'session.resume'; sessionId: string }
+  /** From the host: bytes that went through TURN since its last report. */
+  | { t: 'relay'; sessionId: string; bytes: number }
   | { t: 'ping' };
 
 /** Bump when a change stops an old version from talking to a new one. See docs/PROTOCOL.md. */

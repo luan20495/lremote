@@ -1,0 +1,39 @@
+/** TURN, UDP and IPv6 headers around each packet. Cloudflare bills them too, so count the largest they can be. */
+const PER_PACKET = 60;
+const EVERY_MS = 10_000;
+/** After a report the server's answer is on its way; do not let the count run far ahead of it. */
+const EVERY_BYTES = 50_000_000;
+
+/** Counts what a session sends through TURN, so that the server can stop before it costs money. */
+export class RelayCount {
+  /** Bytes that may still go through; no limit until the server gives one. */
+  left = Infinity;
+  private readonly seen = new Map<string, number>();
+  private pending = 0;
+  private at = -Infinity;
+
+  /** Takes a full report of RTCPeerConnection.getStats(). Counts every relayed route, both ways, also the ones not in use now. */
+  read(all: ReadonlyMap<string, any>): void {
+    all.forEach((s: any, id: string) => {
+      if (s.type !== 'candidate-pair' || (all.get(s.localCandidateId)?.candidateType !== 'relay' && all.get(s.remoteCandidateId)?.candidateType !== 'relay')) return;
+      const n = (v: unknown) => (typeof v === 'number' ? v : 0);
+      const total = n(s.bytesSent) + n(s.bytesReceived) + PER_PACKET * (n(s.packetsSent) + n(s.packetsReceived));
+      this.pending += Math.max(0, total - (this.seen.get(id) ?? 0));
+      this.seen.set(id, total);
+    });
+  }
+
+  /** The bytes to report now, or 0 when it is not time yet. */
+  take(now = false): number {
+    if (!this.pending || (!now && this.pending < EVERY_BYTES && performance.now() - this.at < EVERY_MS)) return 0;
+    const bytes = Math.ceil(this.pending);
+    this.at = performance.now();
+    this.pending = 0;
+    this.left -= bytes;
+    return bytes;
+  }
+
+  get spent(): boolean {
+    return this.pending > 0 && this.pending >= this.left;
+  }
+}

@@ -1,5 +1,6 @@
 // Network simulator: joins network namespaces through TUN and sets delay, loss and bandwidth for each pair.
-// Usage: netsim ns1 ns2 ns3   (the i-th ns gets 10.9.i.2). Commands on stdin: "a b delay_ms jitter_ms loss_% kbit queue_ms block"
+// Usage: netsim ns1 ns2 ns3   (the i-th ns gets 10.9.i.2 and 2001:db8:9:i::2). Commands on stdin: "a b delay_ms jitter_ms loss_% kbit queue_ms block"
+// block: 0 nothing, 1 everything, 4 only IPv4, 6 only IPv6. For IPv6, give each ns an address and a default route on sim0.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -63,11 +64,14 @@ int main(int argc, char **argv) {
     for (int i = 0; i < n; i++) if (pf[i].revents & POLLIN) for (int k = 0; k < 64; k++) {
       int len = read(fd[i], buf, sizeof buf);
       if (len < 20) break;
-      if (buf[0] >> 4 != 4 || buf[16] != 10 || buf[17] != 9) continue;
-      int j = buf[18] - 1;
+      static const unsigned char V6[7] = {0x20, 0x01, 0x0d, 0xb8, 0, 9, 0};
+      int v = buf[0] >> 4, j;
+      if (v == 4 && buf[16] == 10 && buf[17] == 9) j = buf[18] - 1;
+      else if (v == 6 && len >= 40 && !memcmp(buf + 24, V6, 7)) j = buf[31] - 1;
+      else continue;
       if (j < 0 || j >= n || j == i) continue;
       Link *l = &L[i][j];
-      if (l->block || rnd() * 100 < l->loss || (l->t + 1) % Q == l->h) continue;
+      if (l->block == 1 || l->block == v || rnd() * 100 < l->loss || (l->t + 1) % Q == l->h) continue;
       double out = l->free_at > t ? l->free_at : t;
       if (l->kbit > 0) out += len * 8 / l->kbit;
       if (out - t > l->queue) continue;

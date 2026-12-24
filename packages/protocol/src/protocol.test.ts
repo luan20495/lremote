@@ -88,8 +88,12 @@ test('parseInput accepts valid events and blocks bad data', () => {
   const p = (v: unknown) => parseInput(JSON.stringify(v));
   assert.deepEqual(p({ t: 'm', n: 1, x: 0.5, y: 1 }), { t: 'm', n: 1, x: 0.5, y: 1 });
   assert.deepEqual(p({ t: 'k', n: 2, c: 'KeyA', d: true, extra: 1 }), { t: 'k', n: 2, c: 'KeyA', d: true });
+  assert.deepEqual(p({ t: 'b', n: 3, b: 4, d: true, x: 0, y: 0 }), { t: 'b', n: 3, b: 4, d: true, x: 0, y: 0 });
+  assert.deepEqual(p({ t: 'w', n: 4, dx: 0, dy: 100, s: true }), { t: 'w', n: 4, dx: 0, dy: 100, s: true });
+  assert.deepEqual(p({ t: 'w', n: 4, dx: 0, dy: 100, s: 'x' }), { t: 'w', n: 4, dx: 0, dy: 100 });
+  assert.deepEqual(p({ t: 'z', n: 5, d: -3.5 }), { t: 'z', n: 5, d: -3.5 });
   for (const bad of [
-    { t: 'm', n: 1, x: 1.1, y: 0 }, { t: 'm', x: 0, y: 0 }, { t: 'b', n: 1, b: 7, d: true, x: 0, y: 0 },
+    { t: 'z', n: 1, d: 1e9 }, { t: 'm', n: 1, x: 1.1, y: 0 }, { t: 'm', x: 0, y: 0 }, { t: 'b', n: 1, b: 7, d: true, x: 0, y: 0 },
     { t: 'k', n: 1, c: 'constructor', d: true }, { t: 'k', n: 1, c: 'Power', d: true },
     { t: 'x', n: 1, s: 'a'.repeat(1001) }, { t: 'w', n: 1, dx: 1e9, dy: 0 }, { t: 'zzz', n: 1 }, [], null,
   ]) assert.equal(p(bad), null, JSON.stringify(bad));
@@ -99,7 +103,8 @@ test('parseInput accepts valid events and blocks bad data', () => {
 
 test('the key table has no duplicate codes within a system', () => {
   for (const os of ['mac', 'win', 'x11'] as const) {
-    const codes = Object.values(KEYS).map((v) => v[os]);
+    // PC keys without a Mac counterpart share a code with the key in their place, F13 to F15.
+    const codes = Object.entries(KEYS).filter(([name, v]) => v[os] >= 0 && !(os === 'mac' && ['PrintScreen', 'ScrollLock', 'Pause'].includes(name))).map(([, v]) => v[os]);
     assert.equal(new Set(codes).size, codes.length, os);
   }
 });
@@ -114,6 +119,8 @@ test('swaps Cmd and Ctrl between Mac and Windows', () => {
 test('parseViewerControl', () => {
   assert.deepEqual(parseViewerControl('{"t":"quality","mode":"sharp"}'), { t: 'quality', mode: 'sharp' });
   assert.equal(parseViewerControl('{"t":"quality","mode":"x"}'), null);
+  assert.deepEqual(parseViewerControl('{"t":"view","hz":144,"cursor":true,"new":1}'), { t: 'view', hz: 144, cursor: true });
+  assert.deepEqual(parseViewerControl('{"t":"view","hz":"fast"}'), { t: 'view' });
   assert.equal(parseViewerControl(JSON.stringify({ t: 'clip', text: 'a'.repeat(200_001) })), null);
 });
 

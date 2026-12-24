@@ -35,6 +35,8 @@ export function serverConfigFile(): string {
 # STUN_URLS=stun:stun.cloudflare.com:3478
 # CF_TURN_KEY_ID=
 # CF_TURN_API_TOKEN=
+# Cloudflare tính tiền khi quá 1.000 GB mỗi tháng. LRemote tự ngừng dùng TURN ở mức này, tính bằng GB trong 31 ngày gần nhất:
+# RELAY_LIMIT_GB=900
 # Mời người khác tạo tài khoản:
 # SIGNUP_CODE=
 `, { mode: 0o600 });

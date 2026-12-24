@@ -60,6 +60,12 @@ const MIGRATIONS: string[] = [
   );
   create index events_account on events(account_id, at desc);
   `,
+  `
+  create table relay_usage (
+    day date primary key,
+    bytes bigint not null
+  );
+  `,
 ];
 
 async function migrate(db: Db, exec: (sql: string) => Promise<unknown>): Promise<void> {

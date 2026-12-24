@@ -1,7 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import type { IceAnswer } from '@lremote/protocol';
+import type { Response } from 'express';
 import { AllowPending, AuthGuard, Who, type Principal } from './auth.js';
 import { DeviceService } from './devices.js';
+import { Gateway } from './gateway.js';
 import { fail, Pairing } from './limits.js';
+import { RelayMeter } from './relay-meter.js';
 import { TurnService } from './turn.js';
 import { deviceName, str, uuid } from './validate.js';
 
@@ -11,6 +15,8 @@ export class DeviceController {
   constructor(
     @Inject(DeviceService) private readonly devices: DeviceService,
     @Inject(TurnService) private readonly turn: TurnService,
+    @Inject(Gateway) private readonly gateway: Gateway,
+    @Inject(RelayMeter) private readonly meter: RelayMeter,
     @Inject(Pairing) private readonly pairing: Pairing,
   ) {}
 
@@ -50,8 +56,15 @@ export class DeviceController {
   }
 
   @Get('ice')
-  async ice(@Who() who: Principal) {
-    return { iceServers: await this.turn.servers(who.device.id) };
+  async ice(@Who() who: Principal): Promise<IceAnswer> {
+    const left = await this.meter.left();
+    const iceServers = await this.turn.servers(who.device.id, left !== 0 && this.gateway.metered(who.device.id));
+    return { iceServers, ...(left === null ? {} : { relayLeft: left }) };
+  }
+  @Get('relay')
+  async relay(@Res() res: Response) {
+    // Nest would send null as an empty body.
+    res.json(await this.meter.usage());
   }
 }
 

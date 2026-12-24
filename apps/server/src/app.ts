@@ -20,6 +20,7 @@ import { Gateway } from './gateway.js';
 import { Pairing, RateLimiter, TokenStore } from './limits.js';
 import { isOutside, markOutside } from './origin.js';
 import { Presence } from './presence.js';
+import { RelayMeter } from './relay-meter.js';
 import { TurnService } from './turn.js';
 
 export interface Running {
@@ -93,7 +94,7 @@ export async function start(config: Config): Promise<Running> {
     controllers: [AuthController, ChannelController, DeviceController],
     providers: [
       { provide: Db, useValue: db }, { provide: CONFIG, useValue: config }, { provide: SECRET, useValue: secret },
-      Presence, TokenStore, RateLimiter, Pairing, DeviceService, AuthService, AuthGuard, TurnService, Gateway,
+      Presence, TokenStore, RateLimiter, Pairing, DeviceService, AuthService, AuthGuard, RelayMeter, TurnService, Gateway,
     ],
   })
   class AppModule {}

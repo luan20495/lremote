@@ -10,6 +10,7 @@ import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
 import { limitKey, upgradeAddress } from './origin.js';
 import { Presence, type Conn } from './presence.js';
+import { RelayMeter } from './relay-meter.js';
 import { isUuid } from './validate.js';
 
 type Side = 'viewer' | 'host';
@@ -27,11 +28,16 @@ interface Session {
   /** Messages that arrived while a side was offline, delivered when it returns. */
   waiting: Record<Side, ServerMessage[]>;
   timer: Partial<Record<Side, NodeJS.Timeout>>;
+  /** The host counts its TURN traffic. */
+  meters: boolean;
+  /** When it last reported any. */
+  relayedAt: number;
 }
-/** Wi-Fi to 4G, sleep and wake: wait this long before treating a side as gone. */
-const GRACE_MS = 45_000;
 /** Sockets that have not signed in yet. Strangers can open these, so there is a ceiling. */
 const MAX_STRANGERS = 200;
+/** Before signing in there is one short message to send. Anything larger or more only costs the server memory. */
+const STRANGER_BYTES = 4096;
+const STRANGER_MESSAGES = 10;
 
 /**
  * Passes handshake messages between two devices of the same account. The server cannot read frames or keys:
@@ -42,6 +48,7 @@ export class Gateway {
   private readonly sessions = new Map<string, Session>();
   private nextId = 1;
   private strangers = 0;
+  private closed = false;
   private wss?: WebSocketServer;
   private timer?: NodeJS.Timeout;
   /** Message links over HTTPS, by a secret key known only to whoever opened the link. */
@@ -52,6 +59,7 @@ export class Gateway {
     @Inject(DeviceService) private readonly devices: DeviceService,
     @Inject(TokenStore) private readonly tokens: TokenStore,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(RelayMeter) private readonly meter: RelayMeter,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -60,7 +68,8 @@ export class Gateway {
     server.on('upgrade', (req, socket, head) => {
       // Node leaves the socket unguarded during an upgrade; a reset here must not stop the server.
       socket.on('error', () => socket.destroy());
-      if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws' || !this.originOk(req)) {
+      // Do not parse this as a URL: addresses such as // are invalid, and an error here would stop the whole server.
+      if ((req.url ?? '').split('?')[0] !== '/ws' || !this.originOk(req)) {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
@@ -75,7 +84,22 @@ export class Gateway {
     });
   }
 
+  /** Whether TURN traffic of this device would be counted right now. */
+  metered(deviceId: string): boolean {
+    for (const s of this.sessions.values()) if (s.meters && (s.hostDevice === deviceId || s.viewerDevice === deviceId)) return true;
+    return false;
+  }
+
   start(): void {
+    this.meter.onLimit = () => {
+      for (const s of [...this.sessions.values()]) if (Date.now() - s.relayedAt < 60_000) void this.end(s, null, 'relay-limit').catch((e: unknown) => console.error('relay limit:', e));
+    };
+    this.presence.onRevoked = (deviceId) => {
+      for (const s of [...this.sessions.values()]) {
+        const side: Side | null = s.viewerDevice === deviceId ? 'viewer' : s.hostDevice === deviceId ? 'host' : null;
+        if (side) void this.end(s, side, 'revoked').catch((e: unknown) => console.error('revoke:', e));
+      }
+    };
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
     const alive = new WeakSet<WebSocket>();
     this.wss.on('connection', (ws: WebSocket) => {
@@ -94,6 +118,7 @@ export class Gateway {
   }
 
   close(): void {
+    this.closed = true;
     clearInterval(this.timer);
     for (const ws of this.wss?.clients ?? []) ws.terminate();
     this.wss?.close();
@@ -118,7 +143,7 @@ export class Gateway {
     const refill = setInterval(() => (budget = 400), 10_000);
     const close = () => res.end();
     let silent = setTimeout(close, 45_000);
-    const conn = this.conn(who, 'ui', write, (_code, reason) => {
+    const conn = this.conn(who, 'ui', false, write, (_code, reason) => {
       endReason = reason;
       write({ t: 'closed', reason });
       close();
@@ -164,9 +189,9 @@ export class Gateway {
     return info && device && device.status !== 'revoked' ? { accountId: info.accountId, device } : null;
   }
 
-  private conn(who: Who, asked: unknown, send: Conn['send'], close: Conn['close']): Conn {
+  private conn(who: Who, asked: unknown, meters: boolean, send: Conn['send'], close: Conn['close']): Conn {
     const wantsHost = asked === 'host' && who.device.can_host;
-    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, send, close };
+    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, meters, send, close };
   }
 
   private async enter(c: Conn): Promise<void> {
@@ -178,15 +203,44 @@ export class Gateway {
 
   private async leave(c: Conn, reason: string): Promise<void> {
     this.presence.remove(c.id);
+    // The whole server is stopping: the sessions are taken up again when it is back.
+    if (this.closed) return;
     for (const s of [...this.sessions.values()]) {
       const side: Side | null = s.viewer === c.id ? 'viewer' : s.host === c.id ? 'host' : null;
       if (!side) continue;
       s[side] = null;
       if (reason === 'revoked') await this.end(s, side, 'revoked');
-      else s.timer[side] = setTimeout(() => void this.end(s, side, 'disconnected').catch(() => undefined), GRACE_MS).unref();
+      else this.expect(s, side);
     }
     await this.devices.touch(c.deviceId);
     this.devices.changed(c.accountId);
+  }
+
+  /** Gives a side that is out of reach some time to come back. */
+  private expect(s: Session, side: Side): void {
+    clearTimeout(s.timer[side]);
+    s.timer[side] = setTimeout(() => void this.end(s, side, 'disconnected').catch(() => undefined), this.config.sessionGraceMs).unref();
+  }
+
+  /**
+   * Two machines that talk directly do not need this server, so their session outlives a long loss of the link to it, or its restart.
+   * Take such a session up again, or a later change of route could not be negotiated.
+   */
+  private async recover(c: Conn, id: string): Promise<Session | undefined> {
+    const lost = await this.devices.lostSession(c.accountId, id);
+    const again = this.sessions.get(id);
+    if (again || !lost) return again;
+    const mine: Side | null = lost.viewerId === c.deviceId ? 'viewer' : lost.hostId === c.deviceId && c.role === 'host' ? 'host' : null;
+    if (!mine) return undefined;
+    const s: Session = { id, viewer: null, viewerDevice: lost.viewerId, host: null, hostDevice: lost.hostId, waiting: { viewer: [], host: [] }, timer: {}, meters: mine === 'host' && c.meters, relayedAt: 0 };
+    this.sessions.set(id, s);
+    await this.devices.reopenSession(id);
+    const other: Side = mine === 'viewer' ? 'host' : 'viewer';
+    if (this.sessions.get(id) === s && s[other] === null) {
+      this.expect(s, other);
+      this.presence.toDevice(other === 'viewer' ? s.viewerDevice : s.hostDevice, { t: 'session.back', sessionId: id });
+    }
+    return s;
   }
 
   private originOk(req: IncomingMessage): boolean {
@@ -205,6 +259,7 @@ export class Gateway {
     let conn: Conn | null = null;
     let busy = Promise.resolve();
     let budget = 400;
+    let early = 0;
     let endReason = 'disconnected';
     const refill = setInterval(() => (budget = 400), 10_000);
     const giveUp = setTimeout(() => ws.close(4001, 'auth timeout'), 10_000);
@@ -219,6 +274,7 @@ export class Gateway {
     ws.on('error', () => ws.terminate());
     ws.on('message', (data, binary) => {
       if (binary || --budget < 0) return ws.close(4008, 'too many messages');
+      if (!conn && (++early > STRANGER_MESSAGES || (data as Buffer).length > STRANGER_BYTES)) return ws.terminate();
       let m: ClientMessage;
       try {
         m = JSON.parse(data.toString()) as ClientMessage;
@@ -239,7 +295,7 @@ export class Gateway {
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
         met();
-        conn = this.conn(who, m.role, send, (code, r) => {
+        conn = this.conn(who, m.role, m.meters === true, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
           // Do not wait for a revoked machine to close the connection politely.
@@ -273,17 +329,18 @@ export class Gateway {
         if (!host || host.accountId !== c.accountId) return err('host_offline');
         if (host.deviceId === c.deviceId) return err('same_device');
         if (this.sessions.has(m.sessionId)) return err('invalid');
-        this.sessions.set(m.sessionId, { id: m.sessionId, viewer: c.id, viewerDevice: c.deviceId, host: host.id, hostDevice: host.deviceId, waiting: { viewer: [], host: [] }, timer: {} });
+        this.sessions.set(m.sessionId, { id: m.sessionId, viewer: c.id, viewerDevice: c.deviceId, host: host.id, hostDevice: host.deviceId, waiting: { viewer: [], host: [] }, timer: {}, meters: host.meters, relayedAt: 0 });
         await this.devices.openSession(c.accountId, m.sessionId, host.deviceId, c.deviceId);
         return host.send({ t: 'session.incoming', sessionId: m.sessionId, from: c.deviceId });
       }
       case 'session.resume': {
         if (!isUuid(m.sessionId)) return c.send({ t: 'error', code: 'invalid' });
-        const s = this.sessions.get(m.sessionId);
+        const s = this.sessions.get(m.sessionId) ?? (await this.recover(c, m.sessionId));
         // Only the session's own device may take its place back.
         const side: Side | null = s?.viewerDevice === c.deviceId ? 'viewer' : s?.hostDevice === c.deviceId && c.role === 'host' ? 'host' : null;
         if (!s || !side) return c.send({ t: 'session.ended', sessionId: m.sessionId, reason: 'disconnected' });
         s[side] = c.id;
+        if (side === 'host') s.meters = c.meters;
         clearTimeout(s.timer[side]);
         for (const w of s.waiting[side].splice(0)) c.send(w);
         return;
@@ -299,6 +356,15 @@ export class Gateway {
         else if (s.waiting[to].length < 100) s.waiting[to].push(out);
         return;
       }
+      case 'relay': {
+        // The session may be over already; its last bytes still count.
+        if (c.role !== 'host' || !Number.isSafeInteger(m.bytes) || m.bytes <= 0) return;
+        const s = this.sessions.get(m.sessionId);
+        if (s?.host === c.id) s.relayedAt = Date.now();
+        const left = await this.meter.add(m.bytes);
+        if (left !== null) c.send({ t: 'relay.left', bytes: left });
+        return;
+      }
       case 'session.end': {
         const s = this.sessions.get(m.sessionId);
         const side: Side | null = s?.viewer === c.id ? 'viewer' : s?.host === c.id ? 'host' : null;
@@ -310,12 +376,15 @@ export class Gateway {
     }
   }
 
-  private async end(s: Session, by: Side, reason: string): Promise<void> {
+  /** `by`: the side that already knows, or null to tell both. */
+  private async end(s: Session, by: Side | null, reason: string): Promise<void> {
     if (!this.sessions.delete(s.id)) return;
     clearTimeout(s.timer.viewer);
     clearTimeout(s.timer.host);
-    const other = by === 'viewer' ? s.host : s.viewer;
-    if (other !== null) this.presence.get(other)?.send({ t: 'session.ended', sessionId: s.id, reason });
+    for (const side of ['viewer', 'host'] as const) {
+      const id = s[side];
+      if (side !== by && id !== null) this.presence.get(id)?.send({ t: 'session.ended', sessionId: s.id, reason });
+    }
     await this.devices.closeSession(s.id, reason);
   }
 }

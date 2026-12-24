@@ -25,8 +25,8 @@ export class RateLimiter {
 }
 
 /**
- * When a home server can be reached from the internet, a device it does not know may only sign in while an approved
- * device has opened this window. Strangers therefore cannot try passwords at all.
+ * When strangers on the internet have used up an account's password tries for the day, an approved device can still
+ * let one new device sign in from there within this window.
  */
 @Injectable()
 export class Pairing {

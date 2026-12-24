@@ -20,11 +20,12 @@
   "scripts": {
     "build": "npm run build -w @lremote/protocol && npm run build -w @lremote/core && npm run build -w @lremote/server && npm run build -w @lremote/simulator && npm run build -w @lremote/web && npm run build -w @lremote/desktop",
     "server": "npm start -w @lremote/server",
-    "test": "npm run build && npm test -w @lremote/protocol && npm test -w @lremote/server",
+    "test": "npm run build && npm test -w @lremote/protocol && npm test -w @lremote/core && npm test -w @lremote/desktop && npm test -w @lremote/server",
     "sim": "npm start -w @lremote/simulator --",
     "e2e:sim": "node e2e/simulator.e2e.mjs",
     "desktop": "npm start -w @lremote/desktop --",
     "e2e:desktop": "node e2e/desktop.e2e.mjs",
+    "bench:desktop": "node e2e/desktop.bench.mjs",
     "bench:net": "node e2e/net/bench.mjs"
   },
   "repository": {

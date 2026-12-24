@@ -4,7 +4,7 @@
  * "click to picture": from sending a click to the pixel changing colour on the viewer, that is, the full loop.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -33,7 +33,7 @@ async function worker(name, data, ...extra) {
   for (const k of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[k];
   const app = await _electron.launch({
     executablePath: electron, env,
-    args: ['--no-sandbox', '--ignore-certificate-errors', join(root, 'tools/simulator'), `--data=${data}`, '--server=https://10.9.3.2:8787', '--motion=1', ...(name === 'viewer' ? ['--viewer'] : []), ...extra.filter(Boolean)],
+    args: ['--no-sandbox', '--ignore-certificate-errors', join(root, 'tools/simulator'), `--data=${data}`, '--server=https://10.9.3.2:8787', `--motion=${process.env.BENCH_MOTION ?? '1'}`, ...(name === 'viewer' ? ['--viewer'] : []), ...extra.filter(Boolean)],
   });
   const page = await app.firstWindow();
   console.log('READY');
@@ -65,11 +65,12 @@ async function main() {
     const sim = spawn(join(tmp, 'netsim'), NS, { stdio: ['pipe', 'pipe', 'inherit'] });
     procs.push(sim);
     await new Promise((r) => sim.stdout.once('data', r));
-    const link = (a, b, p) => sim.stdin.write(`${a} ${b} ${p.delay} ${p.jitter ?? 0} ${p.loss ?? 0} ${p.kbit ?? 0} ${p.queue ?? 150} ${p.block ? 1 : 0}\n`);
+    const link = (a, b, p) => sim.stdin.write(`${a} ${b} ${p.delay} ${p.jitter ?? 0} ${p.loss ?? 0} ${p.kbit ?? 0} ${p.queue ?? 150} ${Number(p.block ?? 0)}\n`);
     const fast = { delay: 0.25 };
     link(1, 2, fast); link(1, 3, fast); link(2, 3, fast);
 
     for (const d of [':91', ':92']) procs.push(spawn('Xvfb', [d, '-screen', '0', '1300x800x24'], { stdio: 'ignore' }));
+    await sleep(1200); // Until the displays accept windows.
     const start = (ns, args, env = {}) => new Promise((ok, no) => {
       const p = spawn('ip', ['netns', 'exec', ns, process.execPath, import.meta.filename, ...args], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...env } });
       procs.push(p);
@@ -138,7 +139,7 @@ async function main() {
       const trials = await view('trial(12)');
       await until('stats', () => view('log.length >= 2'));
       const { log, fps, worst } = await view('({ log, fps: frames.length / (performance.now() - t0) * 1000, worst: Math.max(...frames.slice(1).map((t, i) => t - frames[i])) })');
-      rows.push({ 'network': name, 'route': log.at(-1).network, 'ping': avg(log.map((l) => l.rttMs)), fps: Math.round(fps), 'click to picture, median': pct(trials, 0.5), 'p90': pct(trials, 0.9), 'worst freeze': Math.round(worst), 'encode': avg(log.map((l) => l.encodeMs)), 'receive': avg(log.map((l) => l.receiveMs)), 'Mb/s': avg(log.map((l) => l.kbps / 1000)), 'size': `${log.at(-1).width}×${log.at(-1).height}` });
+      rows.push({ 'network': name, 'route': log.at(-1).network, 'ping': avg(log.map((l) => l.rttMs)), fps: Math.round(fps), 'click to picture, median': pct(trials, 0.5), 'p90': pct(trials, 0.9), 'worst freeze': Math.round(worst), 'KB per picture': avg(log.map((l) => (l.fps ? l.kbps / 8 / l.fps : null))), 'latency shown': avg(log.map((l) => l.latencyMs)), 'encode': avg(log.map((l) => l.encodeMs)), 'receive': avg(log.map((l) => l.receiveMs)), 'Mb/s': avg(log.map((l) => l.kbps / 1000)), 'size': `${log.at(-1).width}×${log.at(-1).height}` });
     };
     await measure('Same router');
     if (process.env.BENCH_TRACE) {
@@ -146,6 +147,25 @@ async function main() {
       link(1, 2, { delay: 15, block: true });
       await sleep(9000);
       console.log((await view('tr')).map((x) => x.join('  ')).join('\n'));
+    } else if (process.env.BENCH_ROUTES) {
+      // Only TURN is left: the host's own count must cover everything that its network card saw, and not by much.
+      link(1, 2, { delay: 15, block: 1 });
+      await until('moved to TURN', () => view(`s.state === 'connected' && log.at(-1)?.network === 'relay'`), 45_000);
+      const card = () => ['rx', 'tx'].reduce((n, d) => n + Number(sh('ip', ['netns', 'exec', 'ndA', 'cat', `/sys/class/net/sim0/statistics/${d}_bytes`])), 0);
+      const counted = () => host('sim.agent.current.sendStats().then(() => [...sim.agent.current.relay.seen.values()].reduce((a, b) => a + b, 0))');
+      const [c0, n0] = [await counted(), card()];
+      await sleep(8000);
+      const [c1, n1] = [await counted(), card()];
+      const over = (c1 - c0) / (n1 - n0);
+      console.log(`TURN: counted ${((c1 - c0) / 1e6).toFixed(2)} MB, the network card saw ${((n1 - n0) / 1e6).toFixed(2)} MB (${((over - 1) * 100).toFixed(1)} % over)`);
+      if (over < 1 || over > 1.15) throw new Error('the count is off');
+      // Two machines whose IPv4 routers keep them apart, both with public IPv6: no TURN needed.
+      if (!existsSync('/proc/net/if_inet6')) return void console.log('IPv6: skipped, this kernel has none');
+      for (const [i, ns] of [[1, 'ndA'], [2, 'ndB']]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
+      link(1, 2, { delay: 15, block: 4 });
+      const t6 = await view('performance.now()');
+      await until('direct over IPv6', () => view(`log.at(-1)?.network === 'internet'`), 45_000);
+      console.log(`IPv6: ${await view(`s.pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); const p = r.get(t.selectedCandidatePairId); return r.get(p.localCandidateId).address + ' to ' + r.get(p.remoteCandidateId).address; })`)}, found by itself after ${Math.round(await view(`performance.now() - ${t6}`))} ms`);
     } else if (!process.env.BENCH_QUICK) {
       link(1, 2, { delay: 15, jitter: 2, kbit: 50_000 });
       await measure('Good internet (ping 30)');

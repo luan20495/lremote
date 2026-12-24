@@ -1,16 +1,19 @@
-import type { InputEvent } from '@lremote/core';
+import type { InputEvent, MouseButton } from '@lremote/core';
 
-export type Button = 0 | 1 | 2;
+export type Button = MouseButton;
 
 /** Thin layer over the operating system's API. Coordinates use whatever unit that API uses. */
 export interface Backend {
   /** `held` is the button being held, so macOS can tell a move from a drag. */
   move(x: number, y: number, held: Button | null): void;
   button(b: Button, down: boolean, x: number, y: number): void;
-  wheel(dx: number, dy: number): void;
+  /** `steps`: a wheel that turns in steps, 100 each. Otherwise pixels. */
+  wheel(dx: number, dy: number, steps: boolean): void;
+  /** Pinching; negative zooms in. `held`: keys that are down, so that a key already held is not released. */
+  zoom(d: number, held: ReadonlySet<string>): void;
   key(code: string, down: boolean): void;
   text(s: string): void;
-  /** Current pointer position, for the self-test. */
+  /** Current pointer position. */
   cursor(): { x: number; y: number };
   /** Windows: whether the window at this point, or the one with the keyboard, belongs to a program with higher rights. The system drops input for those without an error. */
   refuses?(at: { x: number; y: number } | null): boolean;
@@ -34,14 +37,37 @@ export class Injector {
 
   private refused = false;
   private checkedKeys = 0;
+  private checkedMoves = 0;
+  /** Where the last few moves were supposed to put the pointer; the newest may still be on its way. */
+  private sent: { x: number; y: number }[] = [];
+  private missed = 0;
 
   /** `onRefused` reports when input starts or stops landing on a window that ignores it. */
   constructor(private readonly backend: Backend, private readonly onRefused?: (refused: boolean) => void) {}
 
   private check(at: { x: number; y: number } | null): void {
     if (!this.onRefused || !this.backend.refuses) return;
-    const now = this.backend.refuses(at);
-    if (now !== this.refused) this.onRefused((this.refused = now));
+    this.report(this.backend.refuses(at) || this.missed > 1);
+  }
+  private report(now: boolean): void {
+    if (now !== this.refused) this.onRefused?.((this.refused = now));
+  }
+
+  /**
+   * With a window of higher rights in front, Windows may drop the moves of the pointer too, over any window. So look
+   * whether the last move arrived. Someone at the machine can move the pointer as well, which is why the window counts.
+   */
+  private checkMoves(): void {
+    if (!this.onRefused || !this.backend.refuses || performance.now() - this.checkedMoves < 400) return;
+    this.checkedMoves = performance.now();
+    const at = this.backend.cursor();
+    const lost = this.sent.length > 0 && this.sent.every((p) => Math.hypot(at.x - p.x, at.y - p.y) > 4) && this.backend.refuses(null);
+    if (lost) this.missed++;
+    else if (this.missed) {
+      this.missed = 0;
+      return this.report(false);
+    }
+    if (this.missed > 1) this.report(true);
   }
 
   setRect(r: Rect): void {
@@ -58,8 +84,11 @@ export class Injector {
     switch (e.t) {
       case 'm': {
         const p = this.at(e.x, e.y);
-        const held = this.buttons.has(0) ? 0 : this.buttons.has(2) ? 2 : this.buttons.has(1) ? 1 : null;
-        return this.backend.move(p.x, p.y, held);
+        const held = ([0, 2, 1, 3, 4] as const).find((b) => this.buttons.has(b)) ?? null;
+        this.checkMoves();
+        this.backend.move(p.x, p.y, held);
+        this.sent = [...this.sent.slice(-7), p];
+        return;
       }
       case 'b': {
         const p = this.at(e.x, e.y);
@@ -71,7 +100,9 @@ export class Injector {
         return this.backend.button(e.b, e.d, p.x, p.y);
       }
       case 'w':
-        return this.backend.wheel(e.dx, e.dy);
+        return this.backend.wheel(e.dx, e.dy, e.s === true);
+      case 'z':
+        return this.backend.zoom(e.d, this.keys);
       case 'k':
         if (e.d) this.keys.add(e.c); // Key repeats are still passed on.
         else if (!this.keys.delete(e.c)) return;

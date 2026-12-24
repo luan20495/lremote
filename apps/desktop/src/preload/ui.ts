@@ -18,6 +18,14 @@ contextBridge.exposeInMainWorld('desktop', {
   identityChanged: call('app:identity-changed'),
   stopSession: call('app:stop-session'),
   macFullscreen: call('app:mac-fullscreen'),
+  refreshRate: call('app:refresh-rate'),
+  watching: call('app:watching'),
+  onResume: (fn: () => void) => void ipcRenderer.on('app:resume', () => fn()),
+  onKey: (fn: (code: string, down: boolean) => void) => {
+    const on = (_e: unknown, code: string, down: boolean) => fn(code, down);
+    ipcRenderer.on('remote:key', on);
+    return () => void ipcRenderer.off('remote:key', on);
+  },
   connect: call('app:connect'),
   checkCert: call('app:check-cert'),
   pinCert: call('app:pin-cert'),

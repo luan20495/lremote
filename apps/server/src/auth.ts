@@ -24,6 +24,9 @@ export interface Principal {
   accountId: string;
   device: DeviceRow;
 }
+/** New devices from the internet may try passwords, but one account takes this many tries a day from all of them together. */
+const STRANGER_TRIES = 100;
+const MAX_PENDING = 10;
 const ALLOW_PENDING = 'allowPending';
 /** Lets a device that is not approved yet call this. By default every API requires an approved device. */
 export const AllowPending = () => SetMetadata(ALLOW_PENDING, true);
@@ -125,17 +128,25 @@ export class AuthService {
     const password = str(body['password'], 'Mật khẩu', 200);
     const device = await this.proveKey(body, mail);
     const acc = (await this.db.query('select id, password_hash from accounts where email = $1', [mail]))[0];
-    // Checked before the password and answered the same for unknown emails, so an outsider learns nothing and cannot lock the owner out.
-    if (outside && !(acc && (this.pairing.until(acc['id']) || (await this.known(acc['id'], device.publicKey))))) {
-      throw fail(403, 'pairing_closed', 'Máy chủ đang khoá thiết bị mới từ internet. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.');
+    const open = !!acc && !!this.pairing.until(acc['id']);
+    // Strangers, the local network and each known device are counted apart, so guessing from the internet locks out nobody else.
+    // Unknown emails are counted and answered the same way, so an outsider learns nothing.
+    const tries = !outside ? `login:${mail}` : acc && (await this.known(acc['id'], device.publicKey)) ? `login-key:${device.publicKey}` : `login-out:${ip}:${mail}`;
+    this.limiter.hit(tries, 10, 900_000);
+    const stranger = tries.startsWith('login-out:');
+    if (stranger && !open) {
+      try {
+        this.limiter.hit(`login-out:${mail}`, STRANGER_TRIES, 86_400_000);
+      } catch {
+        throw fail(403, 'pairing_closed', 'Có quá nhiều lần thử mật khẩu từ internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào trong 10 phút", rồi thử lại.');
+      }
     }
-    this.limiter.hit(`login:${mail}`, 10, 900_000);
     const ok = await verifyHash(acc?.['password_hash'] ?? (await this.dummy), password);
     if (!acc || !ok) {
       if (acc) await event(this.db.query, acc['id'], null, 'login.failed', ip);
       throw fail(401, 'bad_credentials', 'Email hoặc mật khẩu không đúng.');
     }
-    this.limiter.clear(`login:${mail}`);
+    this.limiter.clear(tries);
     const accountId = acc['id'] as string;
     const deviceId = await this.db.transaction(async (q) => {
       await q('select id from accounts where id = $1 for update', [accountId]);
@@ -147,7 +158,9 @@ export class AuthService {
       // A correct password only creates a PENDING device; it cannot see or control anything yet.
       await q("delete from devices where account_id = $1 and status = 'pending' and created_at < now() - interval '1 day'", [accountId]);
       const pending = await q("select count(*)::int as n from devices where account_id = $1 and status = 'pending'", [accountId]);
-      if (pending[0]!['n'] >= 10) throw fail(429, 'too_many_pending', 'Có quá nhiều thiết bị đang chờ duyệt.');
+      if (pending[0]!['n'] >= MAX_PENDING) throw fail(429, 'too_many_pending', 'Có quá nhiều thiết bị đang chờ duyệt.');
+      // Someone who knows the password still cannot fill the list from the internet and keep the local network out.
+      if (stranger && !open) this.limiter.hit(`pending-out:${accountId}`, MAX_PENDING / 2, 86_400_000);
       const id = randomUUID();
       await this.devices.insert(q, accountId, id, device, 'pending');
       await event(q, accountId, id, 'device.requested', device.name);
@@ -214,6 +227,8 @@ export class AuthService {
   async changePassword(who: Principal, body: Record<string, unknown>): Promise<void> {
     await this.checkPassword(who, body['current']);
     await this.db.query('update accounts set password_hash = $2 where id = $1', [who.accountId, await hash(newPassword(body['next']))]);
+    // Whoever is waiting came in with the old password.
+    for (const d of await this.db.query("select id from devices where account_id = $1 and status = 'pending'", [who.accountId])) await this.devices.revoke(who.accountId, who.device, d['id'], false);
     await event(this.db.query, who.accountId, who.device.id, 'password.changed', null);
   }
 

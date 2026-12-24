@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('host', {
   input: (events: unknown[]) => {
     for (const e of events) port ? port.postMessage(e) : early.length < 200 && early.push(e);
   },
+  watchCursor: send('host:watch-cursor'),
+  showDesktop: send('host:show-desktop'),
+  onCursor: (fn: (c: unknown) => void) => void ipcRenderer.on('host:cursor', (_e, c) => fn(c)),
   writeClipboard: send('host:clip-write'),
   state: send('host:state'),
   pending: send('host:pending'),
