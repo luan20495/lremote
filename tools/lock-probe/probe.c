@@ -102,6 +102,24 @@ static BOOL shoot(Shot *s) {
   ReleaseDC(NULL, screen);
   return ok;
 }
+#ifdef PICTURES
+/* Only for the empty machines of a test service: keeps what the helper saw. */
+static void keep(const Shot *s, const char *name) {
+  BITMAPFILEHEADER h = {0x4d42, 0, 0, 0, 54};
+  BITMAPINFOHEADER b = {40, s->w, -s->h, 1, 32, 0, 0, 0, 0, 0, 0};
+  char path[MAX_PATH];
+  FILE *f;
+  snprintf(path, sizeof path, "C:\\lock-%s.bmp", name);
+  if (!s->px || !(f = fopen(path, "wb"))) return;
+  h.bfSize = 54 + (DWORD)(s->w * s->h * 4);
+  fwrite(&h, 14, 1, f);
+  fwrite(&b, 40, 1, f);
+  fwrite(s->px, 4, (size_t)s->w * s->h, f);
+  fclose(f);
+}
+#else
+#define keep(s, name) ((void)0)
+#endif
 static void drop(Shot *s) {
   free(s->px);
   s->px = NULL;
@@ -237,6 +255,7 @@ static void try_typing(const char *name, BOOL unicode) {
   for (k = 0; k < 3; k++) sent = press('1', unicode ? L'1' : 0) && sent;
   Sleep(500);
   if (on_secure_desktop() && shoot(&now)) typed = diff(&base, &now, moving);
+  keep(&now, name);
   drop(&now);
   for (k = 0; k < 3; k++) press(VK_BACK, 0);
   Sleep(500);
@@ -293,6 +312,7 @@ static int helper(void) {
     else line("see", "no (%lu)", GetLastError());
     line("screen", "%dx%d", s.w, s.h);
     line("detail", "%d", s.px ? detail(&s) : -1);
+    keep(&s, "first");
     drop(&s);
     line("fast_capture", "0x%08lx", (unsigned long)duplicate());
 
