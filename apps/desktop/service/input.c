@@ -35,6 +35,8 @@
 #define DEVICES 40
 #define SESSIONS 8
 #define PIPES 4
+/* Of the helper's process. Only Windows itself may touch it; administrators may see that it runs. */
+#define CLOSED L"D:P(A;;GA;;;SY)(A;;0x1000;;;BA)S:(ML;;NWNRNX;;;HI)"
 
 /* Exit codes of the helper, for setup.log. */
 enum { NO_LIST = 31, NO_CIPHERS = 32, NO_PIPE = 33 };
@@ -237,7 +239,7 @@ static HANDLE start_helper(HANDLE token, HANDLE job, HANDLE *input) {
   if (!CreatePipe(&in, input, &pass, 0)) { CloseHandle(own); return NULL; }
   SetHandleInformation(*input, HANDLE_FLAG_INHERIT, 0);
   /* Only Windows itself may touch the process. The label alone would already keep the person's other programs out. */
-  ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x1000;;;BA)S:(ML;;NWNRNX;;;HI)", SDDL_REVISION_1, &closed.lpSecurityDescriptor, NULL);
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(CLOSED, SDDL_REVISION_1, &closed.lpSecurityDescriptor, NULL)) note(L"input: no permissions for the helper", GetLastError());
   /* Nothing from the person's own variables. */
   GetWindowsDirectoryW(windows, PATHS);
   n = swprintf(environment, PATHS * 4, L"PATH=%ls\\System32", windows) + 1;
@@ -653,6 +655,11 @@ int input_press(void) {
   BYTE b;
   int k;
   own_paths();
+  /* Windows starts a process with the usual permissions of its account, whatever the service asked for. */
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(CLOSED, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) {
+    SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, sa.lpSecurityDescriptor);
+    LocalFree(sa.lpSecurityDescriptor);
+  }
   if (!read_list(&allowed) || !my_sid(who, 128)) return NO_LIST;
   if (!load_ciphers()) return NO_CIPHERS;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

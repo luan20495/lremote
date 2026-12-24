@@ -352,6 +352,26 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
   const GetWindowTextW = user32.func('int __stdcall GetWindowTextW(intptr window, void *text, int size)');
   const title = () => { const t = Buffer.alloc(400); const n = GetWindowTextW(FindWindowW('Notepad', null), t, 200); return t.toString('utf16le', 0, n * 2); };
 
+  /** From the moment B moves to the moment the pointer of this machine is there. Both run here, so one clock serves both. */
+  const delay = async () => {
+    const GetCursorPos = user32.func('int __stdcall GetCursorPos(_Out_ int *point)');
+    const all = [];
+    for (let i = 0; i < 60; i++) {
+      const before = [0, 0];
+      GetCursorPos(before);
+      await sleep(30);
+      const sent = remote.evaluate((x) => { const t = performance.timeOrigin + performance.now(); session.move(x, 0.4); return t; }, 0.3 + (i % 2) / 10);
+      const now = [0, 0];
+      let at = 0;
+      for (const end = Date.now() + 500; Date.now() < end; await new Promise((r) => setImmediate(r))) {
+        GetCursorPos(now);
+        if (now[0] !== before[0]) { at = performance.timeOrigin + performance.now(); break; }
+      }
+      if (at) all.push(at - (await sent));
+    }
+    all.sort((a, b) => a - b);
+    return `pointer after ${all[all.length >> 1]?.toFixed(1)} ms, 90 % within ${all[Math.floor(all.length * 0.9)]?.toFixed(1)} ms (${all.length} of 60)`;
+  };
   await step('turned on for another device only: B is refused and keeps the ordinary way', async () => {
     const r = await asAdministrator(service, 'input-on', pc, stranger);
     const log = `${folder}\\setup.log`;
@@ -361,6 +381,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const all = await asAdministrator('powershell', '-NoProfile', '-Command', 'query session; Get-Process LRemoteInput | Format-Table Id, SessionId, WorkingSet64 -AutoSize | Out-String; whoami /groups | Select-String Label');
     console.log(all.out.split('\n').filter((l) => l.trim()).map((l) => `     ${l.trimEnd()}`).join('\n'));
     assert.equal(await reaches(), false);
+    console.log(`     the ordinary way: ${await delay()}`);
     await probe.open();
     await click(...probe.at);
     await until('the click arrives', async () => (await probe.log('mousedown')).length === 1, 3000);
@@ -401,7 +422,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     assert.equal(await soon('B', remote.evaluate(() => session.info.refused)), false);
     return `title of the window: ${title()}`;
   });
-  await step('side buttons, wheel and pinching through the helper', details);
+  await step('side buttons, wheel and pinching through the helper', async () => { const d = await delay(); return `${await details()}; ${d}`; });
 
   await step('other programs of the same person cannot use the helper or change it', async () => {
     assert.throws(() => writeFileSync(`${folder}\\devices.txt`, 'x'), /EPERM|EACCES/);
@@ -410,8 +431,19 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)');
     const pids = (await asAdministrator('powershell', '-NoProfile', '-Command', '(Get-Process LRemoteInput).Id')).out.trim().split(/\s+/).map(Number);
     assert.ok(pids.length === 2, `service and helper: ${pids}`);
+    // What Windows wrote on the two processes, for the log.
+    const advapi32 = koffi.load('advapi32.dll');
+    const GetSecurityInfo = advapi32.func('uint32 __stdcall GetSecurityInfo(intptr handle, int type, uint32 what, void *a, void *b, void *c, void *d, _Out_ intptr *sd)');
+    const ToText = advapi32.func('int __stdcall ConvertSecurityDescriptorToStringSecurityDescriptorW(intptr sd, uint32 revision, uint32 what, _Out_ str16 *text, void *size)');
+    for (const pid of pids) {
+      const h = OpenProcess(0x20000, 0, pid);
+      const [sd, text] = [[0], [null]];
+      if (h && !GetSecurityInfo(h, 6, 0x4 | 0x10 | 0x1, null, null, null, null, sd)) ToText(sd[0], 1, 0x4 | 0x10 | 0x1, text, null);
+      console.log(`     ${pid}: ${text[0] ?? 'cannot be read'}`);
+    }
     // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
-    for (const pid of pids) for (const access of [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000]) assert.equal(OpenProcess(access, 0, pid), 0, `access ${access.toString(16)} to ${pid} of ${pids}`);
+    const open = pids.flatMap((pid) => [0x1, 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
+    assert.deepEqual(open, []);
     // Speaks to the pipe itself, without B's key.
     const session = [0];
     kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)')(process.pid, session);
