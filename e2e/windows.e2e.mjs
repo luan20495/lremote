@@ -521,9 +521,9 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
+    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
     assert.equal(made.code, 0, made.out);
-    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 20_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${made.out}`); });
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${made.out}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
