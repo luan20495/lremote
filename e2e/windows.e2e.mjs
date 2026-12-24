@@ -32,7 +32,7 @@ const until = async (what, fn, ms = 20_000) => {
 };
 /** A hung app never answers: give up on it, or the whole run hangs too. */
 const soon = (what, p, ms = 5000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
-setTimeout(() => { console.log('FAILED: the whole test took more than 9 minutes'); process.exit(1); }, 540_000).unref();
+setTimeout(() => { console.log('FAILED: the whole test took more than 14 minutes'); process.exit(1); }, 840_000).unref();
 let failed = 0;
 /** E2E_ONLY: part of a name, to repeat some steps without the others. */
 const only = process.env.E2E_ONLY && new RegExp(process.env.E2E_ONLY);

@@ -492,11 +492,17 @@ class HostSession {
     const since = performance.now();
     track.onended = () => {
       if (track !== this.stream?.getVideoTracks()[0]) return;
-      // Windows may end the capture when it switches to its lock screen and back, so try once more.
-      if (performance.now() - since < 2000) return this.end('no-permission');
-      void this.capture(null, this.plan.fps).then(() => this.applyQuality()).catch(() => this.end('no-permission'));
+      // Windows may end the capture whenever it switches to a lock screen or a prompt and back, which can be twice in a
+      // moment. So try again, but not for ever.
+      this.captureLosses = performance.now() - since < 2000 ? this.captureLosses + 1 : 1;
+      if (this.captureLosses > 5) return this.end('no-permission');
+      setTimeout(() => {
+        if (track !== this.stream?.getVideoTracks()[0]) return;
+        void this.capture(null, this.plan.fps).then(() => this.applyQuality()).catch(() => this.end('no-permission'));
+      }, (this.captureLosses - 1) * 300);
     };
   }
+  private captureLosses = 0;
   private stopStream(s: MediaStream): void {
     for (const t of s.getTracks()) {
       t.onended = null;
