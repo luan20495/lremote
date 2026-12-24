@@ -53,7 +53,7 @@ Known weak points: a stolen device that is approved and unlocked controls every 
 ## 4. Two routes
 
 - **Same network:** the picture goes straight between the machines and never touches the internet. With the server on the same network, sign-in and discovery work without internet too.
-- **Over the internet:** direct if both networks allow it, otherwise through TURN.
+- **Over the internet:** direct if both networks allow it, otherwise through TURN. Two machines with public IPv6 find each other directly even when their IPv4 routers keep them apart (tested on simulated networks on GitHub's Linux); a firewall for IPv6 in the router can still prevent it.
 - **Network change mid-session:** the app finds a new route and keeps the session for up to 45 seconds.
 - **Tunnel:** `cloudflared` on the server machine forwards a public name to the tunnel listener. Only pages, sign-in and handshakes pass through it. The [internet guide](vi/INTERNET.md) (Vietnamese) has the steps.
 - **The server gone mid-session:** the picture and the keys go on, because they do not pass through it. When it is back, or has restarted, both sides take the session up again. A device that was revoked meanwhile is cut off as soon as either the controlled machine or the server hears of it.
@@ -98,7 +98,7 @@ Cutting the direct route mid-session froze the picture for 4.3 seconds before it
 
 Of the 65 ms, about 23 are the virtual machine's screen capture, 12 the test page itself and 9.5 encoding and network.
 
-**First real machines**, a Mac controlling a Windows 11 PC through Cloudflare TURN with 0.1.9 on 2026-12-24: hardware H.264 on the PC, network 57 to 81 ms, but 1 to 2 fps and about 400 ms on a nearly still screen, at 2.7 to 14.3 Mb/s. That is 340 to 900 KB a picture. Windows captures only changes, and the hardware encoder gives each picture its share of the bits per second: with 2 pictures a second, half a second's worth each, which then takes 300 ms to arrive. `steady.ts` keeps the rate at 30 a second. That this cures it is inferred, not yet seen on that PC.
+**First real machines**, a Mac controlling a Windows 11 PC through Cloudflare TURN with 0.1.9 on 2026-12-24: hardware H.264 on the PC, network 57 to 81 ms, but 1 to 2 fps and about 400 ms on a nearly still screen, at 2.7 to 14.3 Mb/s. That is 340 to 900 KB a picture. Windows captures only changes, and the hardware encoder gives each picture its share of the bits per second: with 2 pictures a second, half a second's worth each, which then takes 300 ms to arrive. `steady.ts` keeps the rate at 30 a second: on GitHub's Windows a screen with one new line a second went from 1 picture a second to 30, with the software encoder. That this cures the hardware encoder too is inferred, not yet seen on that PC. The tooltip on the numbers in the toolbar shows KB per picture, key frames, data sent again and the encoder.
 
 **Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
 
