@@ -206,6 +206,8 @@ export class HostControl {
 
   private small = false;
   private shaped = false;
+  /** Where the sign can be seen. The window may be larger, see place(). */
+  private sign: Electron.Rectangle = { x: 0, y: 0, ...FULL };
   /** Where the person dragged the sign to, as a distance from the middle of the screen. */
   private shift = 0;
 
@@ -213,12 +215,14 @@ export class HostControl {
     const { workArea: a } = screen.getAllDisplays().find((x) => String(x.id) === this.displayId) ?? screen.getPrimaryDisplay();
     const { width, height } = this.small ? SMALL : FULL;
     const x = Math.round(a.x + (a.width - width) / 2 + this.shift);
-    win.setBounds({ x: Math.max(a.x, Math.min(a.x + a.width - width, x)), y: a.y + (this.small ? 0 : 8), width, height });
-    // Resize the window itself, so clicks reach what is underneath. If the system insists on a larger one, cut it to shape.
+    this.sign = { x: Math.max(a.x, Math.min(a.x + a.width - width, x)), y: a.y + (this.small ? 0 : 8), width, height };
+    win.setBounds(this.sign);
+    if (process.platform === 'darwin') return;
+    // Resizing the window itself lets clicks reach what is underneath. If the system insists on a larger one, cut it to
+    // shape. Leave the shape alone otherwise: an empty one makes the window ignore clicks on Linux, despite the documentation.
     const b = win.getBounds();
     const cut = b.width > width + 2 || b.height > height + 2;
-    // Do not touch the shape otherwise: an empty one makes the window ignore clicks on Linux, despite the documentation.
-    if (process.platform !== 'darwin' && (cut || this.shaped)) win.setShape([{ x: 0, y: 0, width, height }]);
+    if (cut || this.shaped) win.setShape([{ x: 0, y: 0, width, height }]);
     this.shaped = cut;
   }
 
@@ -241,7 +245,8 @@ export class HostControl {
     this.signTimer = setInterval(() => {
       if (win.isDestroyed()) return;
       const p = screen.getCursorScreenPoint();
-      const b = win.getBounds();
+      // The full-size sign can be dragged, so ask the window; the small one stays where it was put.
+      const b = this.small ? this.sign : win.getBounds();
       const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
       over = inside ? over + 1 : 0;
       if (this.small) {
@@ -260,7 +265,7 @@ export class HostControl {
     this.shift = 0;
     this.shaped = false;
     const win = (this.banner = new BrowserWindow({
-      ...FULL, frame: false, transparent: true, resizable: false, movable: true, minimizable: false, maximizable: false,
+      ...FULL, minWidth: 1, minHeight: 1, frame: false, transparent: true, resizable: false, movable: true, minimizable: false, maximizable: false,
       closable: false, fullscreenable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false,
       ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
       webPreferences: { preload: preload('prompt'), sandbox: true, contextIsolation: true },

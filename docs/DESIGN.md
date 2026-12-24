@@ -26,7 +26,7 @@ phone, tablet ───┘   (accounts, handshake)      └──────┐
 
 - **Server** (`apps/server`): NestJS with PostgreSQL or embedded PGlite. It keeps accounts and device lists and passes handshake messages. It never sees the picture or the keys. The desktop app can also run it, so a local network needs nothing else.
 - **Core** (`packages/core`): sign-in, chain of trust and control sessions.
-- **Desktop app** (`apps/desktop`): a hidden window captures the screen, and a helper process injects input through `SendInput` (Windows) and `CGEvent` (Mac). The helper is separate because Windows blocks a window's thread while the button is down on its title bar: when the main process injected the input, a remote click on LRemote's own title bar could never be released.
+- **Desktop app** (`apps/desktop`): a hidden window captures the screen, and a helper process injects input through `SendInput` (Windows) and `CGEvent` (Mac). The helper is separate because Windows holds a window's thread from the press on its close button until the release. When the main process injected the input, a remote click on the close button of LRemote's own window hung the whole app (confirmed on Windows Server 2025 with 0.1.5).
 
 ## 3. Security
 

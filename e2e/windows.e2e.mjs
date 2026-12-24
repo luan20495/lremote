@@ -1,6 +1,6 @@
 /**
  * Clicks and drags in a real desktop session, with two real apps on one screen: B controls A, and both see the same
- * display. Meant for Windows, where pressing a title bar used to hang the app being controlled; see
+ * display. Meant for Windows, where a remote click on the close button used to hang the app being controlled; see
  * .github/workflows/windows.yml. Also runs on Linux with E2E_LINUX=1, a display and a window manager, to debug the test itself.
  */
 import assert from 'node:assert/strict';
@@ -30,6 +30,9 @@ const until = async (what, fn, ms = 20_000) => {
   }
   throw new Error(`Timed out: ${what}${last ? ` (${last.message.split('\n')[0]})` : ''}`);
 };
+/** A hung app never answers: give up on it, or the whole run hangs too. */
+const soon = (what, p, ms = 5000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
+setTimeout(() => { console.log('FAILED: the whole test took more than 5 minutes'); process.exit(1); }, 300_000).unref();
 let failed = 0;
 const step = async (name, fn) => {
   const t = Date.now();
@@ -65,14 +68,14 @@ const account = async ({ ui }, name, create) => {
   await ui.getByRole('button', { name: create ? 'Tạo tài khoản' : 'Đăng nhập' }).click();
 };
 /** Bounds of one of A's windows, in the 0..1 coordinates of the display that input uses. */
-const windowOf = (A, page) => A.app.evaluate(({ BrowserWindow, screen }, page) => {
+const windowOf = (A, page) => soon(`window ${page}`, A.app.evaluate(({ BrowserWindow, screen }, page) => {
   const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes(`/${page}.html`));
   const d = screen.getPrimaryDisplay().bounds;
   const [b, c] = [w.getBounds(), w.getContentBounds()];
   // On X11 the window manager draws the title bar outside the bounds.
   if (process.platform === 'linux' && page === 'ui') Object.assign(b, { y: b.y - 20, height: b.height + 20 });
   return { visible: w.isVisible(), min: w.isMinimized(), px: b, x: (b.x - d.x) / d.width, y: (b.y - d.y) / d.height, w: b.width / d.width, title: (c.y - b.y) / d.height, dw: d.width, dh: d.height };
-}, page);
+}, page));
 
 const A = await launch('A');
 await account(A, 'A', true);
@@ -90,12 +93,12 @@ console.log('B controls A');
 await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.getURL().includes('/agent.html') || w.hide()));
 await A.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/ui.html')); w.setBounds({ x: 60, y: 120, width: 740, height: 540 }); w.show(); w.focus(); });
 await sleep(1000);
-const button = (down, x, y) => remote.evaluate(([d, x, y]) => session.button(0, d, x, y), [down, x, y]);
-const move = (x, y) => remote.evaluate(([x, y]) => session.move(x, y), [x, y]);
+const button = (down, x, y) => soon('B', remote.evaluate(([d, x, y]) => session.button(0, d, x, y), [down, x, y]));
+const move = (x, y) => soon('B', remote.evaluate(([x, y]) => session.move(x, y), [x, y]));
 const click = async (x, y) => {
   await move(x, y);
   await sleep(300);
-  await remote.evaluate(([x, y]) => session.click(x, y), [x, y]);
+  await soon('B', remote.evaluate(([x, y]) => session.click(x, y), [x, y]));
 };
 const alive = () => until('the main process of A answers', () => A.app.evaluate(() => 1), 6000);
 const screenshot = async (name) => { if (shots) await A.app.evaluate(async ({ desktopCapturer }) => (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1024, height: 768 } }))[0].thumbnail.toPNG().toString('base64')).then(async (b) => (await import('node:fs')).writeFileSync(join(shots, `${name}.png`), Buffer.from(b, 'base64'))).catch(() => undefined); };
@@ -131,23 +134,108 @@ await step('holding the button still on the title bar for 2 seconds does not han
   await alive();
 });
 
-await step('the sign shrinks to a mark and the freed area is not covered', async () => {
-  const b = await until('small sign', async () => { const s = await windowOf(A, 'banner'); return s.visible && s.px.width <= 80 && s.px.height <= 16 && s.px; }, 12_000);
+/** What is on the screen at these points, as [red, green, blue]. */
+const colours = (points) => soon('screenshot', A.app.evaluate(async ({ desktopCapturer, screen }, points) => {
+  const d = screen.getPrimaryDisplay();
+  const image = (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) } }))[0].thumbnail;
+  const { width } = image.getSize();
+  const px = image.toBitmap();
+  return points.map(([x, y]) => { const i = (Math.round(y * d.scaleFactor) * width + Math.round(x * d.scaleFactor)) * 4; return [px[i + 2], px[i + 1], px[i]]; });
+}, points), 10_000);
+
+await step('the sign shrinks to a mark, stays visible, and clicks beside it reach the window underneath', async () => {
+  // A window under the sign that counts clicks.
+  await soon('A', A.app.evaluate(async ({ BrowserWindow, screen }) => {
+    const d = screen.getPrimaryDisplay().workArea;
+    const w = (globalThis.under = new BrowserWindow({ frame: false, x: Math.round(d.x + d.width / 2 - 300), y: d.y, width: 600, height: 100 }));
+    await w.loadURL('data:text/html,<body style="margin:0;height:100vh;background:rgb(0,0,255)" onpointerdown="window.n=(window.n||0)+1">');
+  }), 10_000);
+  await move(0.5, 0.95);
+  const seen = [];
+  const small = await until('a smaller window or shape', async () => {
+    const s = await windowOf(A, 'banner');
+    const at = `${s.px.width}×${s.px.height} at ${s.px.x},${s.px.y}`;
+    if (seen.at(-1) !== at) seen.push(at);
+    return s.px.height <= 16 && s;
+  }, 12_000).catch(() => null);
+  console.log(`     window of the sign over time: ${seen.join(' -> ')}`);
   await screenshot('2-small-sign');
-  return `${b.width}×${b.height}`;
+  const u = await soon('A', A.app.evaluate(() => under.getBounds()));
+  const [cx, top] = [u.x + u.width / 2, u.y];
+  if (process.platform === 'win32') {
+    const [mark, left, right, below] = await colours([[cx - 25, top + 4], [cx - 50, top + 5], [cx + 50, top + 5], [cx, top + 25]]);
+    console.log(`     colours: mark ${mark}, left ${left}, right ${right}, below ${below}`);
+    assert.ok(mark[0] > 120 && mark[2] < 120, 'the mark is red');
+    for (const c of [left, right, below]) assert.ok(c[2] > 200 && c[0] < 60, 'only the mark covers the window underneath');
+  }
+  const w = await windowOf(A, 'banner');
+  const count = () => soon('A', A.app.evaluate(() => under.webContents.executeJavaScript('window.n || 0')));
+  let n = 0;
+  for (const [dx, dy] of [[-50, 5], [50, 5], [0, 25], [150, 30]]) {
+    await click((cx + dx) / w.dw, (top + dy) / w.dh);
+    n++;
+    await until(`click ${dx},${dy} from the top centre`, async () => (await count()) === n, 3000);
+  }
+  await soon('A', A.app.evaluate(() => under.destroy()));
+  return small ? `the window is ${small.px.width}×${small.px.height}` : 'the window stayed large and was cut to shape';
+});
+
+/** The buttons of the title bar, counted from the right: 0 closes, 1 maximises, 2 minimises. */
+const press = async (k) => {
+  const w = await windowOf(A, 'ui');
+  const [edge, each] = process.platform === 'win32' ? [24, 46] : [14, 16];
+  await click(w.x + w.w - (edge + k * each) / w.dw, w.y + Math.min(w.title / 2, 12 / w.dh));
+};
+const show = () => soon('A', A.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/ui.html')); w.restore(); w.show(); w.focus(); }));
+
+await step('minimise and maximise from B', async () => {
+  const before = await windowOf(A, 'ui');
+  await press(1);
+  await until('maximised', async () => (await windowOf(A, 'ui')).px.width > before.px.width + 100, 6000);
+  await soon('A', A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/ui.html')).unmaximize()));
+  await until('back', async () => (await windowOf(A, 'ui')).px.width === before.px.width, 6000);
+  await sleep(500);
+  await press(2);
+  await until('minimised', async () => (await windowOf(A, 'ui')).min, 6000);
+  await show();
+  await until('restored', async () => !(await windowOf(A, 'ui')).min, 6000);
+  await sleep(500);
+  await alive();
 });
 
 await step('the close button of A works from B', async () => {
-  const w = await windowOf(A, 'ui');
-  await click(w.x + w.w - (process.platform === 'win32' ? 24 : 14) / w.dw, w.y + Math.min(w.title / 2, 12 / w.dh));
+  await press(0);
   await until('the window closes', async () => !(await windowOf(A, 'ui')).visible, 6000);
   await alive();
 });
 await screenshot('3-closed');
 
+if (process.env.E2E_LOWERED === '1') await step('B is told when the window in use has higher rights, and when it no longer does', async () => {
+  const { default: koffi } = await import('koffi');
+  const user32 = koffi.load('user32.dll');
+  const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+  const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
+  const GetWindowRect = user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))]);
+  const r = {};
+  const w = FindWindowW('Notepad', null);
+  assert.ok(w && GetWindowRect(w, r), 'Notepad is open');
+  const [sx, sy] = [user32.func('int __stdcall GetSystemMetrics(int i)')(0), user32.func('int __stdcall GetSystemMetrics(int i)')(1)];
+  const refused = () => soon('B', remote.evaluate(() => session.info.refused));
+  assert.equal(await refused(), false);
+  await click((r.left + r.right) / 2 / sx, (r.top + r.bottom) / 2 / sy);
+  await screenshot('3b-higher-rights');
+  await until('B is told', async () => (await refused()) === true, 6000);
+  await show();
+  await sleep(500);
+  const own = await windowOf(A, 'ui');
+  await click(own.x + own.w / 2, own.y + own.title + 40 / own.dh);
+  await until('B is told again', async () => (await refused()) === false, 6000);
+});
+
 await step('the sign opens under the pointer of B, and its button ends the session', async () => {
+  // The window may be wider than the mark at its left end.
   const small = await windowOf(A, 'banner');
-  await move(small.x + small.w / 2, small.y + 4 / small.dh);
+  await move(small.x + 36 / small.dw, small.y + 4 / small.dh);
   await until('open', async () => (await windowOf(A, 'banner')).px.width > 300, 6000);
   await screenshot('4-open-sign');
   const s = await windowOf(A, 'banner');

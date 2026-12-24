@@ -1,7 +1,8 @@
 /**
- * Presses keys and buttons in a process of its own. Windows runs a private message loop on a window's thread while
- * the button is down on its title bar. If the main process, which owns our windows, also sent the input, it could
- * not send the release that ends that loop, and all control would hang until someone touched the real mouse.
+ * Presses keys and buttons in a process of its own. When the main process, which owns our windows, sent the input
+ * itself, pressing the close button of an LRemote window hung it: Windows holds a window's thread from the press on
+ * such a button until the release, and that very thread had to send the release. Confirmed on Windows Server 2025 with
+ * 0.1.5. Dragging or holding the title bar did not hang there.
  */
 import type { InputEvent } from '@lremote/core';
 import type { MessagePortMain } from 'electron';

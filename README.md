@@ -17,11 +17,11 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.6. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-24, desktop version 0.1.7. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
-| Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6 but not yet confirmed on Windows; the `Windows input` workflow tests it. Upgrading from 0.1.4, with Wine and between real Linux builds |
+| Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6 and confirmed on GitHub's Windows Server 2025, not yet on a PC. Upgrading from 0.1.4, with Wine and between real Linux builds |
 | Controlling a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
 | Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
 | Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |

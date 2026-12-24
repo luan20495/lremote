@@ -1,10 +1,10 @@
-# Drives two real copies of the app on a real Windows desktop: clicks, dragging the title bar, the close button and
-# the sign. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
+# Drives two real copies of the app on a real Windows desktop: clicks, the title bar and its buttons, the sign, and a
+# window with higher rights. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
 name: Windows input
 on:
   workflow_dispatch:
     inputs:
-      compare: { type: string, default: '', description: Also test this older commit (its failures do not fail the run) }
+      compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
 permissions:
   contents: read
 jobs:
@@ -43,20 +43,10 @@ jobs:
         working-directory: app
         env: { E2E_SHOTS: shots }
         run: |
-          Copy-Item ../tests/e2e/windows.e2e.mjs e2e/windows.e2e.mjs
-          node e2e/windows.e2e.mjs
-      # The runner is an administrator. From a program without those rights, a window like Notepad must count as out of reach.
-      - name: Windows with higher rights
-        if: always() && matrix.ref == github.sha
-        continue-on-error: true
-        working-directory: app/apps/desktop
-        run: |
+          Copy-Item ../tests/e2e/windows*.mjs e2e/
+          # The runner is an administrator, people are not. Notepad keeps those rights, the apps give them up.
           Start-Process notepad; Start-Sleep 4
-          $node = (Get-Command node).Source
-          node dist/selftest.mjs refused same.txt
-          runas /trustlevel:0x20000 "`"$node`" `"$PWD\dist\selftest.mjs`" refused `"$PWD\lower.txt`""
-          Start-Sleep 6
-          "same rights: $(Get-Content same.txt)   lower rights: $(Get-Content lower.txt)"
+          node e2e/windows-as-user.mjs
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: 'windows-${{ matrix.ref }}', path: app/shots, if-no-files-found: ignore, retention-days: 7 }
