@@ -34,7 +34,10 @@ const until = async (what, fn, ms = 20_000) => {
 const soon = (what, p, ms = 5000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
 setTimeout(() => { console.log('FAILED: the whole test took more than 7 minutes'); process.exit(1); }, 420_000).unref();
 let failed = 0;
+/** E2E_ONLY: part of a name, to repeat some steps without the others. */
+const only = process.env.E2E_ONLY && new RegExp(process.env.E2E_ONLY);
 const step = async (name, fn) => {
+  if (only && !only.test(name)) return;
   const t = Date.now();
   try {
     const note = await fn();
@@ -278,7 +281,7 @@ const details = async () => {
   const fine = await turn(() => { for (let i = 0; i < 5; i++) session.wheel(0, -10); });
   assert.equal(steps, -240, 'two steps of 120');
   // X11 knows only whole steps.
-  if (process.platform === 'win32') assert.equal(fine, 60, 'a trackpad moves by less than a step');
+  if (process.platform === 'win32') assert.equal(fine, 60, `a trackpad moves by less than a step: ${fine}`);
   await probe.clear();
   await remote.evaluate(() => session.pinch(-12));
   await until('Ctrl and the wheel', async () => (await probe.log('wheel')).some((e) => e[3] && e[2] > 0), 3000);
@@ -355,7 +358,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     if (r.code) throw new Error(`exit code ${r.code} ${r.out} ${existsSync(log) ? readFileSync(log, 'utf8') : ''}`);
     await sleep(6000);
     if (existsSync(log)) console.log(`     setup.log: ${readFileSync(log, 'utf8').trim()}`);
-    const all = await asAdministrator('powershell', '-NoProfile', '-Command', 'query session; Get-Process LRemoteInput | Format-Table Id, SessionId, WorkingSet64 -AutoSize | Out-String');
+    const all = await asAdministrator('powershell', '-NoProfile', '-Command', 'query session; Get-Process LRemoteInput | Format-Table Id, SessionId, WorkingSet64 -AutoSize | Out-String; whoami /groups | Select-String Label');
     console.log(all.out.split('\n').filter((l) => l.trim()).map((l) => `     ${l.trimEnd()}`).join('\n'));
     assert.equal(await reaches(), false);
     await probe.open();
@@ -366,7 +369,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
 
   await step('turned on for B: the pointer moves, clicks arrive and text lands while an administrator window is in front', async () => {
     assert.equal((await asAdministrator(service, 'input-on', pc, b)).code, 0);
-    await until('the helper accepts B', reaches, 15_000);
+    await until('the helper accepts B', reaches, 15_000).catch((e) => { throw new Error(`${e.message} setup.log: ${existsSync(`${folder}\\setup.log`) ? readFileSync(`${folder}\\setup.log`, 'utf8').replace(/\r?\n/g, '; ') : 'none'}`); });
     await probe.open();
     await click(...probe.at);
     await sleep(300);

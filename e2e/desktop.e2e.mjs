@@ -45,9 +45,11 @@ const PORT = String(20000 + (process.pid % 20000));
 const GRACE = LOCAL ? 45_000 : Number(process.env.E2E_GRACE ?? 1500);
 const server = LOCAL ? { url: '', close: async () => undefined } : await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100, sessionGraceMs: GRACE });
 const apps = [];
+// Files of the stand-in for the Windows service, only for A.
+const windows = { ProgramFiles: join(tmp, 'pf'), ProgramData: join(tmp, 'pd'), LREMOTE_SERVICE_HELPER: join(root, 'e2e/fake-service.mjs') };
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, ...(name === 'A' ? windows : {}), DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);
@@ -204,6 +206,38 @@ try {
     await until('B sees A ready', () => ui.getByRole('button', { name: 'Điều khiển' }).isEnabled());
     await shot(ui, '04-device-list');
     return code;
+  });
+
+  await step('control of administrator windows: asks first, names the devices, and offers an update when the list is old', async () => {
+    const { ui, app } = A;
+    const answer = (response) => app.evaluate(({ dialog }, response) => { dialog.showMessageBox = async (_w, o) => ((globalThis.asked = o.detail), { response }); }, response);
+    const state = () => ui.evaluate(() => desktop.status().then((s) => s.admin));
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    const on = ui.getByRole('button', { name: 'Bật cho 1 thiết bị của tôi' });
+    await answer(1);
+    await on.click();
+    await until('asked', () => app.evaluate(() => globalThis.asked));
+    assert.match(await app.evaluate(() => asked), /• Laptop ở nhà\n/);
+    assert.equal((await state()).on, false);
+    await answer(0);
+    await on.click();
+    await ui.getByText('Dùng được: Laptop ở nhà.').waitFor();
+    const list = join(windows.ProgramFiles, 'LRemote Input', 'devices.txt');
+    const [owner, host, ...devices] = readFileSync(list, 'utf8').trim().split('\n');
+    assert.equal(host, await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey));
+    assert.equal(devices.length, 1);
+    await ui.getByText('Điều khiển cả cửa sổ quản trị').scrollIntoViewIfNeeded();
+    await shot(ui, '04b-administrator-windows');
+    // A device that is no longer one of ours.
+    await ui.evaluate(([host, key]) => desktop.adminInput({ host, devices: [{ name: 'x', publicKey: key }] }), [host, host]);
+    await ui.getByText('Chưa có trong danh sách: Laptop ở nhà').waitFor();
+    await ui.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+    await until('the right device again', () => readFileSync(list, 'utf8') === `${[owner, host, ...devices].join('\n')}\n`);
+    await until('done', async () => !(await state()).busy);
+    await ui.getByRole('button', { name: 'Tắt', exact: true }).click();
+    await until('off', async () => { const s = await state(); return !s.on && !s.busy; });
+    assert.ok(!existsSync(list));
+    await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
   // Hide A's window to reveal the xterm behind it.

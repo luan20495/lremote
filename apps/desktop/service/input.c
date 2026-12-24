@@ -36,6 +36,9 @@
 #define SESSIONS 8
 #define PIPES 4
 
+/* Exit codes of the helper, for setup.log. */
+enum { NO_LIST = 31, NO_CIPHERS = 32, NO_PIPE = 33 };
+
 static WCHAR folder[PATHS], exe[PATHS], list[PATHS];
 
 void input_paths(const WCHAR *program_files) {
@@ -248,12 +251,16 @@ static HANDLE start_helper(HANDLE token, HANDLE job, HANDLE *input) {
   return pi.hProcess;
 }
 
-struct helper { DWORD session; HANDLE process, input; };
+struct helper { DWORD session; HANDLE process, input; ULONGLONG since; };
+/* So that a helper that cannot run does not fill the disk. */
+static int notes = 20;
 
 static void end_helper(struct helper *h) {
   if (h->input) CloseHandle(h->input);
   if (h->process) {
+    DWORD code = 0;
     if (WaitForSingleObject(h->process, 2000) == WAIT_TIMEOUT) TerminateProcess(h->process, 1);
+    else if (GetTickCount64() - h->since < 10000 && GetExitCodeProcess(h->process, &code) && code && notes-- > 0) note(L"input: the helper ended at once", code);
     CloseHandle(h->process);
   }
   memset(h, 0, sizeof *h);
@@ -264,7 +271,7 @@ static void look_after(struct helper *h, HANDLE job) {
   PWTS_SESSION_INFOW all = NULL;
   DWORD count = 0, k;
   int i, spare;
-  if (!read_list(&a) || !sessions(NULL, 0, 1, &all, &count)) return;
+  if (!read_list(&a) || !sessions(NULL, 0, 1, &all, &count)) { if (notes-- > 0) note(L"input: no list of devices or sessions", GetLastError()); return; }
   for (k = 0; k < count; k++) {
     HANDLE token = NULL;
     if (all[k].State != WTSActive) continue;
@@ -272,8 +279,12 @@ static void look_after(struct helper *h, HANDLE job) {
       if (h[i].process && h[i].session == all[k].SessionId) break;
       if (!h[i].process) spare = i;
     }
-    if (i < SESSIONS || spare < 0 || !session_token(all[k].SessionId, &token)) continue;
-    if (belongs_to(token, a.owner) && (h[spare].process = start_helper(token, job, &h[spare].input))) h[spare].session = all[k].SessionId;
+    if (i < SESSIONS || spare < 0) continue;
+    if (!session_token(all[k].SessionId, &token)) {
+      if (GetLastError() != ERROR_NO_TOKEN && notes-- > 0) note(L"input: no token for the session", GetLastError());
+      continue;
+    }
+    if (belongs_to(token, a.owner) && (h[spare].process = start_helper(token, job, &h[spare].input))) { h[spare].session = all[k].SessionId; h[spare].since = GetTickCount64(); }
     CloseHandle(token);
   }
   free_sessions(all);
@@ -633,17 +644,18 @@ int input_press(void) {
   DWORD session = 0, n;
   BYTE b;
   int k;
-  if (!read_list(&allowed) || !my_sid(who, 128) || !load_ciphers()) return FAILED;
+  if (!read_list(&allowed) || !my_sid(who, 128)) return NO_LIST;
+  if (!load_ciphers()) return NO_CIPHERS;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   InitializeCriticalSection(&pressing);
   ProcessIdToSessionId(GetCurrentProcessId(), &session);
   swprintf(name, 64, L"\\\\.\\pipe\\LRemoteInput.%lu", session);
   /* For this person's programs only, at the ordinary level; not over the network. */
   swprintf(text, 512, L"D:P(A;;GA;;;SY)(A;;GRGW;;;%ls)S:(ML;;NW;;;ME)", who);
-  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(text, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) return FAILED;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(text, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) return NO_PIPE;
   for (k = 0; k < PIPES; k++) {
     links[k].pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | (k ? 0 : FILE_FLAG_FIRST_PIPE_INSTANCE), PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPES, 4096, 65536, 0, &sa);
-    if (links[k].pipe == INVALID_HANDLE_VALUE) return FAILED;
+    if (links[k].pipe == INVALID_HANDLE_VALUE) return NO_PIPE;
   }
   for (k = 0; k < PIPES; k++) CloseHandle(CreateThread(NULL, 0, wait_for_app, &links[k], 0, NULL));
   /* The service closes the other end when it stops. */

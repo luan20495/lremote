@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
+      only: { type: string, default: '', description: 'Only steps whose name matches this pattern' }
 permissions:
   contents: read
 jobs:
@@ -42,7 +43,7 @@ jobs:
         run: npm test -w @lremote/desktop
       - name: Two real apps
         working-directory: app
-        env: { E2E_SHOTS: shots }
+        env: { E2E_SHOTS: shots, E2E_ONLY: '${{ inputs.only }}' }
         run: |
           Copy-Item ../tests/e2e/windows*.mjs e2e/
           # The runner is an administrator, people are not. Notepad keeps those rights, the apps give them up.
