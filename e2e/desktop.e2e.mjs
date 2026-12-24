@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
-import { GuardTwin } from '../packages/protocol/dist/index.js';
+import { generateDeviceKey, GuardTwin, sign } from '../packages/protocol/dist/index.js';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
@@ -373,9 +373,11 @@ try {
     const pcKey = await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey);
     const macKey = await remote.evaluate(() => session.client.identity.publicKey);
     const got = [];
+    const [real, false_] = [await generateDeviceKey(), await generateDeviceKey()];
+    writeFileSync(join(tmp, 'guard.sock.txt'), real.publicKey);
     let talk, sendPicture;
     /** Stands in for the service of input.c. */
-    const helper = async (allowed) => {
+    const helper = async (allowed, who = real) => {
       const sockets = new Set();
       const s = createServer(async (c) => {
         sockets.add(c);
@@ -398,13 +400,18 @@ try {
           }
         });
         talk = say;
-        say(1, Buffer.from(twin.helperKey, 'latin1'));
+        say(1, Buffer.from(twin.helperKey + (await sign(who.privateKey, `lremote-gatekeeper-v1\n${twin.helperKey}`)), 'latin1'));
       });
       await new Promise((ok) => s.listen(join(tmp, 'guard.sock'), ok));
       return () => new Promise((ok) => { for (const c of sockets) c.destroy(); s.close(ok); });
     };
     const before = clicks();
-    let stop = await helper([]);
+    let stop = await helper([macKey], false_);
+    await until('a stranger on the pipe is left alone', () => got.includes('closed'), 8000);
+    assert.equal(got.join(), 'closed', 'and hears nothing');
+    await stop();
+    got.length = 0;
+    stop = await helper([]);
     await until('refused', () => got.includes('known false'), 8000);
     await remote.mouse.click(...(await at(800, 60)));
     await until('the ordinary way', () => clicks() === before + 2, 3000);

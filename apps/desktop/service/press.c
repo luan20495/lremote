@@ -3,7 +3,7 @@
  *
  * Windows keeps the sign-in screen, the lock screen and its administrator prompts on a desktop of their own, "Winlogon",
  * which only LocalSystem may use. So this process is LocalSystem, without the privileges it does not need. It listens to
- * nobody but the gatekeeper, check.c, over a pipe that the service made. It knows seven short messages, and none of them
+ * nobody but the gatekeeper, check.c, over a pipe that the service made. It knows five short messages, and none of them
  * starts a program, names a file or reaches the network.
  *
  * On the ordinary desktop the app itself takes the pictures and shows the red sign. On the secure one it cannot, so this
@@ -12,16 +12,14 @@
 #include "input.h"
 
 struct link {
-  BOOL open, want, fresh;
+  /* `stopped`: the person at the machine pressed the sign. `fresh`: the next picture is a whole one. */
+  BOOL open, want, fresh, stopped, untold;
   WCHAR viewer[81];
   /* Events travel on two channels, and moves may arrive late. Each number counts once. */
   UINT32 last, last_ordered;
   LONG x, y, width, height;
   BYTE keys[512], buttons[5];
   int rest_x, rest_y, rest_zoom;
-  /* The last picture that went out. */
-  DWORD *seen;
-  LONG seen_width, seen_height;
 };
 static struct link links[LINKS];
 static CRITICAL_SECTION using;
@@ -29,9 +27,12 @@ static HANDLE back;
 static CRITICAL_SECTION telling;
 
 static void tell(BYTE kind, struct link *l, const void *body, DWORD size) {
+  BOOL ok;
   EnterCriticalSection(&telling);
-  if (!pass(back, kind, (BYTE)(l - links), body, size)) ExitProcess(NO_PARTNER);
+  ok = pass(back, kind, (BYTE)(l - links), body, size);
   LeaveCriticalSection(&telling);
+  /* The gatekeeper is gone. input_press() notices too, lets go of every key and ends the program. */
+  if (!ok) ExitThread(NO_PARTNER);
 }
 
 /* ---- Which desktop ---- */
@@ -85,9 +86,11 @@ static void put_unit(INPUT *i, WCHAR unit, BOOL down) {
   i->ki.wScan = unit;
   i->ki.dwFlags = KEYEVENTF_UNICODE | (down ? 0 : KEYEVENTF_KEYUP);
 }
-/* Refused when this thread is on another desktop than the one in use, so look where that is and try once more. */
-static void press(int n, INPUT *i) {
-  if (n && !SendInput((UINT)n, i, sizeof *i) && follow()) SendInput((UINT)n, i, sizeof *i);
+/* Refused when Windows has just moved to another desktop. Then this one is lost: over there the sign may not show yet. */
+static BOOL press(int n, INPUT *i) {
+  if (!n || SendInput((UINT)n, i, sizeof *i)) return TRUE;
+  follow();
+  return FALSE;
 }
 
 /* Physical pixel on the whole desktop to the 0..65535 that SendInput needs, rounded to land on that very pixel. */
@@ -138,16 +141,17 @@ static void let_go(struct link *l) {
 static void type_text(const BYTE *text, DWORD count) {
   INPUT i[4];
   DWORD k;
-  for (k = 0; k < count; k++) {
+  BOOL ok = TRUE;
+  for (k = 0; ok && k < count; k++) {
     WCHAR c = u16(text + k * 2), next = k + 1 < count ? u16(text + k * 2 + 2) : 0;
     if (c == L'\r') { if (next == L'\n') continue; c = L'\n'; }
-    if (c == L'\n' || c == L'\t') { put_key(&i[0], c == L'\n' ? 0x1C : 0x0F, TRUE); put_key(&i[1], c == L'\n' ? 0x1C : 0x0F, FALSE); press(2, i); }
+    if (c == L'\n' || c == L'\t') { put_key(&i[0], c == L'\n' ? 0x1C : 0x0F, TRUE); put_key(&i[1], c == L'\n' ? 0x1C : 0x0F, FALSE); ok = press(2, i); }
     /* Characters such as emoji are two halves that belong together. */
     else if (c >= 0xD800 && c < 0xDC00 && next >= 0xDC00 && next < 0xE000) {
       put_unit(&i[0], c, TRUE); put_unit(&i[1], next, TRUE); put_unit(&i[2], c, FALSE); put_unit(&i[3], next, FALSE);
-      press(4, i);
+      ok = press(4, i);
       k++;
-    } else { put_unit(&i[0], c, TRUE); put_unit(&i[1], c, FALSE); press(2, i); }
+    } else { put_unit(&i[0], c, TRUE); put_unit(&i[1], c, FALSE); ok = press(2, i); }
   }
 }
 
@@ -204,14 +208,19 @@ static void apply(struct link *l, UINT32 n, const BYTE *e, DWORD size) {
 
 /* ---- The secure desktop ---- */
 
-/* The window of the red sign, once it can be seen. */
+/* The window of the red sign, once it can be seen, and the desktop it is on. */
 static HWND sign;
+static WCHAR sign_place[64];
 static HANDLE sign_thread;
 static WCHAR sign_text[160];
 
 static LRESULT CALLBACK on_sign(HWND w, UINT m, WPARAM p, LPARAM l) {
   if (m == WM_LBUTTONUP) {
     int k;
+    /* Here and now, whatever the app does with the message. */
+    EnterCriticalSection(&using);
+    for (k = 0; k < LINKS; k++) { let_go(&links[k]); links[k].stopped = TRUE; }
+    LeaveCriticalSection(&using);
     for (k = 0; k < LINKS; k++) if (links[k].open) tell(STOP, &links[k], NULL, 0);
     return 0;
   }
@@ -235,13 +244,15 @@ static LRESULT CALLBACK on_sign(HWND w, UINT m, WPARAM p, LPARAM l) {
 }
 
 static DWORD WINAPI show_sign(void *desktop) {
+  static HBRUSH red;
   WNDCLASSW c = { .lpfnWndProc = on_sign, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"LRemoteSign" };
   MSG m;
   HWND w;
   int dpi, width, height;
   if (!SetThreadDesktop(desktop)) return 1;
   c.hCursor = LoadCursorW(NULL, (WCHAR *)IDC_HAND);
-  c.hbrBackground = CreateSolidBrush(RGB(179, 38, 30));
+  if (!red) red = CreateSolidBrush(RGB(179, 38, 30));
+  c.hbrBackground = red;
   RegisterClassW(&c);
   dpi = (int)GetDpiForSystem();
   width = min(MulDiv(620, dpi, 96), GetSystemMetrics(SM_CXSCREEN)); height = MulDiv(34, dpi, 96);
@@ -263,7 +274,13 @@ static void hide_sign(void) {
   sign_thread = NULL;
   sign = NULL;
 }
-static BOOL signed_there(void) { return sign && IsWindowVisible(sign); }
+/* Also puts it back on top if something covers it. */
+static BOOL signed_there(void) {
+  HWND w = sign;
+  if (!w || !IsWindowVisible(w)) return FALSE;
+  if (GetWindow(w, GW_HWNDPREV)) SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  return TRUE;
+}
 
 /* One picture of the area, with the pointer in it, which the screen leaves out. */
 static DWORD *photograph(LONG x, LONG y, LONG width, LONG height, HBITMAP *bitmap) {
@@ -290,8 +307,12 @@ static DWORD *photograph(LONG x, LONG y, LONG width, LONG height, HBITMAP *bitma
   return ok ? bits : NULL;
 }
 
+/* The last picture that went out on each connection. Only the thread that watches uses these. */
+static struct { DWORD *rows; LONG width, height; } seen[LINKS];
+
 /* Sends the rows that changed since the last picture. FALSE: nothing did. */
 static BOOL send_picture(struct link *l) {
+  int me = (int)(l - links);
   LONG x, y, w, h, top = 0, bottom, k;
   HBITMAP bitmap;
   DWORD *now;
@@ -301,23 +322,24 @@ static BOOL send_picture(struct link *l) {
   LeaveCriticalSection(&using);
   if (w < 1 || h < 1 || w > 16384 || h > 16384 || !(now = photograph(x, y, w, h, &bitmap))) return FALSE;
   bottom = h;
-  if (l->fresh || !l->seen || l->seen_width != w || l->seen_height != h) {
-    free(l->seen);
-    l->seen = malloc((size_t)w * h * 4);
-    l->seen_width = w; l->seen_height = h;
+  if (l->fresh || !seen[me].rows || seen[me].width != w || seen[me].height != h) {
     l->fresh = FALSE;
+    free(seen[me].rows);
+    seen[me].rows = malloc((size_t)w * h * 4);
+    seen[me].width = w; seen[me].height = h;
   } else {
-    while (top < h && !memcmp(now + (size_t)top * w, l->seen + (size_t)top * w, (size_t)w * 4)) top++;
-    while (bottom > top && !memcmp(now + (size_t)(bottom - 1) * w, l->seen + (size_t)(bottom - 1) * w, (size_t)w * 4)) bottom--;
+    while (top < h && !memcmp(now + (size_t)top * w, seen[me].rows + (size_t)top * w, (size_t)w * 4)) top++;
+    while (bottom > top && !memcmp(now + (size_t)(bottom - 1) * w, seen[me].rows + (size_t)(bottom - 1) * w, (size_t)w * 4)) bottom--;
   }
-  if (top < bottom && l->seen) {
+  if (!seen[me].rows) bottom = top;
+  if (top < bottom) {
     size_t at, size = (size_t)(bottom - top) * w * 4;
-    memcpy(l->seen + (size_t)top * w, now + (size_t)top * w, size);
+    memcpy(seen[me].rows + (size_t)top * w, now + (size_t)top * w, size);
     head[0] = (UINT32)w; head[1] = (UINT32)h; head[2] = (UINT32)top; head[3] = (UINT32)(bottom - top);
     tell(PICTURE, l, head, sizeof head);
     for (at = 0; at < size; at += (size_t)k) {
       k = (LONG)min(size - at, CHUNK);
-      tell(PIXELS, l, (BYTE *)(l->seen + (size_t)top * w) + at, (DWORD)k);
+      tell(PIXELS, l, (BYTE *)(seen[me].rows + (size_t)top * w) + at, (DWORD)k);
     }
   }
   DeleteObject(bitmap);
@@ -327,42 +349,47 @@ static BOOL send_picture(struct link *l) {
 /* Watches for the secure desktop while somebody controls this machine. */
 static DWORD WINAPI watch(void *unused) {
   HDESK home = GetThreadDesktop(GetCurrentThreadId()), there = NULL;
-  BOOL told[LINKS] = { FALSE }, secure = FALSE;
+  BOOL told[LINKS] = { FALSE };
   int k;
   (void)unused;
   for (;; Sleep(40)) {
-    WCHAR name[64];
-    HDESK d;
+    WCHAR name[64] = L"";
     struct link *some = NULL;
-    BOOL now;
+    HDESK d;
+    BOOL secure;
     for (k = 0; k < LINKS; k++) if (links[k].open) some = &links[k];
     d = some ? in_use(name) : NULL;
-    now = d && is_secure(name);
-    if (now != secure) {
-      secure = now;
-      if (secure) {
-        SetThreadDesktop(d);
-        there = d;
-        d = NULL;
-        swprintf(sign_text, 160, L"%ls đang điều khiển máy này. Bấm vào đây để ngắt.", some->viewer[0] ? some->viewer : L"LRemote");
-        for (k = 0; k < LINKS; k++) links[k].fresh = TRUE;
-        /* The lock screen would switch the display off after a minute. */
-        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-        sign_thread = CreateThread(NULL, 0, show_sign, there, 0, NULL);
-        for (k = 0; k < 50 && !signed_there(); k++) Sleep(20);
-      } else {
-        SetThreadExecutionState(ES_CONTINUOUS);
-        hide_sign();
-        SetThreadDesktop(home);
-        CloseDesktop(there);
-        there = NULL;
-      }
+    secure = d && is_secure(name);
+    /* From one secure desktop to the next as well, such as a screen saver with a password: each needs a sign of its own. */
+    if (there && (!secure || lstrcmpiW(name, sign_place))) {
+      SetThreadExecutionState(ES_CONTINUOUS);
+      hide_sign();
+      SetThreadDesktop(home);
+      CloseDesktop(there);
+      there = NULL;
+    }
+    if (secure && !there && SetThreadDesktop(d)) {
+      there = d;
+      d = NULL;
+      EnterCriticalSection(&using);
+      lstrcpyW(sign_place, name);
+      for (k = 0; k < LINKS; k++) links[k].fresh = TRUE;
+      LeaveCriticalSection(&using);
+      /* The lock screen would switch the display off after a minute. */
+      SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     }
     if (d) CloseDesktop(d);
+    if (there && !signed_there()) {
+      hide_sign();
+      swprintf(sign_text, 160, L"%ls đang điều khiển máy này. Bấm vào đây để ngắt.", some->viewer[0] ? some->viewer : L"LRemote");
+      sign_thread = CreateThread(NULL, 0, show_sign, there, 0, NULL);
+      for (k = 0; k < 50 && !signed_there(); k++) Sleep(20);
+    }
     for (k = 0; k < LINKS; k++) {
       struct link *l = &links[k];
-      BYTE on = secure && signed_there();
-      if (!l->open) { told[k] = FALSE; continue; }
+      BYTE on = there && signed_there();
+      if (l->untold) told[k] = l->untold = FALSE;
+      if (!l->open || l->stopped) continue;
       if (told[k] != on) { told[k] = on; tell(SECURE, l, &on, 1); }
       if (on && l->want && send_picture(l)) l->want = FALSE;
     }
@@ -372,28 +399,32 @@ static DWORD WINAPI watch(void *unused) {
 
 /* ---- Listening to the gatekeeper ---- */
 
+/* The app says which display is being viewed. It gets a whole display or nothing, so it cannot bend where a click lands. */
+static void look_at(struct link *l, const BYTE *b) {
+  LONG x = (LONG)u32(b), y = (LONG)u32(b + 4);
+  RECT r = { x, y, x + max(1, min(100000, (LONG)u32(b + 8))), y + max(1, min(100000, (LONG)u32(b + 12))) };
+  MONITORINFO m = { .cbSize = sizeof m };
+  let_go(l);
+  if (!GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &m)) return;
+  l->x = m.rcMonitor.left; l->y = m.rcMonitor.top;
+  l->width = m.rcMonitor.right - m.rcMonitor.left; l->height = m.rcMonitor.bottom - m.rcMonitor.top;
+}
+
 static void heard(BYTE kind, struct link *l, const BYTE *b, DWORD size) {
   DWORD k;
   if (kind == OPEN) {
-    DWORD *seen = l->seen;
     memset(l, 0, sizeof *l);
-    l->seen = seen;
-    l->fresh = l->open = TRUE;
+    for (k = 0; k < size / 2 && k < 80; k++) l->viewer[k] = u16(b + k * 2) < 32 ? L' ' : u16(b + k * 2);
+    l->fresh = l->untold = l->open = TRUE;
   } else if (kind == GONE) {
     let_go(l);
     l->open = FALSE;
-  } else if (kind == AREA && size == 16) {
-    let_go(l);
-    l->x = (LONG)u32(b); l->y = (LONG)u32(b + 4);
-    l->width = min(100000, (LONG)u32(b + 8)); l->height = min(100000, (LONG)u32(b + 12));
-  } else if (kind == NAME_OF_VIEWER) {
-    for (k = 0; k < size / 2 && k < 80; k++) l->viewer[k] = u16(b + k * 2) < 32 ? L' ' : u16(b + k * 2);
-    l->viewer[k] = 0;
-  } else if (kind == WANT) l->want = TRUE;
-  else if (kind == PRESS && size > 4 && l->open) {
+  } else if (kind == AREA && size == 16) look_at(l, b);
+  else if (kind == WANT) l->want = TRUE;
+  else if (kind == PRESS && size > 4 && l->open && !l->stopped) {
     follow();
     /* No hidden control: where the app's sign cannot be seen, ours must be. */
-    if (!is_secure(standing) || signed_there()) apply(l, u32(b), b + 4, size - 4);
+    if (!is_secure(standing) || (signed_there() && !lstrcmpiW(sign_place, standing))) apply(l, u32(b), b + 4, size - 4);
   }
 }
 

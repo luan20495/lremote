@@ -430,10 +430,11 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     const kernel32 = koffi.load('kernel32.dll');
     const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)');
     const ProcessIdToSessionId = kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
-    const found = (await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process LRemoteInput | ForEach-Object { "$($_.Id) $($_.SessionId)" }')).out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number));
+    const found = (await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process LRemoteInput -IncludeUserName | Sort-Object SessionId, UserName | ForEach-Object { "$($_.Id) $($_.SessionId) $($_.UserName)" }')).out.trim().split(/\r?\n/).map((l) => { const [pid, session, ...who] = l.split(' '); return [Number(pid), Number(session), who.join(' ')]; });
     const pids = found.map(([pid]) => pid);
     const helpers = found.filter(([, session]) => session !== 0).map(([pid]) => pid);
     assert.ok(pids.length === 3 && helpers.length === 2, `service, gatekeeper and hands: ${found.join(' | ')}`);
+    assert.deepEqual(found.map(([, , who]) => who), ['NT AUTHORITY\\SYSTEM', 'NT AUTHORITY\\LOCAL SERVICE', 'NT AUTHORITY\\SYSTEM']);
     // What Windows wrote on the two processes, for the log.
     const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
     console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
@@ -444,12 +445,15 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // Speaks to the pipe itself, without B's key.
     const session = [0];
     ProcessIdToSessionId(process.pid, session);
+    // Cannot put an end of its own on the pipe, with or without asking to be the first.
+    const make = kernel32.func('intptr __stdcall CreateNamedPipeW(str16 name, uint32 open, uint32 mode, uint32 max, uint32 out, uint32 in, uint32 wait, void *security)');
+    for (const first of [0, 0x80000]) assert.equal(make(`\\\\.\\pipe\\LRemoteInput.${session[0]}`, 3 | first, 0, 4, 512, 512, 0, null), -1);
     const P = await import('../packages/protocol/dist/index.js');
     const mine = await P.generateDeviceKey();
     const s = connect(`\\\\.\\pipe\\LRemoteInput.${session[0]}`);
     let data = Buffer.alloc(0);
     s.on('data', (d) => { data = Buffer.concat([data, d]); });
-    await until('greeting', async () => data.length >= 90, 5000);
+    await until('greeting', async () => data.length >= 176, 5000);
     const g = await P.GuardedInput.create(mine.privateKey, pc, data.toString('latin1', 3, 90));
     const say = (kind, body) => { const o = Buffer.alloc(3 + body.length); o.writeUInt16LE(body.length + 1, 0); o[2] = kind; Buffer.from(body).copy(o, 3); s.write(o); };
     const where = () => soon('A', A.app.evaluate(({ screen }) => JSON.stringify(screen.getCursorScreenPoint())));
@@ -460,9 +464,9 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     say(1, Buffer.from(`${mine.publicKey}\n${g.grant.key}\n${g.grant.sig}`));
     say(1, Buffer.from(`${b}\n${g.grant.key}\n${g.grant.sig}`));
     say(3, new Uint8Array(await g.seal({ t: 'm', n: 1, x: 0.1, y: 0.1 })));
-    await until('two refusals', async () => data.length >= 98, 3000);
+    await until('two refusals', async () => data.length >= 184, 3000);
     await sleep(300);
-    assert.deepEqual([...data.subarray(90)], [2, 0, 2, 0, 2, 0, 2, 0]);
+    assert.deepEqual([...data.subarray(176)], [2, 0, 2, 0, 2, 0, 2, 0]);
     assert.equal(await where(), at);
     s.destroy();
     assert.equal(await reaches(), true, 'the session of B is not disturbed');
@@ -546,7 +550,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
 
   await step('secure desktop: a session that starts while the PC is locked', async () => {
     assert.ok(user32.func('int __stdcall LockWorkStation()')());
-    await until('B sees the sign', signShown, 10_000);
+    await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('second-lock'); throw new Error(`${e.message} ${ordinary()} ${await remote.evaluate(() => JSON.stringify([session.state, session.reachesAdministrator, session.info]))} setup.log: ${readFileSync(`${folder}\\setup.log`, 'utf8').slice(-600)}`); });
     await remote.evaluate(() => session.end());
     await sleep(1500);
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();

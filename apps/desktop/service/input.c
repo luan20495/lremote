@@ -12,12 +12,13 @@
  * there. This part is off until the person at the machine turns it on and answers Windows' own prompt.
  *
  * The service runs as LocalSystem and does one thing: it keeps two small programs running in the desktop session of the
- * person who turned it on. check.c listens to the app and lets in only the devices on the list; it has that person's
- * token without the administrator group, at the integrity level "high", out of reach of ordinary programs. press.c
- * presses the keys as LocalSystem and listens to nobody but check.c. None of the three uses the network.
+ * person who turned it on. check.c listens to the app and lets in only the devices on the list; it runs as LocalService,
+ * which can do little, out of reach of ordinary programs. press.c presses the keys as LocalSystem and listens to nobody
+ * but check.c. None of the three uses the network.
  *
  *   %ProgramFiles%\LRemote Input\LRemoteInput.exe   a copy of this file
  *   %ProgramFiles%\LRemote Input\devices.txt        who turned it on, this machine's key, and the devices allowed in
+ *   %ProgramFiles%\LRemote Input\session-1.txt      the public key by which the app knows the gatekeeper of that session
  */
 #include "input.h"
 #include <sddl.h>
@@ -198,17 +199,23 @@ static BOOL belongs_to(HANDLE token, const char *owner) {
   return same;
 }
 
-/* The person's own token at a higher integrity level. Their administrator group stays out of it. */
-static HANDLE raised(HANDLE token) {
+static BOOL at_level(HANDLE token, const WCHAR *level) {
   TOKEN_MANDATORY_LABEL label = { { NULL, SE_GROUP_INTEGRITY } };
-  HANDLE own = NULL;
-  BOOL ok = DuplicateTokenEx(token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &own) &&
-            ConvertStringSidToSidW(L"S-1-16-12288", &label.Label.Sid) &&
-            SetTokenInformation(own, TokenIntegrityLevel, &label, sizeof label + GetLengthSid(label.Label.Sid));
-  if (!ok) note(L"input: raising the token failed", GetLastError());
+  BOOL ok = ConvertStringSidToSidW(level, &label.Label.Sid) && SetTokenInformation(token, TokenIntegrityLevel, &label, sizeof label + GetLengthSid(label.Label.Sid));
   if (label.Label.Sid) LocalFree(label.Label.Sid);
-  if (!ok && own) { CloseHandle(own); own = NULL; }
-  return own;
+  return ok;
+}
+
+/* LocalService, an account of Windows itself that can do little, in the session of the person, without its privileges. */
+static HANDLE small_token(DWORD session) {
+  HANDLE whole = NULL, less = NULL;
+  BOOL ok = LogonUserW(L"LocalService", L"NT AUTHORITY", NULL, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, &whole) &&
+            CreateRestrictedToken(whole, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &less) &&
+            SetTokenInformation(less, TokenSessionId, &session, sizeof session) && at_level(less, L"S-1-16-12288");
+  if (!ok) note(L"input: preparing the gatekeeper's token failed", GetLastError());
+  if (whole) CloseHandle(whole);
+  if (!ok && less) { CloseHandle(less); less = NULL; }
+  return less;
 }
 
 /* This service's own rights, LocalSystem, in the session of the person, without the privileges. */
@@ -224,7 +231,7 @@ static HANDLE own_token(DWORD session) {
 }
 
 /* Starts this file again in another role. The three handles go to the new process and to nobody else. */
-static HANDLE start_role(HANDLE token, HANDLE job, const WCHAR *role, HANDLE in, HANDLE out, HANDLE error) {
+static HANDLE start_role(HANDLE token, HANDLE job, const WCHAR *role, WCHAR *desktop, HANDLE in, HANDLE out, HANDLE error) {
   WCHAR line[PATHS + 32], windows[PATHS], environment[PATHS * 4];
   SECURITY_ATTRIBUTES closed = { sizeof closed, NULL, FALSE };
   STARTUPINFOW si = { sizeof si };
@@ -242,7 +249,7 @@ static HANDLE start_role(HANDLE token, HANDLE job, const WCHAR *role, HANDLE in,
   n += swprintf(environment + n, PATHS * 4 - n, L"SystemRoot=%ls", windows) + 1;
   environment[n] = 0;
   swprintf(line, PATHS + 32, L"\"%ls\" %ls", exe, role);
-  si.lpDesktop = L"winsta0\\default";
+  si.lpDesktop = desktop;
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdInput = in; si.hStdOutput = out; si.hStdError = error;
   for (k = 0; k < 3; k++) if (given[k]) SetHandleInformation(given[k], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
@@ -269,27 +276,54 @@ static void ended(HANDLE p, const WCHAR *what, ULONGLONG since) {
   else if (GetTickCount64() - since < 10000 && GetExitCodeProcess(p, &code) && code && notes-- > 0) note(what, code);
   CloseHandle(p);
 }
+/* Where the app looks for the gatekeeper's key. Only administrators can write there. */
+static void session_file(WCHAR path[PATHS], DWORD session) {
+  WCHAR name[32];
+  swprintf(name, 32, L"session-%lu.txt", session);
+  join(path, folder, name);
+}
+
 static void end_helper(struct helper *h) {
+  WCHAR path[PATHS];
   if (h->input) CloseHandle(h->input);
   ended(h->process, L"input: the gatekeeper ended at once", h->since);
   ended(h->hands, L"input: the hands ended at once", h->since);
+  session_file(path, h->session);
+  DeleteFileW(path);
   memset(h, 0, sizeof *h);
 }
 
-static void start_helper(struct helper *h, DWORD session, HANDLE token, HANDLE job) {
-  HANDLE own = raised(token), mine = own_token(session), pipes[6] = { NULL };
+static BOOL introduce(DWORD session, HANDLE to) {
+  WCHAR path[PATHS];
+  BYTE private_half[PRIVATE];
+  char public_half[KEY + 1];
+  DWORD n = 0, m = 0;
+  HANDLE f;
+  if (!new_identity(private_half, public_half)) return FALSE;
+  session_file(path, session);
+  f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+  if (f != INVALID_HANDLE_VALUE) { WriteFile(f, public_half, KEY, &n, NULL); CloseHandle(f); }
+  WriteFile(to, private_half, PRIVATE, &m, NULL);
+  SecureZeroMemory(private_half, sizeof private_half);
+  return n == KEY && m == PRIVATE;
+}
+
+static void start_helper(struct helper *h, DWORD session, HANDLE job) {
+  HANDLE small = small_token(session), mine = own_token(session), pipes[6] = { NULL };
   int k;
   h->session = session;
   h->since = GetTickCount64();
   /* The service holds one end, so that it can say stop; then the way there and the way back between the two. */
-  if (own && mine && CreatePipe(&pipes[0], &pipes[1], NULL, 0) && CreatePipe(&pipes[2], &pipes[3], NULL, 65536) && CreatePipe(&pipes[4], &pipes[5], NULL, 1 << 20)) {
-    h->hands = start_role(mine, job, L"input-press", pipes[2], pipes[5], NULL);
-    if (h->hands) h->process = start_role(own, job, L"input-check", pipes[0], pipes[3], pipes[4]);
+  if (small && mine && CreatePipe(&pipes[0], &pipes[1], NULL, 0) && CreatePipe(&pipes[2], &pipes[3], NULL, 65536) && CreatePipe(&pipes[4], &pipes[5], NULL, 1 << 20) &&
+      introduce(session, pipes[1])) {
+    h->hands = start_role(mine, job, L"input-press", L"winsta0\\default", pipes[2], pipes[5], NULL);
+    /* It shows and sees nothing, so it gets an empty desktop. The person's is closed to LocalService. */
+    if (h->hands) h->process = start_role(small, job, L"input-check", L"", pipes[0], pipes[3], pipes[4]);
     h->input = pipes[1];
     pipes[1] = NULL;
   }
   for (k = 0; k < 6; k++) if (pipes[k]) CloseHandle(pipes[k]);
-  if (own) CloseHandle(own);
+  if (small) CloseHandle(small);
   if (mine) CloseHandle(mine);
   if (!h->process) end_helper(h);
 }
@@ -312,7 +346,7 @@ static void look_after(struct helper *h, HANDLE job) {
       if (GetLastError() != ERROR_NO_TOKEN && notes-- > 0) note(L"input: no token for the session", GetLastError());
       continue;
     }
-    if (belongs_to(token, a.owner)) start_helper(&h[spare], all[k].SessionId, token, job);
+    if (belongs_to(token, a.owner)) start_helper(&h[spare], all[k].SessionId, job);
     CloseHandle(token);
   }
   free_sessions(all);

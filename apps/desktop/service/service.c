@@ -90,13 +90,8 @@ static BOOL service_sid(WCHAR *out, size_t size) {
   WCHAR upper[] = NAME;
   BYTE hash[20];
   DWORD *p = (DWORD *)hash;
-  BCRYPT_ALG_HANDLE sha = NULL;
-  BOOL ok;
   CharUpperW(upper);
-  ok = BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA1_ALGORITHM, NULL, 0) >= 0 &&
-       BCryptHash(sha, NULL, 0, (BYTE *)upper, (ULONG)(wcslen(upper) * sizeof(WCHAR)), hash, sizeof hash) >= 0;
-  if (sha) BCryptCloseAlgorithmProvider(sha, 0);
-  return ok && swprintf(out, size, L"S-1-5-80-%lu-%lu-%lu-%lu-%lu", p[0], p[1], p[2], p[3], p[4]) > 0;
+  return sha1(upper, (ULONG)(wcslen(upper) * sizeof(WCHAR)), hash) && swprintf(out, size, L"S-1-5-80-%lu-%lu-%lu-%lu-%lu", p[0], p[1], p[2], p[3], p[4]) > 0;
 }
 
 /* Lets one more person in, down to the last file. */

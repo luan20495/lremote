@@ -5,19 +5,38 @@
  */
 import type { Grant } from '@lremote/core';
 import koffi from 'koffi';
+import { createPublicKey, verify } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import { join } from 'node:path';
+import { ADMIN_FOLDER } from './admin-folder.js';
 import type { Rect } from './input/index.js';
 
 /** Tests on other systems put a stand-in here. */
-const standIn = process.env['LREMOTE_GUARD_PIPE'];
+const standIn = process.platform === 'win32' ? undefined : process.env['LREMOTE_GUARD_PIPE'];
 
-function pipeName(): string | null {
-  if (standIn) return standIn;
+/** The pipe, and the file with the key of the one who should be behind it, which only administrators can write. */
+function place(): { pipe: string; identity: string } | null {
+  if (standIn) return { pipe: standIn, identity: `${standIn}.txt` };
   if (process.platform !== 'win32') return null;
   const ask = koffi.load('kernel32.dll').func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
   const session = [0];
-  return ask(process.pid, session) ? `\\\\.\\pipe\\LRemoteInput.${session[0]}` : null;
+  return ask(process.pid, session) ? { pipe: `\\\\.\\pipe\\LRemoteInput.${session[0]}`, identity: join(ADMIN_FOLDER, `session-${session[0]}.txt`) } : null;
 }
+
+/** Any program on this machine could open a pipe with that name first. */
+function isGatekeeper(identity: string, key: string, sig: string): boolean {
+  try {
+    const raw = Buffer.from(readFileSync(identity, 'latin1'), 'base64url');
+    const [x, y] = [raw.subarray(1, 33), raw.subarray(33)].map((b) => b.toString('base64url')) as [string, string];
+    const from = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x, y }, format: 'jwk' });
+    return verify('sha256', Buffer.from(`lremote-gatekeeper-v1\n${key}`), { key: from, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+/** Characters of a public key in base64url. */
+const KEY_LENGTH = 87;
 
 const GRANT = 1, RECT = 2, EVENT = 3, WANT = 4, NAME = 5;
 const HELLO = 1, DECISION = 2, SECURE = 3, PICTURE = 4, PIXELS = 5, STOP = 6;
@@ -42,13 +61,16 @@ export class GuardPipe {
 
   /** `viewer`: the name for the sign on the secure desktop. */
   constructor(private rect: Rect | null, private readonly viewer: string, private readonly on: (m: FromGuard) => void) {
-    const name = pipeName();
-    if (name) this.open(name);
+    const at = place();
+    if (at) this.open(at);
   }
 
-  private open(name: string): void {
+  private open(at: { pipe: string; identity: string }): void {
     if (this.closed) return;
-    const s = (this.socket = connect(name));
+    const again = () => (this.timer = setTimeout(() => this.open(at), AGAIN_MS));
+    // Not turned on, or being replaced.
+    if (!existsSync(at.identity)) return void again();
+    const s = (this.socket = connect(at.pipe));
     let rest: Buffer = Buffer.alloc(0);
     let [on, secure] = [false, false];
     let picture: Picture | null = null;
@@ -59,14 +81,19 @@ export class GuardPipe {
       while (rest.length >= 2 && rest.length >= 2 + rest.readUInt16LE(0)) {
         const body = rest.subarray(2, 2 + rest.readUInt16LE(0));
         rest = rest.subarray(2 + body.length);
-        if (body[0] === HELLO) {
+        if (!this.ready) {
+          const key = body.toString('latin1', 1, 1 + KEY_LENGTH);
+          if (body[0] !== HELLO || !isGatekeeper(at.identity, key, body.toString('latin1', 1 + KEY_LENGTH))) {
+            console.warn('guard: this is not our helper');
+            return void s.destroy();
+          }
           this.ready = true;
           this.send(NAME, Buffer.from(this.viewer.slice(0, 80), 'utf16le'));
           if (this.rect) this.setRect(this.rect);
-          this.on({ key: body.toString('latin1', 1) });
+          this.on({ key });
         } else if (body[0] === DECISION) this.on({ on: (on = body[1] === 1) });
         else if (body[0] === SECURE) {
-          this.on({ secure: (secure = body[1] === 1) });
+          if (secure !== (body[1] === 1)) this.on({ secure: (secure = !secure) });
           if (secure) this.want();
         } else if (body[0] === PICTURE) {
           const [width, height, top, rows] = [1, 5, 9, 13].map((at) => body.readUInt32LE(at)) as [number, number, number, number];
@@ -87,7 +114,7 @@ export class GuardPipe {
       if (this.closed) return;
       if (secure) this.on({ secure: (secure = false) });
       if (on) this.on({ on: (on = false) });
-      this.timer = setTimeout(() => this.open(name), AGAIN_MS);
+      again();
     });
   }
 

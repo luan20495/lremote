@@ -89,17 +89,22 @@ const bridge: HostBridge = {
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
   guard: {
-    listen: (fn) => native.onGuard((m) => {
-      if ('picture' in m) {
-        if (secure) secureScreen.add(m.picture);
-        return native.guard({ want: true });
-      }
-      if ('secure' in m) {
-        secure = m.secure;
-        secureScreen.clear();
-      }
-      fn?.(m);
-    }),
+    listen(fn) {
+      // A session starts and ends on the ordinary desktop until the helper says otherwise, and leaves no picture behind.
+      secure = false;
+      secureScreen.clear();
+      native.onGuard((m) => {
+        if ('picture' in m) {
+          if (secure) secureScreen.add(m.picture);
+          return native.guard({ want: true });
+        }
+        if ('secure' in m) {
+          secure = m.secure;
+          secureScreen.clear();
+        }
+        fn?.(m);
+      });
+    },
     grant: (deviceKey, grant) => native.guard({ grant, deviceKey }),
     pass: (event) => native.guard({ event }),
   },

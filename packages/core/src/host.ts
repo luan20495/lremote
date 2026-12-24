@@ -267,7 +267,11 @@ class HostSession {
     } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
       // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
-      this.restartTimer ??= setInterval(() => void this.restart(), 5000);
+      this.restartTimer ??= setInterval(() => {
+        // A key that was held when the route died must not stay down for the person at this machine. This lets go of all.
+        void this.agent.bridge.setDisplay(this.displayId);
+        void this.restart();
+      }, 5000);
       void this.restart();
     }
   }

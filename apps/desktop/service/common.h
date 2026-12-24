@@ -29,6 +29,9 @@ BOOL elevated(void);
 BOOL my_sid(WCHAR *out, size_t size);
 int as_administrator(int argc, WCHAR **argv);
 
+/* check.c, which has the ciphers of Windows */
+BOOL sha1(const void *data, ULONG size, BYTE out[20]);
+
 /* input.c */
 int input_command(const WCHAR *owner, int argc, WCHAR **argv);
 void input_paths(const WCHAR *program_files);
