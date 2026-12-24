@@ -516,15 +516,16 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
   await step('secure desktop: B answers an administrator prompt', async () => {
     await setting('ConsentPromptBehaviorAdmin', 2);
     const proof = 'C:\\Users\\Public\\lremote-uac.txt';
-    // A task with the limited rights that people's programs have. It waits until its window is in front: a program in the
-    // background only gets a flashing button instead of the prompt.
+    // The runner's own account never gets a prompt, so ask as another administrator, whose programs start with ordinary
+    // rights like anybody's. The program waits until its window is in front: in the background it only gets a flashing
+    // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    const run = `conhost.exe powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}`;
-    const made = await asAdministrator('schtasks', '/create', '/tn', 'lremote-uac', '/tr', run, '/sc', 'once', '/st', '00:00', '/rl', 'LIMITED', '/it', '/f');
+    assert.equal((await asAdministrator('net', 'user', 'lremote-test', password, '/add')).code, 0);
+    await asAdministrator('net', 'localgroup', 'Administrators', 'lremote-test', '/add');
+    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$c = New-Object PSCredential('lremote-test', (ConvertTo-SecureString '${password}' -AsPlainText -Force)); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
     assert.equal(made.code, 0, made.out);
-    await asAdministrator('schtasks', '/run', '/tn', 'lremote-uac');
-    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 20_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${(await asAdministrator('schtasks', '/query', '/tn', 'lremote-uac', '/v', '/fo', 'list')).out.split(/\r?\n/).filter((l) => /Result|Status|Run As|Task To|Mode/.test(l)).join('; ')}`); });
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 20_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${made.out}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);

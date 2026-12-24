@@ -436,6 +436,7 @@ try {
     await until('the ordinary desktop on B', async () => (await seen(700)) !== 'blue', 5000);
     await stop();
     await until('back to the ordinary way', () => remote.evaluate(() => !session.reachesAdministrator), 5000);
+    assert.equal(await until('full size again', () => remote.evaluate(() => { const v = document.querySelector('video'); return v.videoHeight > 700 && v.videoHeight; }), 5000), 800);
     await remote.mouse.click(...(await at(800, 60)));
     await until('clicks', () => clicks() === before + 4, 3000);
   });

@@ -38,9 +38,6 @@ export class SecureScreen {
     if (!this.whole) await Promise.race([new Promise<void>((ok) => this.waiting.push(ok)), new Promise((ok) => setTimeout(ok, 2000))]);
     this.whole ??= { width: 1280, height: 720, data: new Uint8Array(1280 * 720 * 4) };
     const g = new Generator({ kind: 'video' });
-    const { width, height } = this.whole;
-    // A generated track does not know its size, and the picture is scaled by it.
-    g.getSettings = () => ({ width, height });
     this.tracks.set(g, g.writable.getWriter());
     this.show(g);
     // Whoever reads the track starts a moment later and misses the first one, and a lock screen may not change for a while.

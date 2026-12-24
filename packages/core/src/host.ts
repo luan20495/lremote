@@ -125,6 +125,8 @@ class HostSession {
   private viewerHz: number | undefined;
   private hostHz: number | undefined;
   private captureFps = 0;
+  /** Of the last picture. A capture that has just started may still report the largest size it was allowed. */
+  private height = 0;
   private sentShapes = new Set<string>();
   private pendingIce: RTCIceCandidateInit[] = [];
   private failTimer?: ReturnType<typeof setTimeout>;
@@ -231,7 +233,7 @@ class HostSession {
     pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
     const track = this.stream.getVideoTracks()[0]!;
     this.watch(track);
-    this.feed = steady(track, () => this.onPicture());
+    this.feed = steady(track, (height) => this.onPicture(height));
     const tr = pc.addTransceiver(this.feed.track, { direction: 'sendonly', streams: [this.stream] });
     this.sender = tr.sender;
     preferCodec(tr);
@@ -362,7 +364,7 @@ class HostSession {
       const track = next.getVideoTracks()[0]!;
       this.watch(track);
       await before?.();
-      const feed = steady(track, () => this.onPicture());
+      const feed = steady(track, (height) => this.onPicture(height));
       await this.sender!.replaceTrack(feed.track);
       this.feed?.stop();
       this.feed = feed;
@@ -435,8 +437,10 @@ class HostSession {
     this.control.send(JSON.stringify({ t: 'clip', text } satisfies HostControl));
   }
 
-  private onPicture(): void {
-    if (this.rest.picture(performance.now())) void this.applyQuality();
+  private onPicture(height: number): void {
+    const resized = height !== this.height;
+    this.height = height;
+    if (this.rest.picture(performance.now()) || resized) void this.applyQuality();
   }
   setRelayLeft(bytes: number): void {
     this.relay.left = bytes;
@@ -468,16 +472,14 @@ class HostSession {
   private async applyQuality(): Promise<void> {
     const q = this.plan;
     const track = this.sender?.track;
-    const source = this.stream?.getVideoTracks()[0];
-    if (!this.sender || !track || !source) return;
+    if (!this.sender || !track) return;
     track.contentHint = q.hint;
-    const height = source.getSettings().height ?? 1080;
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
     p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : q.bitrate;
     p.encodings[0]!.maxFramerate = q.fps;
-    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, height / q.maxHeight);
+    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
   }
 

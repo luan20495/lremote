@@ -40,8 +40,8 @@ async function copyOf(frame: VideoFrame, spare: Uint8Array<ArrayBuffer> | null):
   return { data, init: { format: frame.format!, codedWidth: width, codedHeight: height, layout, colorSpace: frame.colorSpace } };
 }
 
-/** `onPicture` hears about every new picture, not about repeats. */
-export function steady(source: MediaStreamTrack, onPicture: () => void = () => undefined, fps = STEADY_FPS): Steady {
+/** `onPicture` hears about every new picture and its height, not about repeats. */
+export function steady(source: MediaStreamTrack, onPicture: (height: number) => void = () => undefined, fps = STEADY_FPS): Steady {
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = api();
   // Only Chromium has these, and only Chromium captures for us.
   if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, stop: () => undefined };
@@ -86,7 +86,7 @@ export function steady(source: MediaStreamTrack, onPicture: () => void = () => u
       const { done, value: frame } = await reader.read();
       if (done || stopped) return frame?.close();
       pictures++;
-      onPicture();
+      onPicture(frame.visibleRect?.height ?? frame.codedHeight);
       last?.close();
       last = frame.clone();
       copy = null;
