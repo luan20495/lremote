@@ -530,13 +530,13 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
     const size = user32.func('int __stdcall GetSystemMetrics(int i)');
     await click((r.left + 200) / size(0), (r.top + 12) / size(1));
-    await until('the prompt', async () => !ordinary(), 20_000).catch(async (e) => { await picture('uac-none'); throw new Error(`${e.message} ${existsSync(`${proof}.before`) ? readFileSync(`${proof}.before`, 'utf8').match(/S-1-16-\d+/) : 'the task did not run'}`); });
+    await until('the prompt', async () => !ordinary(), 20_000).catch(async (e) => { await picture('uac-none'); const label = (f) => (existsSync(f) ? readFileSync(f, 'utf8').replaceAll('\0', '').match(/S-1-16-\d+/)?.[0] : 'no file'); throw new Error(`${e.message} before: ${label(`${proof}.before`)}, after: ${label(proof)}, ${(await asAdministrator('reg', 'query', HKLM, '/v', 'ConsentPromptBehaviorAdmin')).out.trim().split(/\s+/).pop()}`); });
     await until('B sees the sign', signShown, 10_000).catch(async (e) => { await picture('uac-nosign'); throw e; });
     await sleep(1500);
     await picture('uac');
     await remote.evaluate(() => session.combo('AltLeft', 'KeyY'));
     await until('answered', async () => ordinary(), 8000);
-    await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8')), 10_000);
+    await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8').replaceAll('\0', '')), 10_000);
     await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
     await arrives();
     await setting('ConsentPromptBehaviorAdmin', 0);

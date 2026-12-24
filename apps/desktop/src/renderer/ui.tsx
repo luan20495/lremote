@@ -482,10 +482,10 @@ function AdminWindows({ s: { admin, controlledBy }, me }: { s: Status; me: Me })
   const all = { host, devices: mine.map(({ name, publicKey }) => ({ name, publicKey })) };
   return (
     <div className="service">
-      <p><b>Điều khiển cả cửa sổ quản trị</b>: {admin.busy ? 'đang đổi…' : admin.on ? 'đang bật' : 'đang tắt'}</p>
+      <p><b>Điều khiển cả cửa sổ quản trị và màn hình khoá</b>: {admin.busy ? 'đang đổi…' : admin.on ? 'đang bật' : 'đang tắt'}</p>
       <p className="muted small">{admin.on
-        ? `Dùng được: ${mine.filter(isIn).map((d) => d.name).join(', ') || 'chưa có thiết bị nào'}. Hộp hỏi quyền của Windows và màn hình khoá vẫn phải bấm tại PC.`
-        : 'Khi tắt, Windows chặn chuột và phím từ xa mỗi khi có cửa sổ quản trị ở trước, như PowerShell quản trị hay Task Manager.'}</p>
+        ? `Dùng được: ${mine.filter(isIn).map((d) => d.name).join(', ') || 'chưa có thiết bị nào'}. Kể cả với hộp hỏi quyền quản trị của Windows.`
+        : 'Khi tắt, Windows chặn chuột và phím từ xa mỗi khi có cửa sổ quản trị ở trước, và thiết bị điều khiển không thấy hộp hỏi quyền hay màn hình khoá.'}</p>
       {admin.on && missing.length > 0 && <p className="caution">Chưa có trong danh sách: {missing.map((d) => d.name).join(', ')}. Bấm Cập nhật để thêm.</p>}
       {stale && !missing.length && <p className="caution">Danh sách hoặc phiên bản đã cũ. Bấm Cập nhật.</p>}
       <div className="row wrap">
