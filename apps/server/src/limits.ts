@@ -9,6 +9,7 @@ export class RateLimiter {
   private readonly hits = new Map<string, { count: number; reset: number }>();
 
   hit(key: string, max: number, windowMs: number): void {
+    if (max < 1) throw fail(429, 'rate_limited', 'Thử quá nhiều lần. Đợi vài phút rồi thử lại.');
     const now = Date.now();
     if (this.hits.size > 50_000) for (const [k, v] of this.hits) if (v.reset < now) this.hits.delete(k);
     const cur = this.hits.get(key);

@@ -30,7 +30,7 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
   process.env.DISPLAY = `:${display}`;
   await new Promise((r) => setTimeout(r, 800));
 }
-const server = await start({ ...loadConfig({ PORT: '0', TUNNEL_PORT: '0' }), tunnelPort: 0, dataDir: ':memory:', ipLimitScale: 100 });
+const server = await start({ ...loadConfig({ PORT: '0', TUNNEL_PORT: '0' }), tunnelPort: 0, strangerTries: 0, dataDir: ':memory:', ipLimitScale: 100 });
 /** The same server as seen through a tunnel, from the internet. */
 const outside = `http://127.0.0.1:${server.tunnelPort}`;
 const apps = [];
@@ -139,7 +139,7 @@ try {
     await page.getByText('Chỉ dùng https').waitFor({ timeout: 5000 });
     await page.getByLabel('Máy chủ').fill(outside);
     await press('Đăng nhập');
-    await page.getByText('đang khoá thiết bị mới từ internet').waitFor({ timeout: 5000 });
+    await page.getByText('tạm không nhận thiết bị mới từ ngoài').waitFor({ timeout: 5000 });
     await shot('01c-pairing-closed');
     await page.getByLabel('Máy chủ').fill(server.url);
   });
@@ -412,7 +412,7 @@ try {
     await until('approved', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));
     await page.getByText('Laptop mới').waitFor({ timeout: 4000 });
   });
-  await step('lets in one new device from the internet, then hides behind its approval card', async () => {
+  await step('after too many wrong passwords from the internet, lets in one new device from there, then hides behind its approval card', async () => {
     const login = () => sim.evaluate(async (serverUrl) => {
       const C = window.sim.client.constructor;
       const mem = { v: null, load: async () => mem.v, save: async (x) => void (mem.v = x), clear: async () => void (mem.v = null) };

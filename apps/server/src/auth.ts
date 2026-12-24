@@ -24,8 +24,6 @@ export interface Principal {
   accountId: string;
   device: DeviceRow;
 }
-/** New devices from the internet may try passwords, but one account takes this many tries a day from all of them together. */
-const STRANGER_TRIES = 100;
 const MAX_PENDING = 10;
 const ALLOW_PENDING = 'allowPending';
 /** Lets a device that is not approved yet call this. By default every API requires an approved device. */
@@ -136,9 +134,9 @@ export class AuthService {
     const stranger = tries.startsWith('login-out:');
     if (stranger && !open) {
       try {
-        this.limiter.hit(`login-out:${mail}`, STRANGER_TRIES, 86_400_000);
+        this.limiter.hit(`login-out:${mail}`, this.config.strangerTries, 86_400_000);
       } catch {
-        throw fail(403, 'pairing_closed', 'Có quá nhiều lần thử mật khẩu từ internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào trong 10 phút", rồi thử lại.');
+        throw fail(403, 'pairing_closed', 'Có quá nhiều lần thử mật khẩu từ internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.');
       }
     }
     const ok = await verifyHash(acc?.['password_hash'] ?? (await this.dummy), password);

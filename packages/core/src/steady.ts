@@ -21,6 +21,9 @@ const api = () => globalThis as unknown as {
 export interface Steady {
   /** Send this one. `source` still decides when the capture ends. */
   track: MediaStreamTrack;
+  /** New pictures so far, and all that were handed on, repeats included. */
+  readonly pictures: number;
+  readonly sent: number;
   stop(): void;
 }
 
@@ -28,7 +31,7 @@ export interface Steady {
 export function steady(source: MediaStreamTrack, onPicture: () => void = () => undefined, fps = STEADY_FPS): Steady {
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = api();
   // Only Chromium has these, and only Chromium captures for us.
-  if (!Processor || !Generator) return { track: source, stop: () => undefined };
+  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, stop: () => undefined };
   const reader = new Processor({ track: source, maxBufferSize: 1 }).readable.getReader();
   const out = new Generator({ kind: 'video' });
   const writer = out.writable.getWriter();
@@ -36,6 +39,7 @@ export function steady(source: MediaStreamTrack, onPicture: () => void = () => u
   let at = 0;
   let stamp = -Infinity;
   let stopped = false;
+  let [pictures, sent] = [0, 0];
   let repeat: ReturnType<typeof setTimeout> | undefined;
   const send = (frame: VideoFrame, now: number, wait: number) => {
     clearTimeout(repeat);
@@ -44,6 +48,7 @@ export function steady(source: MediaStreamTrack, onPicture: () => void = () => u
     stamp = frame.timestamp;
     // Nobody takes the pictures right now: drop this one instead of building up a delay.
     if ((writer.desiredSize ?? 0) <= 0) return frame.close();
+    sent++;
     writer.write(frame).catch(() => frame.close());
   };
   const again = () => {
@@ -54,6 +59,7 @@ export function steady(source: MediaStreamTrack, onPicture: () => void = () => u
     for (;;) {
       const { done, value: frame } = await reader.read();
       if (done || stopped) return frame?.close();
+      pictures++;
       onPicture();
       last?.close();
       last = frame.clone();
@@ -67,6 +73,8 @@ export function steady(source: MediaStreamTrack, onPicture: () => void = () => u
   })().catch(() => undefined);
   return {
     track: out,
+    get pictures() { return pictures; },
+    get sent() { return sent; },
     stop() {
       if (stopped) return;
       stopped = true;

@@ -478,7 +478,8 @@ try {
     await until('drag', async () => { const v = await sim.state(); return v.buttons.includes(0) && Math.abs(v.cursor.x - 0.8) < 0.01; });
     await page.mouse.up();
     await page.mouse.wheel(0, 240);
-    await until('scroll', async () => (await sim.state()).scroll === 240);
+    // One step of a wheel, which counts the same however many pixels this browser makes of it.
+    await until('scroll', async () => (await sim.state()).scroll === 100);
   });
 
   await step('keyboard: typing, combinations, nothing swallowed by the browser', async () => {
@@ -776,8 +777,8 @@ try {
     await s2.close();
   });
 
-  await step('new device from the internet: refused until an approved device lets one in', async () => {
-    const home = await serve({ tunnelPort: 0 });
+  await step('new device from the internet after too many wrong passwords: refused until an approved device lets one in', async () => {
+    const home = await serve({ tunnelPort: 0, strangerTries: 0 });
     const outside = `http://localhost:${home.tunnelPort}`;
     await page.goto(home.url);
     await button('Chưa có tài khoản? Tạo mới').click();
@@ -788,7 +789,7 @@ try {
 
     await page.goto(outside);
     await signIn('Away browser');
-    await see('Máy chủ đang khoá thiết bị mới từ internet.', { exact: false });
+    await see('máy chủ tạm không nhận thiết bị mới từ ngoài', { exact: false });
     await shot('13-pairing-closed');
 
     const openDoor = async () => {
@@ -815,7 +816,7 @@ try {
     // One opening admits one device only.
     await page.goto(outside);
     await signIn('Away browser');
-    await see('Máy chủ đang khoá thiết bị mới từ internet.', { exact: false });
+    await see('máy chủ tạm không nhận thiết bị mới từ ngoài', { exact: false });
     await page.goto(home.url);
     await openDoor();
     await page.goto(outside);

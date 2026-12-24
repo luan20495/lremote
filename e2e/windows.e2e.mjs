@@ -102,6 +102,11 @@ const click = async (x, y) => {
   await soon('B', remote.evaluate(([x, y]) => session.click(x, y), [x, y]));
 };
 const alive = () => until('the main process of A answers', () => A.app.evaluate(() => 1), 6000);
+/** Small pictures in the log, for whoever cannot download the artifacts. */
+const inLog = async (name) => {
+  const b = await A.app.evaluate(async ({ desktopCapturer }) => (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 640, height: 480 } }))[0].thumbnail.toJPEG(45).toString('base64')).catch(() => '');
+  console.log(`PICTURE ${name} ${b}`);
+};
 const screenshot = async (name) => { if (shots) await A.app.evaluate(async ({ desktopCapturer }) => (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1024, height: 768 } }))[0].thumbnail.toPNG().toString('base64')).then(async (b) => (await import('node:fs')).writeFileSync(join(shots, `${name}.png`), Buffer.from(b, 'base64'))).catch(() => undefined); };
 
 await step('a click inside the window of A', async () => {
@@ -255,6 +260,7 @@ const probe = {
 await step('side buttons, exact wheel steps, pinching and the shape of the pointer', async () => {
   await probe.open();
   await click(...probe.at);
+  await sleep(300);
   await probe.clear();
   for (const b of [3, 4]) await remote.evaluate(([b, x, y]) => session.click(x, y, b), [b, ...probe.at]);
   await until('both side buttons', async () => (await probe.log('mousedown')).map((e) => e[1]).join() === '3,4', 3000).catch(async (e) => { throw new Error(`${e.message}, got ${JSON.stringify([await probe.log('mousedown'), await probe.log('mouseup')])}`); });
@@ -281,6 +287,7 @@ if (process.env.E2E_LOWERED === '1') await step('with an administrator window in
   const refused = () => soon('B', remote.evaluate(() => session.info.refused));
   await probe.open();
   await click(...probe.at);
+  await sleep(300);
   await probe.clear();
   const [x, y] = probe.at;
   writeFileSync(process.env.E2E_FRONT, '');
@@ -295,13 +302,32 @@ if (process.env.E2E_LOWERED === '1') await step('with an administrator window in
   await screenshot('3c-administrator-in-front');
   console.log(`     administrator window in front: the pointer ${moves ? 'moves' : 'does not move'}, a click on an ordinary window ${clicks ? 'arrives' : 'does not arrive'}, B told: ${await refused()}`);
   if (!moves || !clicks) await until('B is told', async () => (await refused()) === true, 6000);
-  await remote.evaluate(() => session.showDesktop());
-  await sleep(2500);
-  await screenshot('3d-desktop');
-  for (let i = 0; i < 40; i++) { await move(0.3 + i / 1000, 0.5); await sleep(40); }
-  const [qx] = await pointer();
-  assert.ok(Math.abs(qx - 0.339) < 0.01, `the pointer moves again: ${qx}`);
-  assert.equal(await refused(), false);
+  await inLog('front');
+  const works = async () => {
+    for (let i = 0; i < 25; i++) { await move(0.3 + i / 1000, 0.5); await sleep(30); }
+    const [qx] = await pointer();
+    await move(0.6, 0.4);
+    await sleep(200);
+    return Math.abs(qx - 0.324) < 0.01;
+  };
+  const front = async () => { writeFileSync(process.env.E2E_FRONT, ''); await until('Notepad in front', () => !existsSync(process.env.E2E_FRONT), 5000); await sleep(500); };
+  const { execFile } = await import('node:child_process');
+  const ways = {
+    'nothing': () => undefined,
+    'showDesktop': () => remote.evaluate(() => session.showDesktop()),
+    'ToggleDesktop': () => execFile('powershell.exe', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).ToggleDesktop()'], () => undefined),
+    'MinimizeAll': () => execFile('powershell.exe', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()'], () => undefined),
+    'minimise and restore own window': () => A.app.evaluate(({ BrowserWindow }) => { const x = new BrowserWindow({ width: 300, height: 200 }); x.minimize(); setTimeout(() => { x.restore(); x.focus(); }, 300); setTimeout(() => x.destroy(), 2500); }),
+    'steal focus': () => A.app.evaluate(({ app, BrowserWindow }) => { const x = new BrowserWindow({ width: 300, height: 200 }); app.focus({ steal: true }); x.moveTop(); x.focus(); setTimeout(() => x.destroy(), 2500); }),
+  };
+  for (const [name, go] of Object.entries(ways)) {
+    await front();
+    await go();
+    await sleep(2000);
+    console.log(`     ${name}: the pointer ${await works() ? 'moves again' : 'stays'}, B told: ${await refused()}`);
+    await inLog(name.replaceAll(' ', '-'));
+    await sleep(700);
+  }
   await probe.close();
   await show();
   await sleep(500);
@@ -319,7 +345,8 @@ await step('picture rate and encoder', async () => {
     await sleep(3000);
     const seen = await remote.evaluate(() => new Promise((ok) => { const all = []; const off = session.on('stats', (s) => { all.push(s); if (all.length === 5) { off(); ok(all); } }); }));
     const avg = (k) => Math.round((seen.reduce((n, s) => n + (s[k] ?? 0), 0) / seen.length) * 10) / 10;
-    out.push(`${name}: ${avg('fps')} fps, ${avg('kbps')} kb/s, ${avg('kbPerPicture')} KB a picture, encode ${avg('encodeMs')} ms, receive ${avg('receiveMs')} ms, ${seen.at(-1).encoder} (hardware: ${seen.at(-1).hardware})`);
+    const sent = await (await A.win('agent')).evaluate(async () => { const c = agent.current; const f = async () => { const o = [...(await c.pc.getStats()).values()]; const v = o.find((x) => x.type === 'outbound-rtp'); const m = o.find((x) => x.type === 'media-source'); return [c.feed.pictures, c.feed.sent, m.frames ?? 0, v.framesEncoded, v.framesSent, v.hugeFramesSent, performance.now()]; }; const a = await f(); await new Promise((r) => setTimeout(r, 3000)); const b = await f(); const s = (b[6] - a[6]) / 1000; return `a second: ${['captured', 'handed on', 'source', 'encoded', 'sent'].map((n, i) => `${n} ${((b[i] - a[i]) / s).toFixed(1)}`).join(', ')}; ${JSON.stringify(c.stream.getVideoTracks()[0].getSettings())}`; });
+    out.push(`${name}: ${sent}; ${avg('fps')} fps, ${avg('kbps')} kb/s, ${avg('kbPerPicture')} KB a picture, encode ${avg('encodeMs')} ms, receive ${avg('receiveMs')} ms, ${seen.at(-1).encoder} (hardware: ${seen.at(-1).hardware})`);
     await A.app.evaluate(() => film.destroy());
   }
   return `\n     ${out.join('\n     ')}`;

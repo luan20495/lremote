@@ -77,6 +77,8 @@ const bridge: HostBridge = {
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
+// For the tests.
+(window as unknown as { agent: HostAgent }).agent = agent;
 native.onStop(() => agent.stop());
 native.onClip((t) => agent.pushClipboard(t));
 native.onPermissions(() => void agent.refreshInfo());

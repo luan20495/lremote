@@ -29,6 +29,8 @@ export interface Config {
   allowedOrigins: string[];
   /** Wi-Fi to 4G, sleep and wake: how long a side may be out of reach before it counts as gone. Changed only by tests. */
   sessionGraceMs: number;
+  /** Password tries a day that one account takes from unknown devices on the internet, all of them together. Changed only by tests. */
+  strangerTries: number;
   /** Multiplier for per-IP limits. Changed only by tests. */
   ipLimitScale: number;
 }
@@ -73,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.
     allowedOrigins: ['app://lremote', 'app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     sessionGraceMs: 45_000,
+    strangerTries: 100,
     ipLimitScale: 1,
   };
 }

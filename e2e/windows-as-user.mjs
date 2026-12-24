@@ -3,7 +3,7 @@
  * level to medium, and the apps it starts inherit that. Windows opened before keep higher rights, as an administrator
  * terminal would on someone's PC.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,13 @@ const helper = spawn(process.execPath, [import.meta.filename, 'front', flag], { 
 process.on('exit', () => helper.kill());
 process.env.E2E_FRONT = flag;
 
+// On this runner the Windows shell has an administrator's rights too. Give it those of an ordinary person, as on a real PC.
+const sys = process.env.SystemRoot;
+try {
+  execFileSync(`${sys}\\System32\\reg.exe`, ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon', '/v', 'AutoRestartShell', '/t', 'REG_DWORD', '/d', '0', '/f']);
+  execFileSync(`${sys}\\System32\\taskkill.exe`, ['/f', '/im', 'explorer.exe']);
+} catch (e) { console.log('could not stop the shell:', e.message.split('\n')[0]); }
+
 const kernel32 = koffi.load('kernel32.dll');
 const advapi32 = koffi.load('advapi32.dll');
 const LABEL = koffi.struct({ sid: 'void *', attributes: 'uint32' });
@@ -45,4 +52,6 @@ const ok = OpenProcessToken(GetCurrentProcess(), 0x0080 | 0x0008, token) && Conv
   && SetTokenInformation(token[0], 25, { sid: sid[0], attributes: 0x20 }, koffi.sizeof(LABEL) + GetLengthSid(sid[0]));
 console.log(ok ? 'running with ordinary rights' : 'COULD NOT lower rights; the test of a window with higher rights will be skipped');
 process.env.E2E_LOWERED = ok ? '1' : '';
+spawn(`${sys}\\explorer.exe`, { detached: true, stdio: 'ignore' }).unref();
+await new Promise((r) => setTimeout(r, 6000));
 await import('./windows.e2e.mjs');

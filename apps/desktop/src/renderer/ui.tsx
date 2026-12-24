@@ -272,7 +272,7 @@ function AddDevice({ waiting }: { waiting: number }) {
       <p className="muted">Mở {APP_NAME} hoặc trang web trên thiết bị mới rồi đăng nhập. Sau đó so mã và duyệt ở đây, một lần là dùng mãi.</p>
       <details><summary>Thiết bị mới báo máy chủ tạm không nhận?</summary><p className="muted small">Có người thử sai mật khẩu quá nhiều lần từ internet. Bấm nút dưới đây rồi đăng nhập lại trên thiết bị đó.</p>
       {until ? <p role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
-        : <button onClick={() => { setError(''); client.allowNewDevice().then(setUntil, (e) => setError(errorText(e))); }}>Cho thiết bị mới vào trong 10 phút</button>}
+        : <button onClick={() => { setError(''); client.allowNewDevice().then(setUntil, (e) => setError(errorText(e))); }}>Cho thiết bị mới vào từ internet, 10 phút</button>}
       {error && <p className="bad" role="alert">{error}</p>}</details></div>
   );
 }
