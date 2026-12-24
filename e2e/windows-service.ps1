@@ -44,7 +44,7 @@ Step 'starts with Windows, under its own account' {
   Must ($s.StartMode -eq 'Auto') $s.StartMode
   $all = @(Get-CimInstance Win32_Process -Filter "Name='LRemoteServer.exe' or Name='LRemoteService.exe'")
   Must ($all.Count -ge 2) "$($all.Count) processes"
-  foreach ($p in $all) { $o = Invoke-CimMethod $p GetOwner; Must ($o.User -eq 'LRemoteServer') "$($p.Name) runs as $($o.User)" }
+  foreach ($p in $all) { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner; Must ($o.User -eq 'LRemoteServer') "$($p.Name) runs as $($o.User)" }
   & sc.exe qprivs LRemoteServer 512 | Out-String | Write-Host
   $s.PathName
 }
