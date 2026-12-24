@@ -363,12 +363,14 @@ try {
   });
 
   await step('closing the sign ends the session and leaves no key stuck', async () => {
-    // The first move after the window has changed size gets lost.
-    await remote.mouse.move(...(await at(640, 300)));
-    await remote.mouse.move(...(await at(640, 4)));
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
-    await until('the sign opens', () => banner.getByRole('button', { name: 'Ngắt' }).isVisible());
+    // The first moves after the window has changed size can get lost, so point at it again and again, as a person would.
+    let n = 0;
+    await until('the sign opens', async () => {
+      if (n++ % 20 === 0) await remote.mouse.move(...(await at(640 + (n % 3), 4)));
+      return banner.getByRole('button', { name: 'Ngắt' }).isVisible();
+    });
     await shot(banner, '07d-sign');
     await banner.getByRole('button', { name: 'Ngắt' }).click().catch(() => undefined);
     await until('B is told', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
