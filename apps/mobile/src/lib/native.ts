@@ -4,7 +4,7 @@ import { Clipboard } from '@capacitor/clipboard';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Keyboard } from '@capacitor/keyboard';
 import { KeepAwake } from '@capacitor-community/keep-awake';
-import type { Platform } from '@noidesk/core';
+import type { Platform } from '@lremote/core';
 
 /** Every call into native iOS and Android code. In a browser, during development, these are no-ops. */
 const native = Capacitor.isNativePlatform();

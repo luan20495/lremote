@@ -1,10 +1,10 @@
-import { APP_NAME, attachKeyboardMouse, IndexedDbStore, NoiDeskClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@noidesk/core';
+import { APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
 
 const deviceId = new URLSearchParams(location.search).get('device')!;
-const client = new NoiDeskClient({ store: new IndexedDbStore() });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
 const isMac = /Mac/.test(navigator.platform);
 
 /** A machine in direct mode answers at once; longer than that means it is asking the person there. */

@@ -1,8 +1,8 @@
 import {
   deviceCode, MAX_CLIPBOARD, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload,
-} from '@noidesk/protocol';
-import type { NoiDeskClient } from './client.js';
+} from '@lremote/protocol';
+import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
 
 export type Consent = 'yes' | 'denied' | 'timeout';
@@ -40,7 +40,7 @@ export class HostAgent extends Emitter<Events> {
   private current: HostSession | null = null;
 
   constructor(
-    readonly client: NoiDeskClient,
+    readonly client: LRemoteClient,
     readonly bridge: HostBridge,
     readonly opts: { platform: string; rtc?: RTCConfiguration },
   ) {
@@ -53,6 +53,8 @@ export class HostAgent extends Emitter<Events> {
 
   private async onMessage(m: ServerMessage): Promise<void> {
     if (m.t === 'session.incoming') {
+      // A closed browser tab says no goodbye. Do not keep people out for the 45 seconds a lost session may take to return.
+      if (this.current && (this.current.peerId === m.from || this.current.lost)) this.current.end('replaced');
       if (this.current) return this.client.send({ t: 'session.end', sessionId: m.sessionId, reason: 'busy' });
       this.client.keep(m.sessionId, true);
       const s = (this.current = new HostSession(this, m.sessionId, m.from));
@@ -113,6 +115,11 @@ class HostSession {
   private restartTimer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly agent: HostAgent, readonly id: string, readonly peerId: string) {}
+
+  /** It was connected, and now nothing gets through. */
+  get lost(): boolean {
+    return !!this.statsTimer && this.pc?.connectionState !== 'connected';
+  }
 
   push(m: ServerMessage): void {
     if (this.ready) this.enqueue(m);

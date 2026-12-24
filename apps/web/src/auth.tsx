@@ -1,10 +1,10 @@
-import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type LinkState, type Me, type LRemoteClient } from '@lremote/core';
 import { useEffect, useState } from 'react';
 import { Brand } from './App.js';
 import { defaultDeviceName } from './env.js';
 import { Code, LinkNote, onSubmit, PasswordField, Problem, useAction } from './ui.js';
 
-export function SignIn({ client, notice, onDone }: { client: NoiDeskClient; notice: string; onDone: (me: Me, recoveryCodes: string[]) => void }) {
+export function SignIn({ client, notice, onDone }: { client: LRemoteClient; notice: string; onDone: (me: Me, recoveryCodes: string[]) => void }) {
   const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -80,7 +80,7 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
 }
 
 export function PendingScreen({ client, me, link, onApproved, onSignOut }: {
-  client: NoiDeskClient; me: Me; link: LinkState; onApproved: (me: Me) => void; onSignOut: () => Promise<void>;
+  client: LRemoteClient; me: Me; link: LinkState; onApproved: (me: Me) => void; onSignOut: () => Promise<void>;
 }) {
   const [code, setCode] = useState('');
   const [recovering, setRecovering] = useState(false);

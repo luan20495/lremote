@@ -1,5 +1,5 @@
 {
-  "name": "@noidesk/web",
+  "name": "@lremote/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "e2e": "node e2e/web.e2e.mjs"
   },
   "dependencies": {
-    "@noidesk/core": "0.1.0",
+    "@lremote/core": "0.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

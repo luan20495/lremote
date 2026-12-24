@@ -26,13 +26,13 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 | Command | Covers | Needs |
 |---|---|---|
 | `npm test` | Protocol and server | Nothing. `TEST_DATABASE_URL` runs the server tests on a real PostgreSQL |
-| `npm test -w @noidesk/desktop` | Input conversion for Mac and Windows | Nothing |
+| `npm test -w @lremote/desktop` | Input conversion for Mac and Windows | Nothing |
 | `npm run e2e:sim` | A full session against the simulator | A display, or Xvfb on Linux |
 | `E2E_NO_WS=1 npm run e2e:sim` | The same with WebSocket blocked | Same |
 | `npm run e2e:desktop` | Two real desktop apps controlling each other | Linux with Xvfb, openbox and xterm |
 | `E2E_LOCAL=1 npm run e2e:desktop` | The same with the server inside the app | Same |
 | `npm run bench:net` | fps and latency on simulated networks | Linux, root, gcc, iproute2, coturn, Xvfb |
-| `npm run selftest -w @noidesk/desktop` | Pointer movement on the machine you sit at | A real desktop |
+| `npm run selftest -w @lremote/desktop` | Pointer movement on the machine you sit at | A real desktop |
 
 `E2E_SHOTS=<folder>` saves screenshots and `E2E_LOG=1` prints the apps' logs. For the desktop test, `E2E_REPEAT=<n>` ends and reconnects the session n times to catch rare failures, and `E2E_DISPLAY=<n>` picks the first of the two virtual displays, so several runs can go side by side. The web and phone apps have their own tests; see their READMEs.
 
@@ -43,8 +43,8 @@ No automated test covers real Mac or Windows input. Follow the [same-network che
 | Command | Where | Status |
 |---|---|---|
 | `tools/pack-linux.sh win`, `mac-arm64`, `mac-x64` | Linux | Produces the unsigned test builds in use today. Its header lists the tools it needs in `~/pack` |
-| `npm run dist:win -w @noidesk/desktop` | Windows | Configured, never run |
-| `npm run dist:mac -w @noidesk/desktop` | macOS | Configured, never run. Needs a Developer ID for signing and notarisation |
+| `npm run dist:win -w @lremote/desktop` | Windows | Configured, never run |
+| `npm run dist:mac -w @lremote/desktop` | macOS | Configured, never run. Needs a Developer ID for signing and notarisation |
 | `docker compose --env-file .env up -d --build` in `deploy/` | A Linux server | Syntax checked only, never deployed |
 
 ## Releasing a test build
@@ -56,3 +56,19 @@ No automated test covers real Mac or Windows input. Follow the [same-network che
 5. Say in the release notes what was tested, on which machine, and what was not.
 
 Installing over an older version keeps the account and the devices. macOS may ask for its permissions again, because the test builds are not signed.
+
+## The old name
+
+The app was called NoiDesk until 0.1.2, and its internal names changed in 0.1.5. Devices update at different times, so everything another machine sees changes in steps. Otherwise an updated Mac would be signed out by a server that is not updated yet.
+
+| Step | When | What |
+|---|---|---|
+| 1. Accept both names | Done in 0.1.5 | Signatures are accepted under `lremote` and `noidesk`, and still made under `noidesk`. The server allows the origins `app://lremote` and `app://noidesk`; the desktop app still uses the second |
+| 2. Use the new name | Once every device runs 0.1.5 or later | Set `SIGNS_AS` to `lremote`. Change `ORIGIN` in `apps/desktop/src/main/windows.ts`; the device key lives under the old origin, so hand it over first, or people must sign in again |
+| 3. Drop the old name | Before selling, on installations without older devices | Remove `noidesk` from `SignedName` and the server's origins. Approvals signed before step 2 stop counting, so existing accounts must approve their devices again |
+
+These stay for good, because changing them helps nobody: `noidesk-code-v1`, which keeps device codes the same, and the installer's `guid`, which makes Windows see an update instead of a second program.
+
+Data moves by itself: the desktop app copies `NoiDesk` to `LRemote` in the user's application data, reads every file back, and leaves the old folder with a `MOVED.txt`. That folder still holds the server's key and the device key as they were, so delete it by hand once the new version works. Browsers move their key and settings to the new names.
+
+`OLD=<built checkout of the older version> node e2e/upgrade.e2e.mjs` upgrades a server, a second PC and a signed-in browser one at a time, and checks that nobody has to sign in or be approved again.

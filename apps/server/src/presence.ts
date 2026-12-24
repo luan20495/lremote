@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ServerMessage } from '@noidesk/protocol';
+import type { ServerMessage } from '@lremote/protocol';
 
 export interface Conn {
   id: number;

@@ -64,7 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cloudflareUrl: 'https://rtc.live.cloudflare.com',
     webDir: env['WEB_DIR'] ? resolve(env['WEB_DIR']) : null,
     // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.
-    allowedOrigins: ['app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
+    allowedOrigins: ['app://lremote', 'app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     ipLimitScale: 1,
   };
 }

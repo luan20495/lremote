@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-const server = process.env['NOIDESK_SERVER'] ?? 'http://localhost:8787';
+const server = process.env['LREMOTE_SERVER'] ?? 'http://localhost:8787';
 
 export default defineConfig({
   plugins: [react()],

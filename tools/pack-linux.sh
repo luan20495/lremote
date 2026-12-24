@@ -14,7 +14,7 @@ win)
   (cd "$P/out" && zip -q0 "LRemote-$V-Windows.zip" "LRemote-$V-Setup.exe" && rm "LRemote-$V-Setup.exe") ;;
 mac-*)
   A=${1#mac-}; "$R/tools/stage.sh" darwin-$A "$P/koffi/darwin-$A" "$P/stage-mac-$A"; cd "$P"
-  packager/node_modules/.bin/electron-packager stage-mac-$A LRemote --platform=darwin --arch=$A --electron-version="$E" --electron-zip-dir="$P/zips" --app-bundle-id=com.noidesk.app \
+  packager/node_modules/.bin/electron-packager stage-mac-$A LRemote --platform=darwin --arch=$A --electron-version="$E" --electron-zip-dir="$P/zips" --app-bundle-id=uk.toolsmcp.lremote \
     --icon="$R/apps/desktop/build/icon.icns" --app-category-type=public.app-category.utilities --extend-info=ext.plist --asar.unpack='{**/*.node,**/pglite/dist/**}' --no-prune --overwrite --out=out-mac >/dev/null 2>&1
   APP=out-mac/LRemote-darwin-$A/LRemote.app
   rc/bin/rcodesign sign "$APP" > sign-$A.log 2>&1

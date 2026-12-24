@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { DeviceView, LinkState, Me, NoiDeskClient } from '@noidesk/core';
+import type { DeviceView, LinkState, Me, LRemoteClient } from '@lremote/core';
 import { ago, Button, Code, deviceIcon, errorText, Icon, PLATFORM, Sheet } from '../ui.tsx';
 
-interface Props { client: NoiDeskClient; me: Me; onOpen: (d: DeviceView) => void; onSignOut: () => Promise<void> }
+interface Props { client: LRemoteClient; me: Me; onOpen: (d: DeviceView) => void; onSignOut: () => Promise<void> }
 type Open = { kind: 'device'; id: string } | { kind: 'account' } | { kind: 'add' } | null;
 
 export function Devices({ client, me, onOpen, onSignOut }: Props) {
@@ -127,7 +127,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
   );
 }
 
-function Approve({ client, device, onError }: { client: NoiDeskClient; device: DeviceView; onError: (s: string) => void }) {
+function Approve({ client, device, onError }: { client: LRemoteClient; device: DeviceView; onError: (s: string) => void }) {
   const [busy, setBusy] = useState(false);
   const run = (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -142,7 +142,7 @@ function Approve({ client, device, onError }: { client: NoiDeskClient; device: D
 }
 
 /** A server at home refuses unknown devices from the internet until an approved device opens the door here. */
-function AddDevice({ client, onClose }: { client: NoiDeskClient; onClose: () => void }) {
+function AddDevice({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
   const [until, setUntil] = useState<Date | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -168,7 +168,7 @@ function AddDevice({ client, onClose }: { client: NoiDeskClient; onClose: () => 
   );
 }
 
-function Account({ client, me, onClose, onSignOut }: { client: NoiDeskClient; me: Me; onClose: () => void; onSignOut: () => Promise<void> }) {
+function Account({ client, me, onClose, onSignOut }: { client: LRemoteClient; me: Me; onClose: () => void; onSignOut: () => Promise<void> }) {
   const [sure, setSure] = useState(false);
   return (
     <Sheet title="Tài khoản" onClose={onClose}>

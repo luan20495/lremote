@@ -1,4 +1,4 @@
-import { ApiError } from '@noidesk/core';
+import { ApiError } from '@lremote/core';
 
 const ua = navigator.userAgent;
 export const viewerIsMac = /Mac|iPhone|iPad/.test(navigator.platform);

@@ -1,4 +1,4 @@
-import { APP_NAME } from '@noidesk/core';
+import { APP_NAME } from '@lremote/core';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,7 +61,7 @@ export function startLocalServer(changed: () => void): Promise<LocalServer> {
     const web = join(DIST, 'web');
     const p = (proc = utilityProcess.fork(join(DIST, 'server.mjs'), [], {
       serviceName: `${APP_NAME} Server`, stdio: 'pipe',
-      env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['NOIDESK_LOCAL_PORT'] ?? '8787', TUNNEL_PORT: process.env['NOIDESK_TUNNEL_PORT'] ?? '8788', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
+      env: { ...process.env, ...serverConfig(), TLS: 'self', HOST: '0.0.0.0', PORT: process.env['LREMOTE_LOCAL_PORT'] ?? '8787', TUNNEL_PORT: process.env['LREMOTE_TUNNEL_PORT'] ?? '8788', DATA_DIR: join(app.getPath('userData'), 'server'), ...(existsSync(web) ? { WEB_DIR: web } : {}) },
     }));
     p.stderr?.on('data', (d: Buffer) => console.error('server:', d.toString().trim()));
     p.once('message', (m: { ok: boolean; error?: string } & LocalServer) => {

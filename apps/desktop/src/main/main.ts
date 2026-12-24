@@ -1,4 +1,4 @@
-import { APP_NAME, type InputEvent } from '@noidesk/core';
+import { APP_NAME, type InputEvent } from '@lremote/core';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { askServer, localServer, serverConfigFile, startLocalServer, stopLocalServer } from './local-server.js';
+import { useDataFolder } from './data-folder.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
@@ -16,12 +17,13 @@ app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/
 // CalculateNativeWinOcclusion: Windows must not stop drawing a window because it seems covered.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
 app.setName(APP_NAME);
-// The data folder keeps its first name, so renaming the app loses no account, device key or setting.
-app.setPath('userData', join(app.getPath('appData'), 'NoiDesk'));
-app.setAppUserModelId('com.noidesk.app');
+app.setAppUserModelId('uk.toolsmcp.lremote');
 
 const testData = process.argv.find((a) => a.startsWith('--data='))?.slice(7);
-if (testData && !app.isPackaged) app.setPath('userData', testData);
+const oldData = process.argv.find((a) => a.startsWith('--old-data='))?.slice(11);
+const free = testData && !app.isPackaged
+  ? useDataFolder(testData, oldData ?? '')
+  : useDataFolder(join(app.getPath('appData'), APP_NAME), join(app.getPath('appData'), 'NoiDesk'));
 
 let ui: BrowserWindow | null = null;
 let agent: BrowserWindow | null = null;
@@ -181,11 +183,16 @@ handle(fromUi, 'app:settings', (p: unknown) => {
   broadcast();
   return status();
 });
-/** The program was NoiDesk.exe before 0.1.3. Point its start-with-Windows entry at the current file name. */
+/** Start-with-Windows entries were called com.noidesk.app before 0.1.5, and the program NoiDesk.exe before 0.1.3. */
 function fixAutostart(): void {
   if (process.platform !== 'win32' || !app.isPackaged) return;
-  const old = { path: join(dirname(process.execPath), 'NoiDesk.exe'), args: ['--hidden'] };
-  if (app.getLoginItemSettings(old).openAtLogin) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+  const name = 'com.noidesk.app';
+  for (const path of [process.execPath, join(dirname(process.execPath), 'NoiDesk.exe')]) {
+    const old = app.getLoginItemSettings({ path }).launchItems.find((i) => i.name === name);
+    if (!old) continue;
+    app.setLoginItemSettings({ openAtLogin: false, path, name });
+    if (old.enabled) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+  }
 }
 handle(fromUi, 'app:autostart', (on: unknown) => {
   app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] });
@@ -274,7 +281,7 @@ listen((w) => host.ownsBanner(w), 'prompt:stop', stopSession);
 
 // --- Start-up ---
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!free || !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', showUi);
   app.on('activate', showUi);
@@ -299,7 +306,7 @@ else {
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
       const file = u.pathname.slice(1);
-      if (u.host !== 'noidesk' || !/^[\w@-]+(\.[\w-]+)+$/.test(file)) return new Response(null, { status: 404 });
+      if (u.host !== new URL(ORIGIN).host || !/^[\w@-]+(\.[\w-]+)+$/.test(file)) return new Response(null, { status: 404 });
       return net.fetch(pathToFileURL(join(DIST, file)).toString());
     });
     const ses = session.defaultSession;

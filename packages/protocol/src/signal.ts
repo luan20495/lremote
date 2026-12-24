@@ -1,4 +1,4 @@
-import { sign, signalMessage, verify } from './crypto.js';
+import { sign, signalMessage, verifyNamed } from './crypto.js';
 
 export type SignalPayload =
   | { kind: 'request'; name: string }
@@ -49,7 +49,7 @@ export class SignalVerifier {
   /** Returns the payload if signature, sender, recipient and session all match; otherwise throws. */
   async open(body: string, sig: string): Promise<SignalPayload> {
     if (body.length > 200_000) throw new Error('handshake message too large');
-    if (!(await verify(this.peerPublicKey, signalMessage(body), sig))) throw new Error('bad handshake signature');
+    if (!(await verifyNamed(this.peerPublicKey, (n) => signalMessage(body, n), sig))) throw new Error('bad handshake signature');
     const env = JSON.parse(body) as Envelope;
     if (env.sessionId !== this.sessionId || env.from !== this.peerId || env.to !== this.selfId) {
       throw new Error('handshake message does not belong to this session');

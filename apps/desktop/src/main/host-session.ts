@@ -1,4 +1,4 @@
-import { APP_NAME, type Consent, type DisplayInfo, type InputEvent } from '@noidesk/core';
+import { APP_NAME, type Consent, type DisplayInfo, type InputEvent } from '@lremote/core';
 import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, powerSaveBlocker, screen, systemPreferences, type Display } from 'electron';
 import { execFile } from 'node:child_process';
 import { createBackend, Injector } from './input/index.js';

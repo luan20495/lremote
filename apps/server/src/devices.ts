@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { approvalMessage, verify, type DeviceRegistration, type DeviceStatus, type DeviceView, type HistoryItem } from '@noidesk/protocol';
+import { approvalMessage, verifyNamed, type DeviceRegistration, type DeviceStatus, type DeviceView, type HistoryItem } from '@lremote/protocol';
 import { Db, type Query } from './db.js';
 import { fail, TokenStore } from './limits.js';
 import { Presence } from './presence.js';
@@ -68,7 +68,7 @@ export class DeviceService {
   async approve(accountId: string, approver: DeviceRow, id: string, signature: string): Promise<void> {
     const target = await this.row(accountId, id);
     if (!target || target.status !== 'pending') throw fail(409, 'not_pending', 'Thiết bị này không còn chờ duyệt.');
-    if (!(await verify(approver.public_key, approvalMessage(accountId, target.id, target.public_key), signature))) {
+    if (!(await verifyNamed(approver.public_key, (n) => approvalMessage(accountId, target.id, target.public_key, n), signature))) {
       throw fail(400, 'bad_signature', 'Chữ ký duyệt không đúng.');
     }
     const done = await this.db.query(

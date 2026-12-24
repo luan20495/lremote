@@ -1,6 +1,6 @@
 export {};
 const q = new URLSearchParams(location.search);
-const api = (window as unknown as { noidesk: { answer(y: boolean): void } }).noidesk;
+const api = (window as unknown as { lremote: { answer(y: boolean): void } }).lremote;
 const root = document.getElementById('root')!;
 root.innerHTML = `
   <h1></h1>

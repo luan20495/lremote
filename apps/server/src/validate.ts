@@ -1,4 +1,4 @@
-import { passwordProblem, type DeviceRegistration, type Platform } from '@noidesk/protocol';
+import { passwordProblem, type DeviceRegistration, type Platform } from '@lremote/protocol';
 import { fail } from './limits.js';
 
 const PLATFORMS: readonly Platform[] = ['mac', 'windows', 'linux', 'ios', 'android', 'web'];

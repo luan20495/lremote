@@ -1,4 +1,4 @@
-import { APP_NAME } from '@noidesk/protocol';
+import { APP_NAME } from '@lremote/protocol';
 import { lanAddresses, shortPrint, start } from './app.js';
 import { loadConfig } from './config.js';
 

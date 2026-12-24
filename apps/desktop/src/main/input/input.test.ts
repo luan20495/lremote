@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { InputEvent } from '@noidesk/core';
+import type { InputEvent } from '@lremote/core';
 import { ClickCounter, naturalFlags } from './mac.js';
 import { Injector, type Backend } from './types.js';
 import { codeInput, mouseInput, textInputs, toAbsolute } from './win.js';

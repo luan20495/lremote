@@ -12,5 +12,5 @@ P=node_modules/@electric-sql/pglite; cp $P/package.json $P/LICENSE* "$D/$P/" 2>/
 (cd $P/dist && tar -c --exclude='*.map' --exclude='*.cjs' --exclude='*.cts' --exclude='*.d.ts' --exclude='*.tar.gz' --exclude=contrib .) | tar -x -C "$D/$P/dist"
 node -e '
 const p=require("./apps/desktop/package.json");const v={"koffi":p.dependencies.koffi,"@electric-sql/pglite":p.dependencies["@electric-sql/pglite"]};
-require("fs").writeFileSync(process.argv[1]+"/package.json",JSON.stringify({name:"noidesk",productName:p.productName,version:p.version,description:p.description,author:p.author,type:"module",main:p.main,dependencies:v},null,2))' "$D"
+require("fs").writeFileSync(process.argv[1]+"/package.json",JSON.stringify({name:"lremote",productName:p.productName,version:p.version,description:p.description,author:p.author,type:"module",main:p.main,dependencies:v},null,2))' "$D"
 du -sh "$D"

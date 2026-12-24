@@ -1,4 +1,4 @@
-export * from '@noidesk/protocol';
+export * from '@lremote/protocol';
 export * from './client.js';
 export * from './emitter.js';
 export * from './host.js';

@@ -1,11 +1,11 @@
-import { APP_NAME, ApiError, IndexedDbStore, NoiDeskClient, type DeviceView, type LinkState, type Me } from '@noidesk/core';
+import { APP_NAME, ApiError, IndexedDbStore, LRemoteClient, type DeviceView, type LinkState, type Me } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PendingScreen, RecoveryCodes, SignIn } from './auth.js';
 import { Home } from './home.js';
 import { errorText, unsupported } from './env.js';
 import { SessionScreen } from './session.js';
 
-const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-web') });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote-web', 'noidesk-web') });
 
 type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'in';
 

@@ -1,4 +1,4 @@
-import { approvalMessage, verify } from './crypto.js';
+import { approvalMessage, verifyNamed, type SignedName } from './crypto.js';
 
 /**
  * Chain of trust. An existing device signs each new one, so the controlled machine checks the signatures
@@ -15,6 +15,7 @@ export interface DeviceCert {
 export type Anchors = Record<string, string>;
 
 const MAX_DEPTH = 32;
+const approvalText = (accountId: string, c: DeviceCert) => (name: SignedName) => approvalMessage(accountId, c.id, c.publicKey, name);
 
 export async function isTrusted(
   accountId: string,
@@ -33,7 +34,7 @@ export async function isTrusted(
     seen.add(cur.id);
     const parent = byId.get(cur.approvedBy);
     if (!parent) return false;
-    const ok = await verify(parent.publicKey, approvalMessage(accountId, cur.id, cur.publicKey), cur.approvalSig);
+    const ok = await verifyNamed(parent.publicKey, approvalText(accountId, cur), cur.approvalSig);
     if (!ok) return false;
     cur = parent;
   }
@@ -48,7 +49,7 @@ export async function findRoot(accountId: string, startId: string, certs: Device
     if (!cur.approvedBy) return cur;
     const parent = byId.get(cur.approvedBy);
     if (!parent || !cur.approvalSig) return null;
-    if (!(await verify(parent.publicKey, approvalMessage(accountId, cur.id, cur.publicKey), cur.approvalSig))) return null;
+    if (!(await verifyNamed(parent.publicKey, approvalText(accountId, cur), cur.approvalSig))) return null;
     cur = parent;
   }
   return null;

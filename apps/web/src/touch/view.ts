@@ -1,4 +1,4 @@
-// Copied verbatim from apps/mobile/src/lib/view.ts so both apps behave the same. Should move into @noidesk/core.
+// Copied verbatim from apps/mobile/src/lib/view.ts so both apps behave the same. Should move into @lremote/core.
 /** The visible part of the remote screen: zoom, pan and coordinate mapping. Free of DOM access, so it can be unit tested. */
 export interface Size { w: number; h: number }
 

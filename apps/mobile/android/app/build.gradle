@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "local.noidesk.mobile"
+    namespace = "uk.toolsmcp.lremote"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "local.noidesk.mobile"
+        applicationId "uk.toolsmcp.lremote"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "0.1.0"

@@ -4,9 +4,9 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages packages
 COPY apps/server apps/server
 COPY apps/web apps/web
-RUN npm install --no-audit --no-fund -w @noidesk/protocol -w @noidesk/core -w @noidesk/server -w @noidesk/web --include-workspace-root=false \
+RUN npm install --no-audit --no-fund -w @lremote/protocol -w @lremote/core -w @lremote/server -w @lremote/web --include-workspace-root=false \
  && npm install --no-save --no-audit --no-fund typescript@5.9 @types/node@22 \
- && npm run build -w @noidesk/protocol && npm run build -w @noidesk/core && npm run build -w @noidesk/server && npm run build -w @noidesk/web \
+ && npm run build -w @lremote/protocol && npm run build -w @lremote/core && npm run build -w @lremote/server && npm run build -w @lremote/web \
  && npm prune --omit=dev
 
 FROM node:22-slim

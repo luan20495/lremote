@@ -8,7 +8,7 @@ import { createServer, type Server } from 'node:http';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
-import { APP_NAME } from '@noidesk/protocol';
+import { APP_NAME } from '@lremote/protocol';
 import { generate } from 'selfsigned';
 import { AuthController, AuthGuard, AuthService, CONFIG, SECRET } from './auth.js';
 import { ChannelController } from './channel.controller.js';
@@ -51,8 +51,9 @@ export function lanAddresses(nets = networkInterfaces()): string[] {
 
 async function selfSigned(config: Config): Promise<{ key: string; cert: string }> {
   const file = join(config.dataDir, 'tls.json');
-  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')) as { key: string; cert: string };
-  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  const keep = config.dataDir !== ':memory:';
+  if (keep && existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')) as { key: string; cert: string };
+  if (keep) mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const names = [...new Set(['localhost', hostname(), ...config.tlsNames])];
   const ips = ['127.0.0.1', ...lanAddresses()];
   const made = await generate([{ name: 'commonName', value: `${APP_NAME} LAN` }], {
@@ -63,7 +64,7 @@ async function selfSigned(config: Config): Promise<{ key: string; cert: string }
     ],
   });
   const out = { key: made.private, cert: made.cert };
-  writeFileSync(file, JSON.stringify(out), { mode: 0o600 });
+  if (keep) writeFileSync(file, JSON.stringify(out), { mode: 0o600 });
   return out;
 }
 

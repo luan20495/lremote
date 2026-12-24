@@ -1,4 +1,4 @@
-// Web variant of apps/mobile/src/lib/keys.ts. Both should move into @noidesk/core.
+// Web variant of apps/mobile/src/lib/keys.ts. Both should move into @lremote/core.
 /** Shortcuts for the host's operating system, and mapping from characters to physical keys. */
 export type Mod = 'ctrl' | 'alt' | 'shift' | 'meta';
 export const MOD_CODE: Record<Mod, string> = { ctrl: 'ControlLeft', alt: 'AltLeft', shift: 'ShiftLeft', meta: 'MetaLeft' };

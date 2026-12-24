@@ -1,4 +1,4 @@
-// Copied verbatim from apps/mobile/src/lib/typing.ts so both apps behave the same. Should move into @noidesk/core.
+// Copied verbatim from apps/mobile/src/lib/typing.ts so both apps behave the same. Should move into @lremote/core.
 /**
  * On-screen keyboard -> keys for the remote computer.
  *

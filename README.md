@@ -17,11 +17,11 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.4. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. Users now see LRemote everywhere, while package names, app ids, the data folder and protocol strings still say `noidesk`; one planned switch will change them together.
+As of 2026-12-24, desktop version 0.1.5. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
-| Windows app | Installs, opens, runs the server, creates the account | Input through `SendInput`, partly checked with Wine. Upgrading from NoiDesk to LRemote, with Wine |
+| Windows app | Installs, opens, runs the server, creates the account | Input through `SendInput`, partly checked with Wine. Upgrading from 0.1.4, with Wine and between real Linux builds |
 | Viewing a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
 | Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
 | Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |

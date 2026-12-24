@@ -1,4 +1,4 @@
-import { lanAddresses, loadConfig, shortPrint, start } from '@noidesk/server';
+import { lanAddresses, loadConfig, shortPrint, start } from '@lremote/server';
 
 type Ask = { id: number } & ({ do: 'stop' } | { do: 'emails' } | { do: 'reset-password'; email: string; next: string });
 const port = (process as unknown as { parentPort: { postMessage(m: unknown): void; on(e: 'message', fn: (e: { data: Ask }) => void): void } }).parentPort;

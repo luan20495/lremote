@@ -26,10 +26,10 @@ jobs:
       - name: Build web assets
         run: &web |
           npm install --ignore-scripts --no-audit --no-fund
-          npm run build -w @noidesk/protocol
-          npm run build -w @noidesk/core
-          npm test -w @noidesk/mobile
-          npm run sync -w @noidesk/mobile
+          npm run build -w @lremote/protocol
+          npm run build -w @lremote/core
+          npm test -w @lremote/mobile
+          npm run sync -w @lremote/mobile
       - name: Build APK
         working-directory: apps/mobile/android
         run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
@@ -61,7 +61,7 @@ jobs:
           # A slow runner can show "System UI isn't responding" over the app; the dialog is not about the app.
           adb shell settings put global hide_error_dialogs 1
           adb install apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n local.noidesk.mobile/.MainActivity
+          adb shell am start -W -n uk.toolsmcp.lremote/.MainActivity
           for i in $(seq 24); do
             sleep 5
             adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml shots/ui.xml > /dev/null 2>&1 || true
@@ -108,7 +108,7 @@ jobs:
             id=$(udid $kind)
             xcrun simctl bootstatus "$id" > /dev/null
             xcrun simctl install "$id" "$app"
-            xcrun simctl launch "$id" local.noidesk.mobile
+            xcrun simctl launch "$id" uk.toolsmcp.lremote
             for i in 1 2 3 4 5 6; do
               sleep 8
               xcrun simctl io "$id" screenshot "shots/$kind.png"

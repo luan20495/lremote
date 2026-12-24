@@ -1,4 +1,4 @@
-import type { InputEvent } from '@noidesk/core';
+import type { InputEvent } from '@lremote/core';
 
 export type Button = 0 | 1 | 2;
 

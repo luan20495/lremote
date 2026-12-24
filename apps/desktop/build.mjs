@@ -1,4 +1,4 @@
-import { APP_NAME } from '@noidesk/protocol';
+import { APP_NAME } from '@lremote/protocol';
 import { build } from 'esbuild';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
@@ -17,7 +17,7 @@ await Promise.all([
   build({ ...common, platform: 'node', format: 'cjs', outExtension: { '.js': '.cjs' }, outdir: 'dist', external: ['electron'], entryPoints: { 'preload-ui': 'src/preload/ui.ts', 'preload-agent': 'src/preload/agent.ts', 'preload-prompt': 'src/preload/prompt.ts' } }),
   build({
     ...common, format: 'esm', target: 'chrome150', outdir: 'dist', jsx: 'automatic', minify: true,
-    define: { 'process.env.NODE_ENV': '"production"', DEFAULT_SERVER: JSON.stringify(process.env.NOIDESK_SERVER ?? '') },
+    define: { 'process.env.NODE_ENV': '"production"', DEFAULT_SERVER: JSON.stringify(process.env.LREMOTE_SERVER ?? '') },
     entryPoints: { ui: 'src/renderer/ui.tsx', remote: 'src/renderer/remote.tsx', agent: 'src/renderer/agent.ts', consent: 'src/renderer/consent.ts', banner: 'src/renderer/banner.ts' },
   }),
 ]);

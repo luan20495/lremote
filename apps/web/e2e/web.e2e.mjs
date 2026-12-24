@@ -1,6 +1,6 @@
 /**
  * Tests the web app in a real browser against the real server and the simulated host.
- * Run: npm run build && npm run e2e -w @noidesk/web
+ * Run: npm run build && npm run e2e -w @lremote/web
  * Browser: E2E_BROWSER=/path/to/chromium; empty uses the installed Chrome. E2E_ENGINE=firefox|webkit changes the engine.
  * E2E_BROWSER=electron runs the page in Electron. E2E_SHOTS=<folder> saves screenshots.
  */
@@ -15,7 +15,7 @@ import { start } from '../../server/dist/app.js';
 import { loadConfig } from '../../server/dist/config.js';
 
 const root = join(import.meta.dirname, '../../..');
-const tmp = mkdtempSync(join(tmpdir(), 'noidesk-web-'));
+const tmp = mkdtempSync(join(tmpdir(), 'lremote-web-'));
 const shots = process.env.E2E_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
@@ -26,8 +26,8 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
   process.env.DISPLAY = display;
   await new Promise((r) => setTimeout(r, 800));
 }
-const EMAIL = 'sim@noidesk.local';
-const PASS = 'noidesk-sim-2026';
+const EMAIL = 'sim@lremote.local';
+const PASS = 'lremote-sim-2026';
 const serve = (extra = {}) => start({ ...loadConfig({ PORT: '0', WEB_DIR: join(import.meta.dirname, '../dist') }), dataDir: ':memory:', ipLimitScale: 100, ...extra });
 const server = await serve();
 const closers = [];
@@ -393,7 +393,7 @@ try {
     await see('Email hoặc mật khẩu không đúng.');
     await shot('01-sign-in');
     await button('Chưa có tài khoản? Tạo mới').click();
-    await page.getByLabel('Email').fill('khac@noidesk.local');
+    await page.getByLabel('Email').fill('khac@lremote.local');
     await page.getByLabel('Mật khẩu', { exact: true }).fill('mot-mat-khau-dai-2026');
     await page.getByLabel('Mật khẩu', { exact: true }).fill('12345');
     await page.locator('button.primary').click();
@@ -419,7 +419,7 @@ try {
       await sim.client.approve(d);
       return d.publicKey;
     });
-    const { deviceCode } = await import('@noidesk/core');
+    const { deviceCode } = await import('@lremote/core');
     assert.equal(await deviceCode(code), shown);
     await page.getByRole('heading', { name: 'Máy tính', exact: true }).waitFor();
     await button('Điều khiển Host A').waitFor();
@@ -639,7 +639,7 @@ try {
     }
     await sim.page.evaluate(async (serverUrl) => {
       const c = new sim.client.constructor({ store: { load: async () => null, save: async () => {}, clear: async () => {} } });
-      await c.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Unknown PC', platform: 'windows', canHost: true });
+      await c.login({ serverUrl, email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Unknown PC', platform: 'windows', canHost: true });
     }, server.url);
     await list.filter({ hasText: 'Unknown PC' }).getByRole('button').click();
     await button('Từ chối').click();
@@ -771,8 +771,8 @@ try {
     await button('Thêm thiết bị').click();
     await see('Một thiết bị mới đăng nhập được tới', { exact: false });
     // The request arrives while the dialog is open: it gives way to the request.
-    const { NoiDeskClient, MemoryStore } = await import('@noidesk/core');
-    const phone = new NoiDeskClient({ store: new MemoryStore() });
+    const { LRemoteClient, MemoryStore } = await import('@lremote/core');
+    const phone = new LRemoteClient({ store: new MemoryStore() });
     await phone.login({ serverUrl: outside, email: EMAIL, password: PASS, name: 'Away phone', platform: 'ios', canHost: false });
     await button('Xem mã và duyệt').waitFor();
     await page.locator('dialog').waitFor({ state: 'detached' });

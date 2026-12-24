@@ -1,6 +1,6 @@
 import { Body, CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Inject, Injectable, Post, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { loginMessage, PROTOCOL_VERSION, tokenMessage, verify, type AuthResult, type Me } from '@noidesk/protocol';
+import { loginMessage, PROTOCOL_VERSION, tokenMessage, verifyNamed, type AuthResult, type Me } from '@lremote/protocol';
 import type { Request } from 'express';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
@@ -82,7 +82,7 @@ export class AuthService {
     const device = registration(body['device']);
     const nonce = str(body['nonce'], 'nonce', 100);
     this.tokens.useNonce(nonce);
-    if (!(await verify(device.publicKey, loginMessage(nonce, mail), str(body['signature'], 'signature', 200)))) {
+    if (!(await verifyNamed(device.publicKey, (n) => loginMessage(nonce, mail, n), str(body['signature'], 'signature', 200)))) {
       throw fail(401, 'bad_signature', 'Thiết bị không chứng minh được khoá của nó.');
     }
     return device;
@@ -170,7 +170,7 @@ export class AuthService {
     const row = (await this.db.query(
       'select d.account_id, d.public_key, d.status, a.email from devices d join accounts a on a.id = d.account_id where d.id = $1', [deviceId],
     ))[0];
-    const ok = row && (await verify(row['public_key'], tokenMessage(nonce, deviceId), str(body['signature'], 'signature', 200)));
+    const ok = row && (await verifyNamed(row['public_key'], (n) => tokenMessage(nonce, deviceId, n), str(body['signature'], 'signature', 200)));
     if (!ok || row['status'] === 'revoked') throw fail(401, 'revoked', 'Thiết bị này không còn trong tài khoản.');
     return this.result(row['account_id'], row['email'], deviceId);
   }
@@ -265,7 +265,7 @@ export class AuthController {
 
   @Get('health')
   health() {
-    return { name: 'noidesk', protocol: PROTOCOL_VERSION };
+    return { name: 'lremote', protocol: PROTOCOL_VERSION };
   }
   @Post('auth/nonce')
   nonce(@Req() q: Request) {

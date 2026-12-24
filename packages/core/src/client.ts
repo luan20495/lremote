@@ -1,7 +1,7 @@
 import {
   APP_NAME, approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
   type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type Me, type Platform, type ServerMessage,
-} from '@noidesk/protocol';
+} from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 import { HttpChannel } from './http-channel.js';
 import type { Identity, IdentityStore } from './store.js';
@@ -34,7 +34,7 @@ export interface ClientOptions {
 }
 
 /** Sign-in, device list, device approval and the message link to the server. */
-export class NoiDeskClient extends Emitter<Events> {
+export class LRemoteClient extends Emitter<Events> {
   identity: Identity | null = null;
   me: Me | null = null;
   link: LinkState = 'offline';
@@ -103,7 +103,7 @@ export class NoiDeskClient extends Emitter<Events> {
   }
 
   private async enroll(kind: 'register' | 'login', p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; signupCode?: string }): Promise<AuthResult> {
-    const serverUrl = NoiDeskClient.normalizeUrl(p.serverUrl);
+    const serverUrl = LRemoteClient.normalizeUrl(p.serverUrl);
     const email = p.email.trim().toLowerCase();
     const key = await generateDeviceKey();
     const { nonce } = await this.raw<{ nonce: string }>(serverUrl, 'POST', '/auth/nonce', {});
@@ -179,7 +179,7 @@ export class NoiDeskClient extends Emitter<Events> {
       delete id.altServerUrl;
       return this.opts.store.save(id);
     }
-    const next = NoiDeskClient.normalizeUrl(url);
+    const next = LRemoteClient.normalizeUrl(url);
     const { nonce } = await this.raw<{ nonce: string }>(next, 'POST', '/auth/nonce', {});
     const r = await this.raw<AuthResult>(next, 'POST', '/auth/token', { deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)) });
     if (r.me.accountId !== id.accountId) throw new ApiError(0, 'other_server', 'Địa chỉ này là một máy chủ khác.');

@@ -1,4 +1,4 @@
-import { PASSWORD_MAX } from '@noidesk/core';
+import { PASSWORD_MAX } from '@lremote/core';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { errorText } from './env.js';
 

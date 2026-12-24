@@ -1,4 +1,4 @@
-import { HostAgent, IndexedDbStore, NoiDeskClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent } from '@noidesk/core';
+import { HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent } from '@lremote/core';
 
 interface Bridge {
   displays(): Promise<(DisplayInfo & { sourceId: string })[]>;
@@ -43,7 +43,7 @@ const bridge: HostBridge = {
   writeClipboard: (t) => native.writeClipboard(t),
 };
 
-const client = new NoiDeskClient({ store: new IndexedDbStore(), role: 'host' });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
 native.onStop(() => agent.stop());
 native.onClip((t) => agent.pushClipboard(t));

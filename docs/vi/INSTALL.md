@@ -11,10 +11,10 @@ Xem [INTERNET.md](INTERNET.md): một máy luôn bật làm máy chủ, đi qua 
 Một máy chủ Linux có IP công khai chạy được cả tài khoản lẫn TURN. Ví dụ gói rẻ nhất của DigitalOcean là 4 USD mỗi tháng với 512 MB RAM và 500 GiB truyền; nên chọn gói 1 GB RAM trở lên vì có PostgreSQL, và chọn vùng Singapore cho gần Việt Nam.
 
 1. Trỏ tên miền về IP máy chủ. Mở cổng 80, 443 (TCP), 3478 (TCP và UDP), 49160 đến 49400 (UDP).
-2. Chép thư mục `noidesk` lên máy chủ rồi:
+2. Chép mã nguồn lên máy chủ rồi:
 
 ```bash
-cd noidesk/deploy
+cd lremote/deploy
 cp .env.example .env    # điền DOMAIN, PUBLIC_IP và hai mật khẩu
 docker compose --env-file .env up -d --build
 ```
@@ -33,12 +33,12 @@ Cần Node 22.12 trở lên.
 npm install
 npm run build
 npm run desktop                                  # chạy từ mã nguồn
-npm run dist:mac -w @noidesk/desktop             # trên máy Mac, ra .dmg
-npm run dist:win -w @noidesk/desktop             # trên máy Windows, ra tệp cài
-npm run selftest -w @noidesk/desktop             # tự kiểm tra phần điều khiển chuột
+npm run dist:mac -w @lremote/desktop             # trên máy Mac, ra .dmg
+npm run dist:win -w @lremote/desktop             # trên máy Windows, ra tệp cài
+npm run selftest -w @lremote/desktop             # tự kiểm tra phần điều khiển chuột
 ```
 
-Đặt sẵn địa chỉ máy chủ vào app: `NOIDESK_SERVER=https://noidesk.congty.vn npm run build`.
+Đặt sẵn địa chỉ máy chủ vào app: `LREMOTE_SERVER=https://lremote.congty.vn npm run build`.
 
 **Mac:** mỗi lần cài bản chưa ký mới, macOS có thể coi là app khác và đòi cấp lại quyền Ghi màn hình và Trợ năng. Từ macOS 15, hệ thống còn hỏi lại quyền ghi màn hình khoảng mỗi tháng. Ký bằng Developer ID thì hết phần cấp lại sau mỗi bản cài.
 

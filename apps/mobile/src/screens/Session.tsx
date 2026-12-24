@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type NoiDeskClient, type QualityMode, type ViewerState } from '@noidesk/core';
+import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState } from '@lremote/core';
 import { Gestures, type Button as MouseButton, type Mode } from '../lib/gestures.ts';
 import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, shortcuts, systemFirst, type Mod } from '../lib/keys.ts';
 import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
@@ -13,7 +13,7 @@ type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | nu
 /** Reconnect automatically only for reasons caused by backgrounding or a flaky network. */
 const RETRY = new Set(['link-failed', 'disconnected']);
 
-export function Session({ client, device, onExit }: { client: NoiDeskClient; device: DeviceView; onExit: () => void }) {
+export function Session({ client, device, onExit }: { client: LRemoteClient; device: DeviceView; onExit: () => void }) {
   const [attempt, setAttempt] = useState(0);
   const session = useMemo(() => {
     const s = new ViewerSession(client, device, { viewerIsMac: isApple });

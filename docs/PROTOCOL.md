@@ -17,7 +17,7 @@ npm run server          # http://localhost:8787
 npm run sim             # simulator: creates the first account and approves every device by itself
 ```
 
-Test account: `sim@noidesk.local` / `noidesk-sim-2026`. It exists only on your own machine. Sign in from your app and the simulator approves it in under a second. The simulated machine then appears in the list with `hosting: true`.
+Test account: `sim@lremote.local` / `lremote-sim-2026`. It exists only on your own machine. Sign in from your app and the simulator approves it in under a second. The simulated machine then appears in the list with `hosting: true`.
 
 - Start the server before the simulator. Delete `apps/server/data` to start over.
 - A dev server on another port must be declared: `ALLOWED_ORIGINS=http://localhost:5173 npm run server`. Or proxy `/api` and `/ws` (with `ws: true`) to port 8787.
@@ -28,12 +28,12 @@ Test account: `sim@noidesk.local` / `noidesk-sim-2026`. It exists only on your o
 
 ## 3. Two ways to integrate
 
-**JavaScript or TypeScript (web, Capacitor, React Native with WebCrypto and WebRTC):** use `@noidesk/core`. Do not reimplement the protocol.
+**JavaScript or TypeScript (web, Capacitor, React Native with WebCrypto and WebRTC):** use `@lremote/core`. Do not reimplement the protocol.
 
 ```ts
-import { NoiDeskClient, IndexedDbStore, ViewerSession, attachKeyboardMouse, reasonText } from '@noidesk/core';
+import { LRemoteClient, IndexedDbStore, ViewerSession, attachKeyboardMouse, reasonText } from '@lremote/core';
 
-const client = new NoiDeskClient({ store: new IndexedDbStore() });
+const client = new LRemoteClient({ store: new IndexedDbStore() });
 const me = (await client.restore()) ?? (await client.login({ serverUrl: location.origin, email, password, name: 'Chrome on MacBook', platform: 'web', canHost: false }));
 client.on('devices', refresh);      // the list changed
 client.on('signedOut', showLogin);  // this device was revoked
@@ -93,10 +93,14 @@ Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code th
 
 | Purpose | String |
 |---|---|
-| Sign-up, sign-in | `noidesk-login-v1\n{nonce}\n{email in lower case}` |
-| Token | `noidesk-token-v1\n{nonce}\n{deviceId}` |
-| Approving a device | `noidesk-approve-v1\n{accountId}\n{deviceId}\n{publicKey}` |
-| Handshake message | `noidesk-signal-v1\n{body}`, where `body` is the exact string sent |
+| Sign-up, sign-in | `{name}-login-v1\n{nonce}\n{email in lower case}` |
+| Token | `{name}-token-v1\n{nonce}\n{deviceId}` |
+| Approving a device | `{name}-approve-v1\n{accountId}\n{deviceId}\n{publicKey}` |
+| Handshake message | `{name}-signal-v1\n{body}`, where `body` is the exact string sent |
+
+`{name}` is `lremote` or `noidesk`, the app's first name. Accept both. Sign with `noidesk` for now, because versions up to 0.1.4 accept nothing else. `SIGNS_AS` in `packages/protocol/src/crypto.ts` holds the choice.
+
+The device code people compare is always computed with `noidesk-code-v1`, so that old and new versions show the same code.
 
 For the 12-character comparison code, see `deviceCode()` in `packages/protocol/src/crypto.ts`.
 
@@ -127,12 +131,12 @@ Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 mes
 3. The viewer checks the signature and replies with `{kind:'answer', sdp}`.
 4. Both sides exchange `{kind:'ice', candidate}`.
 
-**When WebSocket is not available.** Safari often refuses `wss` with a self-signed certificate even after the person accepted the page, and some proxies block WebSocket. After two failures in a row `@noidesk/core` switches to HTTPS. `client.link` and all events stay the same.
+**When WebSocket is not available.** Safari often refuses `wss` with a self-signed certificate even after the person accepted the page, and some proxies block WebSocket. After two failures in a row `@lremote/core` switches to HTTPS. `client.link` and all events stay the same.
 
 - `GET /api/v1/channel` with `Authorization: Bearer` returns a `text/event-stream`. The first message is `{t:'channel', key}`, followed by the same messages as `/ws`. Viewers only.
 - `POST /api/v1/channel` with `{key, messages: [...]}` sends messages in order. The server closes the channel after 45 silent seconds, and a closed channel answers 404.
 
-**Changing routes.** The host may send a new `offer` mid-session (ICE restart) with a higher `n`; the `answer` must carry the same `n`. The viewer sends `{kind:'restart'}` to ask for this, for example after changing networks. The host sends `{t:'hb'}` every 250 ms on `moves`; after more than a second of silence, send `restart`. If `/ws` drops, the server keeps the session for 45 seconds and waits for `session.resume`. `@noidesk/core` does all of this.
+**Changing routes.** The host may send a new `offer` mid-session (ICE restart) with a higher `n`; the `answer` must carry the same `n`. The viewer sends `{kind:'restart'}` to ask for this, for example after changing networks. The host sends `{t:'hb'}` every 250 ms on `moves`; after more than a second of silence, send `restart`. If `/ws` drops, the server keeps the session for 45 seconds and waits for `session.resume`. `@lremote/core` does all of this.
 
 A bad signature, a wrong session or a repeated `seq` ends the session. Losing `/ws` while WebRTC is running does **not**.
 
@@ -170,7 +174,10 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 ## 9. Change log
 
 - v1: first version.
-- v1, 2026-12-24, backward compatible; rebuild against `@noidesk/core` to get it:
+- v1, 2026-12-24, backward compatible; rebuild against `@lremote/core` to get it:
+  - Packages are `@lremote/*` and the client class is `LRemoteClient`. Signed texts are accepted under two names, see section 5. The server also allows the origin `app://lremote`, and `GET /health` returns the name `lremote`.
+  - `IndexedDbStore(name, previous)` moves the identity from the store's former name.
+  - End reason `replaced`: the same device, or another one after the connection was lost, took over the session.
   - `pairing_closed`, `POST /pairing`, `client.allowNewDevice()` and the history kind `pairing.opened`. A server at home that is reached through a tunnel refuses devices it does not know until an approved device opens the door.
   - Reconnecting: a session opened while the link is coming back is no longer resumed before it is opened, a pending retry no longer disturbs a link reopened by hand, and only a refused WebSocket (not an unreachable server) switches to the HTTPS channel.
   - `APP_NAME` holds the name people see.

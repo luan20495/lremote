@@ -4,3 +4,5 @@ release/
 data/
 .env
 *.log
+dist-*/
+:memory:/

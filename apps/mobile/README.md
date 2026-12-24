@@ -4,9 +4,9 @@ Controls Mac and Windows computers by touch. The phone or tablet is only a contr
 
 ![Preview](docs/preview.png)
 
-**Stack:** Capacitor 9, Preact and `@noidesk/core`. The app reuses the shared core's cryptography, device approval and WebRTC code unchanged, so iOS, Android, web and desktop cannot drift apart. Flutter would have meant reimplementing the whole protocol in Dart and maintaining both. Every library shipped in the app is licensed under MIT or 0BSD, which allows a closed-source sale.
+**Stack:** Capacitor 9, Preact and `@lremote/core`. The app reuses the shared core's cryptography, device approval and WebRTC code unchanged, so iOS, Android, web and desktop cannot drift apart. Flutter would have meant reimplementing the whole protocol in Dart and maintaining both. Every library shipped in the app is licensed under MIT or 0BSD, which allows a closed-source sale.
 
-The display name is LRemote; package names, the app ID and protocol strings still say `noidesk` until the shared core switches them.
+The display name is LRemote and the app id is `uk.toolsmcp.lremote`. Some texts between devices still say `noidesk`; see "The old name" in `docs/DEVELOPMENT.md`.
 
 The app's interface is in Vietnamese. Code, comments, tests and commits are in English.
 
@@ -22,8 +22,8 @@ Capacitor's tooling needs Node 24 or later. Run these at the repository root:
 
 ```bash
 npm install
-npm run build -w @noidesk/protocol && npm run build -w @noidesk/core
-npm run sync -w @noidesk/mobile
+npm run build -w @lremote/protocol && npm run build -w @lremote/core
+npm run sync -w @lremote/mobile
 ```
 
 `sync` builds the interface and copies it into the iOS and Android projects. Run it again after every change in `src`.
@@ -32,7 +32,7 @@ npm run sync -w @noidesk/mobile
 
 Requires a Mac with Xcode 27 or later. The app runs on iOS 16.4 and later.
 
-1. Run `npm run ios -w @noidesk/mobile` to open Xcode.
+1. Run `npm run ios -w @lremote/mobile` to open Xcode.
 2. Select the **App** target, open **Signing & Capabilities** and choose your Team.
 3. Change **Bundle Identifier** to one of your own, such as `com.example.lremote`.
 4. Connect the iPhone or iPad, select it in the toolbar and press **Run**.
@@ -44,7 +44,7 @@ To try it without a device, run the server and the simulated host on the Mac, ch
 
 Requires Android Studio 2026.1.4 or later on Mac, Windows or Linux. The app runs on Android 8 and later with Android System WebView 111 or later.
 
-1. Run `npm run android -w @noidesk/mobile` to open Android Studio and wait for Gradle to finish.
+1. Run `npm run android -w @lremote/mobile` to open Android Studio and wait for Gradle to finish.
 2. On the phone, enable **Developer options > USB debugging** and connect the cable.
 3. Press **Run**. For an APK file, use **Build > Generate App Bundles or APKs > Generate APKs**.
 
@@ -80,9 +80,9 @@ Before releasing, change `appId` in `capacitor.config.ts`, `PRODUCT_BUNDLE_IDENT
 ## 4. Tests
 
 ```bash
-npm test -w @noidesk/mobile                                    # gestures, typing, zoom, key tables
-npm run build && npm run e2e -w @noidesk/mobile                # real server and simulated host, iOS origin
-ORIGIN=https://localhost npm run e2e -w @noidesk/mobile        # same, Android origin
+npm test -w @lremote/mobile                                    # gestures, typing, zoom, key tables
+npm run build && npm run e2e -w @lremote/mobile                # real server and simulated host, iOS origin
+ORIGIN=https://localhost npm run e2e -w @lremote/mobile        # same, Android origin
 ```
 
 The end-to-end tests run in Chromium with synthesised multi-touch and input method events. They do not replace real devices.

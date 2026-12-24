@@ -1,6 +1,6 @@
 # LRemote web controller
 
-Controls a Mac or Windows machine from a browser, on a computer, phone or tablet. It uses `@noidesk/core` and follows `docs/PROTOCOL.md`. Built with React 19 and Vite 8, both MIT licensed.
+Controls a Mac or Windows machine from a browser, on a computer, phone or tablet. It uses `@lremote/core` and follows `docs/PROTOCOL.md`. Built with React 19 and Vite 8, both MIT licensed.
 
 ## Build and run
 
@@ -12,17 +12,17 @@ npm run build
 WEB_DIR=../web/dist npm run server
 ```
 
-Open http://localhost:8787. To try it without a real machine, run `npm run sim` in another terminal and sign in as `sim@noidesk.local` / `noidesk-sim-2026`.
+Open http://localhost:8787. To try it without a real machine, run `npm run sim` in another terminal and sign in as `sim@lremote.local` / `lremote-sim-2026`.
 
 `WEB_DIR` is relative to `apps/server`, because npm starts the server there. An absolute path works too. In PowerShell: `$env:WEB_DIR='../web/dist'; npm run server`. The desktop app bundles this build when it acts as the server.
 
-For UI work, keep the server running, then run `npm run dev -w @noidesk/web` and open http://localhost:5173. Set `NOIDESK_SERVER` if the server is elsewhere.
+For UI work, keep the server running, then run `npm run dev -w @lremote/web` and open http://localhost:5173. Set `LREMOTE_SERVER` if the server is elsewhere.
 
 Other devices need https, because browsers only create device keys on secure pages.
 
 ## Name and icons
 
-Users see the name LRemote, which comes from `APP_NAME` in `@noidesk/protocol`. The page title, the manifest and the recovery-code file name repeat it. Package names, storage keys and protocol strings still say `noidesk`; changing them would sign existing devices out, so they change together in the switch planned in the root README.
+Users see the name LRemote, which comes from `APP_NAME` in `@lremote/protocol`. The page title, the manifest and the recovery-code file name repeat it. Some texts between devices still say `noidesk`; see "The old name" in `docs/DEVELOPMENT.md`. The browser's key store and settings move to their new names on the first visit.
 
 The logo is the symbol alone, never a wordmark. The files come from `brand` at the repository root. Where the logo stands in for text, its text alternative is the app name.
 
@@ -42,7 +42,7 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 - **Full screen:** the picture fills the page and only a small floating group remains, with the keyboard and toolbar buttons. Rotating a phone to landscape turns it on.
 - **Home Screen:** iPhone browsers keep their own bars. Adding the page to the Home Screen opens it without them.
 
-`src/touch/{gestures,typing,view}.ts` are copies of `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@noidesk/core` so both apps share one version.
+`src/touch/{gestures,typing,view}.ts` are copies of `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@lremote/core` so both apps share one version.
 
 ## New devices from the internet
 
@@ -51,10 +51,10 @@ A server at home refuses unknown devices from the internet with `pairing_closed`
 ## Tests
 
 ```bash
-npm run e2e -w @noidesk/web                                # installed Chrome
-E2E_BROWSER=/path/to/chromium npm run e2e -w @noidesk/web
-E2E_BROWSER=electron npm run e2e -w @noidesk/web           # Electron's Chromium, no touch steps
-E2E_ENGINE=firefox npm run e2e -w @noidesk/web             # needs Playwright's Firefox; same for webkit
+npm run e2e -w @lremote/web                                # installed Chrome
+E2E_BROWSER=/path/to/chromium npm run e2e -w @lremote/web
+E2E_BROWSER=electron npm run e2e -w @lremote/web           # Electron's Chromium, no touch steps
+E2E_ENGINE=firefox npm run e2e -w @lremote/web             # needs Playwright's Firefox; same for webkit
 ```
 
 The test starts its own server and simulated host. `E2E_SHOTS=<folder>` saves screenshots.

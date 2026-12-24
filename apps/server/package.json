@@ -1,5 +1,5 @@
 {
-  "name": "@noidesk/server",
+  "name": "@lremote/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "@nestjs/common": "^12.7.6",
     "@nestjs/core": "^12.7.6",
     "@nestjs/platform-express": "^12.7.6",
-    "@noidesk/protocol": "0.1.0",
+    "@lremote/protocol": "0.1.0",
     "hash-wasm": "^4.13.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
@@ -23,7 +23,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@noidesk/core": "^0.1.0",
+    "@lremote/core": "^0.1.0",
     "@types/express": "^5.0.6",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2"

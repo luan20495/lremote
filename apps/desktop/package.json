@@ -1,7 +1,7 @@
 {
-  "name": "@noidesk/desktop",
+  "name": "@lremote/desktop",
   "productName": "LRemote",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "LRemote for Mac and Windows",
@@ -20,8 +20,8 @@
     "koffi": "3.5.1"
   },
   "devDependencies": {
-    "@noidesk/core": "0.1.0",
-    "@noidesk/server": "^0.1.0",
+    "@lremote/core": "0.1.0",
+    "@lremote/server": "^0.1.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "electron": "^45.8.2",

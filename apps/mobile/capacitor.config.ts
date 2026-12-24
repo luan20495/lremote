@@ -3,7 +3,7 @@ import { KeyboardResize } from '@capacitor/keyboard';
 
 const config: CapacitorConfig = {
   // Change before publishing to a store: this ID cannot be changed after release.
-  appId: 'local.noidesk.mobile',
+  appId: 'uk.toolsmcp.lremote',
   appName: 'LRemote',
   webDir: 'dist',
   backgroundColor: '#101614',

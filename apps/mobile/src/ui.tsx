@@ -1,6 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { deviceCode, type DeviceView } from '@noidesk/core';
+import { deviceCode, type DeviceView } from '@lremote/core';
 import { onBack } from './lib/native.ts';
 
 const PATHS = {

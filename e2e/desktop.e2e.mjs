@@ -17,7 +17,7 @@ import { loadConfig } from '../apps/server/dist/config.js';
 const BASE = Number(process.env.E2E_DISPLAY ?? 81);
 const [DA, DB] = [`:${BASE}`, `:${BASE + 1}`];
 const root = join(import.meta.dirname, '..');
-const tmp = mkdtempSync(join(tmpdir(), 'noidesk-desk-'));
+const tmp = mkdtempSync(join(tmpdir(), 'lremote-desk-'));
 const shots = process.env.E2E_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 const procs = [];
@@ -40,7 +40,7 @@ const server = LOCAL ? { url: '', close: async () => undefined } : await start({
 const apps = [];
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, DISPLAY: display, NOIDESK_LOCAL_PORT: PORT, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);

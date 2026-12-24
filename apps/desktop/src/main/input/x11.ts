@@ -1,4 +1,4 @@
-import { KEYS } from '@noidesk/core';
+import { KEYS } from '@lremote/core';
 import koffi from 'koffi';
 import type { Backend, Button } from './types.js';
 

@@ -1,4 +1,4 @@
-import { ApiError, MemoryStore, NoiDeskClient, approvalMessage, generateDeviceKey, loginMessage, sign, type ServerMessage } from '@noidesk/core';
+import { ApiError, MemoryStore, LRemoteClient, approvalMessage, generateDeviceKey, loginMessage, sign, tokenMessage, type ServerMessage } from '@lremote/core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
@@ -12,7 +12,7 @@ const PASS = 'a rather long password 2026';
 const run = randomUUID().slice(0, 8);
 const mail = (n: string) => `${n}-${run}@example.test`;
 let server: Running;
-const clients: NoiDeskClient[] = [];
+const clients: LRemoteClient[] = [];
 
 before(async () => {
   server = await start({
@@ -27,7 +27,7 @@ after(async () => {
 });
 
 const make = (role: 'ui' | 'host' = 'ui', store = new MemoryStore()) => {
-  const c = new NoiDeskClient({ store, role });
+  const c = new LRemoteClient({ store, role });
   clients.push(c);
   return Object.assign(c, { store });
 };
@@ -367,7 +367,7 @@ test('a pending retry must not disturb a link that was reopened by hand', async 
 test('a session opened while the link is coming back reaches the other machine', async () => {
   const { a: host, b } = await pair('early');
   host.disconnect();
-  const h = new NoiDeskClient({ store: host.store, role: 'host' });
+  const h = new LRemoteClient({ store: host.store, role: 'host' });
   clients.push(h);
   await h.restore();
   h.connect();
@@ -390,7 +390,7 @@ test('a session opened while the link is coming back reaches the other machine',
 test('a server that is only down does not switch to the HTTPS channel', async () => {
   const { a } = await pair('down');
   const urls: string[] = [];
-  const spy = new NoiDeskClient({ store: a.store, fetch: async (u, i) => { urls.push(String(u)); if (String(u).endsWith('/health')) throw new TypeError('offline'); return fetch(u, i); }, WebSocket: NoWebSocket as unknown as typeof WebSocket });
+  const spy = new LRemoteClient({ store: a.store, fetch: async (u, i) => { urls.push(String(u)); if (String(u).endsWith('/health')) throw new TypeError('offline'); return fetch(u, i); }, WebSocket: NoWebSocket as unknown as typeof WebSocket });
   clients.push(spy);
   await spy.restore();
   spy.connect();
@@ -411,13 +411,13 @@ class NoWebSocket {
 test('a browser without WebSocket can still control through the HTTPS channel', async () => {
   const { a: host } = await pair('httpch');
   host.disconnect();
-  const h = new NoiDeskClient({ store: host.store, role: 'host' });
+  const h = new LRemoteClient({ store: host.store, role: 'host' });
   clients.push(h);
   await h.restore();
   h.connect();
   await until(() => h.link === 'online', 'host online');
 
-  const web = new NoiDeskClient({ store: new MemoryStore(), WebSocket: NoWebSocket as unknown as typeof WebSocket });
+  const web = new LRemoteClient({ store: new MemoryStore(), WebSocket: NoWebSocket as unknown as typeof WebSocket });
   clients.push(web);
   await web.login(p(mail('httpch'), { name: 'iPhone', platform: 'web', canHost: false }));
   let changed = 0;
@@ -483,7 +483,7 @@ test('addresses for other machines: no virtual adapters, real network first', ()
 test('refuses plain HTTP on the network', () => {
   assert.throws(() => loadConfig({ HOST: '0.0.0.0' }), /plain HTTP/);
   assert.equal(loadConfig({ TLS: 'self' }).host, '0.0.0.0');
-  assert.throws(() => NoiDeskClient.normalizeUrl('http://192.168.1.5:8787'), code('insecure'));
+  assert.throws(() => LRemoteClient.normalizeUrl('http://192.168.1.5:8787'), code('insecure'));
 });
 
 test('the message link refuses foreign websites and old versions', async () => {
@@ -515,7 +515,7 @@ test('addresses: private ranges, forwarded requests, one IPv6 network counts onc
 
 test('a home server reached through a tunnel', async (t) => {
   const home = await start({ ...loadConfig({ PORT: '0', TUNNEL_PORT: '0' }), tunnelPort: 0, dataDir: ':memory:', ipLimitScale: 100 });
-  const made: NoiDeskClient[] = [];
+  const made: LRemoteClient[] = [];
   t.after(async () => {
     for (const c of made) c.disconnect();
     await home.close();
@@ -523,7 +523,7 @@ test('a home server reached through a tunnel', async (t) => {
   const outside = `http://127.0.0.1:${home.tunnelPort}`;
   const reg = (serverUrl: string, extra = {}) => ({ serverUrl, email: mail('home'), password: PASS, name: 'Home PC', platform: 'windows' as const, canHost: true, ...extra });
   const fresh = (store = new MemoryStore()) => {
-    const c = new NoiDeskClient({ store });
+    const c = new LRemoteClient({ store });
     made.push(c);
     return Object.assign(c, { store });
   };
@@ -560,4 +560,27 @@ test('a pending device cannot open the door for others', async () => {
   const b = make();
   await b.login(p(mail('door'), { name: 'Phone', platform: 'ios' }));
   await assert.rejects(b.allowNewDevice(), code('device_pending'));
+});
+
+test('texts signed under the new name are accepted as well as the old one', async () => {
+  const post = async (path: string, body: unknown, token?: string) => {
+    const r = await fetch(`${server.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() as Record<string, any> };
+  };
+  const email = mail('names');
+  const nonce = async () => (await post('/auth/nonce', {})).body!['nonce'] as string;
+  const device = (publicKey: string) => ({ name: 'M', platform: 'mac', canHost: true, publicKey });
+  const [first, second] = [await generateDeviceKey(), await generateDeviceKey()];
+  let n = await nonce();
+  const a = await post('/auth/register', { email, password: PASS, signupCode: 'invite-me', nonce: n, device: device(first.publicKey), signature: await sign(first.privateKey, loginMessage(n, email, 'lremote')) });
+  assert.equal(a.status, 201);
+  n = await nonce();
+  const b = await post('/auth/login', { email, password: PASS, nonce: n, device: device(second.publicKey), signature: await sign(second.privateKey, loginMessage(n, email, 'noidesk')) });
+  const { accountId, device: me } = b.body!['me'];
+  n = await nonce();
+  assert.equal((await post('/auth/token', { deviceId: me.id, nonce: n, signature: await sign(second.privateKey, tokenMessage(n, me.id, 'lremote')) })).status, 201);
+  const forged = await sign(second.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged }, a.body!['token'])).status, 400);
+  const good = await sign(first.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good }, a.body!['token'])).status, 204);
 });

@@ -1,6 +1,6 @@
 /**
  * End-to-end test of the mobile app: real server, real simulated host, real WebRTC; touch input is synthesised through CDP.
- * Run after `npm run build` at the root:  npm run e2e -w @noidesk/mobile
+ * Run after `npm run build` at the root:  npm run e2e -w @lremote/mobile
  * ORIGIN=https://localhost uses the Android app's origin; the default is the iOS app's origin.
  * SHOTS=<directory> saves a screenshot of every screen.
  */
@@ -16,7 +16,7 @@ const here = import.meta.dirname;
 const root = join(here, '../../..');
 const { start } = await import(join(root, 'apps/server/dist/app.js'));
 const { loadConfig } = await import(join(root, 'apps/server/dist/config.js'));
-const tmp = mkdtempSync(join(tmpdir(), 'noidesk-mobile-'));
+const tmp = mkdtempSync(join(tmpdir(), 'lremote-mobile-'));
 const dist = join(tmp, 'dist');
 const shots = process.env.SHOTS;
 const origin = process.env.ORIGIN ?? 'capacitor://localhost';
@@ -123,7 +123,7 @@ try {
 
   await step('a failed sign-in explains why', async () => {
     await page.getByLabel('Máy chủ').fill(server.url);
-    await page.getByLabel('Email').fill('sim@noidesk.local');
+    await page.getByLabel('Email').fill('sim@lremote.local');
     const pass = page.locator('input[name=password]');
     await pass.fill('mật-khẩu-sai');
     await page.getByText('Mật khẩu đang có chữ có dấu').waitFor({ timeout: 2000 });
@@ -144,7 +144,7 @@ try {
     await page.getByLabel('Máy chủ').fill(server.url);
   });
   await step('signing in shows the approval code, matching the one on the computer', async () => {
-    await page.locator('input[name=password]').fill('noidesk-sim-2026');
+    await page.locator('input[name=password]').fill('lremote-sim-2026');
     await press('Đăng nhập');
     await page.getByText('Duyệt thiết bị này').waitFor({ timeout: 8000 });
     const code = await until('code', async () => { const t = (await page.locator('.code').innerText()).replace(/\s+/g, ''); return t.length === 12 && t; });
@@ -386,7 +386,7 @@ try {
       const C = window.sim.client.constructor;
       const mem = { v: null, load: async () => mem.v, save: async (x) => void (mem.v = x), clear: async () => void (mem.v = null) };
       window.extra = new C({ store: mem });
-      await extra.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Laptop mới', platform: 'mac', canHost: true });
+      await extra.login({ serverUrl, email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Laptop mới', platform: 'mac', canHost: true });
     }, server.url);
     await page.getByText('Laptop mới xin vào tài khoản').waitFor({ timeout: 5000 });
     assert.ok(await page.getByText('mà không phải hỏi lại').isVisible(), 'approval must state what it grants');
@@ -400,7 +400,7 @@ try {
       const C = window.sim.client.constructor;
       const mem = { v: null, load: async () => mem.v, save: async (x) => void (mem.v = x), clear: async () => void (mem.v = null) };
       try {
-        await new C({ store: mem }).login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Máy ở xa', platform: 'windows', canHost: true });
+        await new C({ store: mem }).login({ serverUrl, email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Máy ở xa', platform: 'windows', canHost: true });
         return 'ok';
       } catch (e) { return e.code; }
     }, outside);

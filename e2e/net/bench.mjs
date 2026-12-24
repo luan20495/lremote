@@ -95,8 +95,8 @@ async function main() {
     const view = await start('ndB', ['worker', 'viewer', join(tmp, 'view'), extra], { DISPLAY: ':92' });
     await until('trang xem', () => view('!!window.nd'));
     await view(`(async () => {
-      window.c = new nd.NoiDeskClient({ store: new nd.IndexedDbStore('v') });
-      await c.login({ serverUrl: 'https://10.9.3.2:8787', email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Xem', platform: 'web', canHost: false });
+      window.c = new nd.LRemoteClient({ store: new nd.IndexedDbStore('v') });
+      await c.login({ serverUrl: 'https://10.9.3.2:8787', email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Xem', platform: 'web', canHost: false });
       c.connect();
     })()`);
     await until('approved', () => view('c.reloadMe().then((m) => m.device.status === "approved")'));

@@ -1,10 +1,10 @@
-import { APP_NAME, ApiError, deviceCode, IndexedDbStore, NoiDeskClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, IndexedDbStore, LRemoteClient, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type Me } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop, type LocalServer, type Status } from './desktop-api.js';
 
 declare const DEFAULT_SERVER: string;
-const client = new NoiDeskClient({ store: new IndexedDbStore() });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
 const PLATFORM_NAME: Record<string, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux (thử nghiệm)', ios: 'iPhone, iPad', android: 'Android', web: 'Trình duyệt' };
 /** Electron prefixes errors from the main process with English text; strip it. */
 const PASSWORD_HINT = `Ít nhất ${PASSWORD_MIN} ký tự.`;
@@ -70,7 +70,7 @@ interface Cert {
 /** Whether a network error comes from a self-signed certificate that is not trusted yet. */
 async function untrustedCert(e: unknown, url: string): Promise<Cert | null> {
   if (!(e instanceof ApiError) || e.code !== 'network') return null;
-  const origin = NoiDeskClient.normalizeUrl(url);
+  const origin = LRemoteClient.normalizeUrl(url);
   const print = origin.startsWith('https') ? await desktop.checkCert(origin) : null;
   return print && { origin, print };
 }
@@ -121,7 +121,7 @@ function ServerAddress({ as, onDone }: { as: 'main' | 'alt'; onDone?: () => void
 function problem(f: { serverUrl: string; email: string; password: string; name: string }, mode: 'login' | 'register'): string | null {
   if (!f.serverUrl.trim()) return 'Nhập địa chỉ máy chủ, hoặc bấm "Dùng máy này làm máy chủ".';
   try {
-    NoiDeskClient.normalizeUrl(f.serverUrl);
+    LRemoteClient.normalizeUrl(f.serverUrl);
   } catch (e) {
     return e instanceof ApiError ? e.message : 'Địa chỉ máy chủ chưa đúng. Ví dụ: https://192.168.1.10:8787';
   }
@@ -223,7 +223,7 @@ function ServerCard({ server }: { server: LocalServer }) {
 }
 
 /** New devices are locked out from the internet until someone opens the door here. */
-function AddDevice() {
+function AddDevice({ waiting }: { waiting: number }) {
   const [until, setUntil] = useState<Date | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -231,6 +231,12 @@ function AddDevice() {
     const t = setTimeout(() => setUntil(null), until.getTime() - Date.now());
     return () => clearTimeout(t);
   }, [until]);
+  // The door closes behind the one device that came in.
+  const seen = useRef(waiting);
+  useEffect(() => {
+    if (waiting > seen.current) setUntil(null);
+    seen.current = waiting;
+  }, [waiting]);
   return (
     <div className="card"><h2>Thêm thiết bị</h2>
       <p className="muted">Trong cùng mạng: mở {APP_NAME} hoặc trang web trên thiết bị mới rồi đăng nhập. Từ internet: bấm nút dưới đây trước.</p>
@@ -476,7 +482,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
           {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài {APP_NAME} lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
         {s.server && <ServerCard server={s.server} />}
         {others.length > 0 && <div className="card"><h2>Điện thoại và trình duyệt</h2>{rows(others)}</div>}
-        <AddDevice />
+        <AddDevice waiting={list?.filter((d) => d.status === 'pending').length ?? 0} />
       </>}
       {tab === 'history' && <History />}
       {tab === 'settings' && <SettingsPage s={s} me={me} onSignOut={onSignOut} />}

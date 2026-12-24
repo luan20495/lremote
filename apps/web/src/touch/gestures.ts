@@ -1,4 +1,4 @@
-// Copied verbatim from apps/mobile/src/lib/gestures.ts so both apps behave the same. Should move into @noidesk/core.
+// Copied verbatim from apps/mobile/src/lib/gestures.ts so both apps behave the same. Should move into @lremote/core.
 /**
  * Turns multi-finger gestures into mouse actions. Free of DOM and network access, so it can be unit tested.
  *

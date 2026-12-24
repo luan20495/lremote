@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, SignalSigner, SignalVerifier, verify, type DeviceCert,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, type DeviceCert,
 } from './index.js';
 
 const ACC = 'acc';
@@ -135,4 +135,24 @@ test('switching apps across systems: Alt+Tab becomes Cmd+Tab and back', () => {
   assert.equal(run(true, false, '+MetaLeft +Tab -Tab -MetaLeft'), '+ControlLeft -ControlLeft +AltLeft +Tab -Tab -AltLeft');
   assert.equal(run(false, true, '+AltLeft +KeyA -KeyA -AltLeft +ControlLeft +KeyC -KeyC -ControlLeft'), '+AltLeft +KeyA -KeyA -AltLeft +MetaLeft +KeyC -KeyC -MetaLeft');
   assert.equal(run(false, false, '+AltLeft +Tab -Tab -AltLeft'), '+AltLeft +Tab -Tab -AltLeft');
+});
+
+test('a device keeps its code across versions, so old and new apps show the same one', async () => {
+  assert.equal(await deviceCode('BExampleKeyForTheCodeTest_0123456789'), 'GCVY-3XWK-RDVB');
+});
+
+test('approvals and handshakes signed under either name are accepted, other names are not', async () => {
+  const [root, a, b, c] = [await dev('root'), await dev('a'), await dev('b'), await dev('c')];
+  const under = async (d: Dev, by: Dev, name: string): Promise<DeviceCert> => ({
+    ...(await cert(d, by)), approvalSig: await sign(by.key.privateKey, approvalMessage(ACC, d.id, d.key.publicKey, name as 'lremote')),
+  });
+  const certs = [await cert(root, null), await under(a, root, 'noidesk'), await under(b, a, 'lremote'), await under(c, a, 'other')];
+  const anchors = { root: root.key.publicKey };
+  assert.equal(await isTrusted(ACC, 'b', certs, anchors), true);
+  assert.equal(await isTrusted(ACC, 'c', certs, anchors), false);
+  assert.equal((await findRoot(ACC, 'b', certs))?.id, 'root');
+  const { body } = await new SignalSigner(a.key.privateKey, 's', 'a', 'b').seal({ kind: 'request', name: 'A' });
+  const open = () => new SignalVerifier(a.key.publicKey, 's', 'a', 'b');
+  for (const name of ['lremote', 'noidesk'] as const) assert.equal((await open().open(body, await sign(a.key.privateKey, signalMessage(body, name)))).kind, 'request');
+  await assert.rejects(open().open(body, await sign(a.key.privateKey, `other-signal-v1\n${body}`)));
 });

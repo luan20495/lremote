@@ -1,8 +1,8 @@
 import {
   MAX_CLIPBOARD, parseObject, APP_NAME, KeyMapper, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
-} from '@noidesk/protocol';
-import type { NoiDeskClient } from './client.js';
+} from '@lremote/protocol';
+import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
 
 /** waiting: calling the other machine, which may be asking the person there. */
@@ -56,6 +56,7 @@ const REASONS: Record<string, string> = {
   denied: 'Máy kia đã từ chối.',
   timeout: 'Không ai bấm đồng ý trên máy kia.',
   busy: 'Máy kia đang được một thiết bị khác điều khiển.',
+  replaced: 'Thiết bị khác đã vào máy này.',
   untrusted: 'Máy kia chưa tin thiết bị này. Hãy xác nhận trên chính máy đó.',
   'no-permission': `Máy kia chưa cấp quyền ghi màn hình cho ${APP_NAME}.`,
   'host-stopped': 'Người ở máy kia đã ngắt phiên.',
@@ -101,7 +102,7 @@ export class ViewerSession extends Emitter<Events> {
   private chain: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly client: NoiDeskClient,
+    private readonly client: LRemoteClient,
     readonly host: DeviceView,
     private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration },
   ) {

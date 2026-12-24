@@ -1,4 +1,4 @@
-import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type LinkState, type Me, type NoiDeskClient } from '@noidesk/core';
+import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type LinkState, type Me, type LRemoteClient } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brand } from './App.js';
 import { errorText, platformText, timeText } from './env.js';
@@ -11,7 +11,7 @@ interface Row extends DeviceView {
 type Open = { kind: 'approve' | 'trust' | 'rename' | 'revoke'; device: Row } | { kind: 'add' | 'history' | 'password' | 'signout' } | null;
 
 export function Home({ client, me, link, onConnect, onSignOut }: {
-  client: NoiDeskClient; me: Me; link: LinkState; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;
+  client: LRemoteClient; me: Me; link: LinkState; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;
 }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problem, setProblem] = useState('');
@@ -170,7 +170,7 @@ function approvedUnder(id: string, rows: Row[]): Row[] {
   return out;
 }
 
-interface DeviceDialog { client: NoiDeskClient; device: Row; onClose: () => void; onDone: () => void }
+interface DeviceDialog { client: LRemoteClient; device: Row; onClose: () => void; onDone: () => void }
 
 function Approve({ client, device, onClose, onDone }: DeviceDialog) {
   const { busy, error, run } = useAction();
@@ -241,7 +241,7 @@ function Revoke({ client, device, children, onClose, onDone }: DeviceDialog & { 
 }
 
 /** A server at home refuses unknown devices from the internet until an approved device lets one in. */
-function AddDevice({ client, until, onOpened, onClose }: { client: NoiDeskClient; until: Date | null; onOpened: (until: Date) => void; onClose: () => void }) {
+function AddDevice({ client, until, onOpened, onClose }: { client: LRemoteClient; until: Date | null; onOpened: (until: Date) => void; onClose: () => void }) {
   const { busy, error, run } = useAction();
   return (
     <Dialog title="Thêm thiết bị" onClose={onClose}>
@@ -262,7 +262,7 @@ const KINDS: Record<string, string> = {
   'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 
-function History({ client, onClose }: { client: NoiDeskClient; onClose: () => void }) {
+function History({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
   const [items, setItems] = useState<HistoryItem[] | null>(null);
   const { error, run } = useAction();
   useEffect(() => void run(async () => setItems(await client.history())), [client]);
@@ -278,7 +278,7 @@ function History({ client, onClose }: { client: NoiDeskClient; onClose: () => vo
   );
 }
 
-function Password({ client, onClose }: { client: NoiDeskClient; onClose: () => void }) {
+function Password({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [ok, setOk] = useState(false);

@@ -1,5 +1,5 @@
 {
-  "name": "@noidesk/simulator",
+  "name": "@lremote/simulator",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,6 @@
     "build": "node build.mjs && tsc -p tsconfig.json",
     "start": "node start.mjs"
   },
-  "dependencies": { "@noidesk/core": "0.1.0" },
+  "dependencies": { "@lremote/core": "0.1.0" },
   "devDependencies": { "electron": "^45.8.2", "esbuild": "^0.28.2" }
 }

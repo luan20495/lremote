@@ -1,4 +1,4 @@
-appId: com.noidesk.app
+appId: uk.toolsmcp.lremote
 productName: LRemote
 directories: { output: release, buildResources: build }
 files:
@@ -26,6 +26,8 @@ win:
   target: [nsis]
   icon: build/icon.png
 nsis:
+  # The id Windows knows the installed app by. It comes from the first app id and must never change, or updates install a second copy.
+  guid: 1f110eac-d5f8-5d7b-8bba-2bc1822b0aed
   oneClick: true
   perMachine: false
   # The server's accounts live in the data folder, so uninstalling must not erase it.

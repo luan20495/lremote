@@ -1,5 +1,5 @@
 {
-  "name": "@noidesk/mobile",
+  "name": "@lremote/mobile",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -22,7 +22,7 @@
     "@capacitor/haptics": "^9.0.0",
     "@capacitor/ios": "^9.2.1",
     "@capacitor/keyboard": "^9.0.0",
-    "@noidesk/core": "0.1.0",
+    "@lremote/core": "0.1.0",
     "preact": "^10.29.8"
   },
   "devDependencies": {

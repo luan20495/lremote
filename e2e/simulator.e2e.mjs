@@ -13,7 +13,7 @@ import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
 const root = join(import.meta.dirname, '..');
-const tmp = mkdtempSync(join(tmpdir(), 'noidesk-e2e-'));
+const tmp = mkdtempSync(join(tmpdir(), 'lremote-e2e-'));
 const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
 let xvfb;
 if (process.platform === 'linux' && !process.env.DISPLAY) {
@@ -72,8 +72,8 @@ try {
           super('ws://127.0.0.1:9/');
         }
       }
-      const c = (window.c = new nd.NoiDeskClient({ store: new nd.IndexedDbStore('viewer'), ...(noWs ? { WebSocket: Broken } : {}) }));
-      await c.login({ serverUrl, email: 'sim@noidesk.local', password: 'noidesk-sim-2026', name: 'Test web', platform: 'web', canHost: false });
+      const c = (window.c = new nd.LRemoteClient({ store: new nd.IndexedDbStore('viewer'), ...(noWs ? { WebSocket: Broken } : {}) }));
+      await c.login({ serverUrl, email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Test web', platform: 'web', canHost: false });
       c.connect();
     }, [server.url, process.env.E2E_NO_WS === '1']);
     await until('approved', () => viewer.evaluate(async () => (await c.reloadMe()).device.status === 'approved'));
@@ -175,15 +175,23 @@ try {
     });
   }
 
-  await step('a second session is told busy', async () => {
-    const r = await viewer.evaluate(async () => {
+  await step('another device is told busy, the same device takes its place back', async () => {
+    const again = () => viewer.evaluate(async () => {
       const host = (await c.devices()).find((d) => d.hosting);
       const s2 = new nd.ViewerSession(c, host, { viewerIsMac: false });
-      const done = new Promise((ok) => s2.on('state', (e) => e.state === 'ended' && ok(e.reason)));
+      const done = new Promise((ok) => s2.on('state', (e) => ['ended', 'connected'].includes(e.state) && ok(e.reason ?? e.state)));
       await s2.start();
-      return done;
+      const r = await done;
+      if (r === 'connected') window.s = s2;
+      return r;
     });
-    assert.equal(r, 'busy');
+    await sim.evaluate(() => { sim.agent.current.realPeer = sim.agent.current.peerId; sim.agent.current.peerId = 'someone-else'; });
+    assert.equal(await again(), 'busy');
+    await sim.evaluate(() => { sim.agent.current.peerId = sim.agent.current.realPeer; });
+    await viewer.evaluate(() => { window.first = null; s.on('state', (e) => { if (e.state === 'ended') window.first = e.reason; }); });
+    assert.equal(await again(), 'connected');
+    assert.equal(await until('the first one is told', () => viewer.evaluate(() => window.first)), 'replaced');
+    await viewer.evaluate(() => s.on('state', (e) => states.push(e)));
   });
 
   await step('the person at the machine presses stop', async () => {

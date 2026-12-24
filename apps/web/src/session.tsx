@@ -1,7 +1,7 @@
 import {
   APP_NAME, attachKeyboardMouse, MAX_CLIPBOARD, reasonText, SHORTCUTS, ViewerSession,
-  type DeviceView, type HostInfo, type LinkStats, type NoiDeskClient, type QualityMode, type ViewerState,
-} from '@noidesk/core';
+  type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
+} from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from './env.js';
 import { attachPaste } from './paste.js';
@@ -39,7 +39,7 @@ const HOME_TEXT = `Muốn ẩn cả thanh của trình duyệt: bấm Chia sẻ,
 
 type Panel = 'keys' | 'text' | 'more' | 'guide' | null;
 
-export function SessionScreen({ client, host, onClose }: { client: NoiDeskClient; host: DeviceView; onClose: () => void }) {
+export function SessionScreen({ client, host, onClose }: { client: LRemoteClient; host: DeviceView; onClose: () => void }) {
   const [attempt, setAttempt] = useState(0);
   const [blocked, setBlocked] = useState(0);
   // An edge swipe on a phone easily goes back by accident, so keep the user in the session.
@@ -58,7 +58,7 @@ export function SessionScreen({ client, host, onClose }: { client: NoiDeskClient
   return <Session key={attempt} client={client} host={host} blocked={blocked} onClose={onClose} onRetry={() => setAttempt((n) => n + 1)} />;
 }
 
-function Session({ client, host, blocked, onClose, onRetry }: { client: NoiDeskClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
+function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
   const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac }), { swapModifiers: savedSwap() }));
   const [state, setState] = useState<ViewerState>('waiting');
   const [ended, setEnded] = useState('');

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { Me, NoiDeskClient } from '@noidesk/core';
+import type { Me, LRemoteClient } from '@lremote/core';
 import { Button, Code, errorText } from '../ui.tsx';
 
 /** A new device shows its own code and waits for an existing device to approve it. */
-export function Pending({ client, me, onChange, onCancel }: { client: NoiDeskClient; me: Me; onChange: (m: Me) => void; onCancel: () => void }) {
+export function Pending({ client, me, onChange, onCancel }: { client: LRemoteClient; me: Me; onChange: (m: Me) => void; onCancel: () => void }) {
   const [recover, setRecover] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');

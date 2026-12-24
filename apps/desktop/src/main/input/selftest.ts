@@ -1,5 +1,5 @@
 /**
- * Self-test of input on a real machine: npm run selftest -w @noidesk/desktop
+ * Self-test of input on a real machine: npm run selftest -w @lremote/desktop
  * Moves the pointer to a few points and reads it back. It clicks and types nothing.
  */
 import { createBackend } from './index.js';

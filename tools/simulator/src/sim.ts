@@ -1,4 +1,4 @@
-import { ApiError, deviceCode, HostAgent, IndexedDbStore, NoiDeskClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent, type Platform } from '@noidesk/core';
+import { ApiError, deviceCode, HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent, type Platform } from '@lremote/core';
 
 const q = new URLSearchParams(location.search);
 const get = (k: string) => q.get(k) ?? '';
@@ -115,7 +115,7 @@ const bridge: HostBridge = {
   },
 };
 
-const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-sim'), role: 'host' });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: get('platform') });
 Object.assign(window, { sim: { client, agent, state: () => ({ text, clip, cursor, clicks, scroll, keys: [...keys], buttons: [...buttons], shown: shown.id, controlled }) } });
 

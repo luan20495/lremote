@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import { IndexedDbStore, NoiDeskClient, type DeviceView, type Me } from '@noidesk/core';
+import { IndexedDbStore, LRemoteClient, type DeviceView, type Me } from '@lremote/core';
 import { goBack } from './lib/native.ts';
 import { Button, errorText } from './ui.tsx';
 import { Devices } from './screens/Devices.tsx';
@@ -7,7 +7,7 @@ import { Login } from './screens/Login.tsx';
 import { Pending } from './screens/Pending.tsx';
 import { Session } from './screens/Session.tsx';
 
-const client = new NoiDeskClient({ store: new IndexedDbStore('noidesk-mobile') });
+const client = new LRemoteClient({ store: new IndexedDbStore('lremote-mobile') });
 // End-to-end tests read state through this; it holds no key or password.
 if (import.meta.env.MODE === 'e2e') Object.assign(window, { client, goBack });
 

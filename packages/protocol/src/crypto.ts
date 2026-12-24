@@ -44,7 +44,10 @@ export async function verify(publicKey: string, message: string, signature: stri
 // Leaves out characters that are easy to confuse (0 O 1 I L U).
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-/** A 12-character code that people compare by eye on two screens when approving a device. */
+/**
+ * A 12-character code that people compare by eye on two screens when approving a device.
+ * The text in front of the key must stay as it is: two versions of the app have to show the same code.
+ */
 export async function deviceCode(publicKey: string): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`noidesk-code-v1\n${publicKey}`)));
   let n = 0n;
@@ -58,8 +61,20 @@ export async function deviceCode(publicKey: string): Promise<string> {
   return out;
 }
 
-export const loginMessage = (nonce: string, email: string) => `noidesk-login-v1\n${nonce}\n${email}`;
-export const tokenMessage = (nonce: string, deviceId: string) => `noidesk-token-v1\n${nonce}\n${deviceId}`;
-export const approvalMessage = (accountId: string, deviceId: string, publicKey: string) =>
-  `noidesk-approve-v1\n${accountId}\n${deviceId}\n${publicKey}`;
-export const signalMessage = (body: string) => `noidesk-signal-v1\n${body}`;
+/**
+ * Signed texts begin with the app's name. It was NoiDesk until 0.1.4, and devices update at different times, so
+ * this version accepts both names and still signs with the first one. See "The old name" in docs/DEVELOPMENT.md.
+ */
+export type SignedName = 'lremote' | 'noidesk';
+export const SIGNS_AS: SignedName = 'noidesk';
+
+export const loginMessage = (nonce: string, email: string, name: SignedName = SIGNS_AS) => `${name}-login-v1\n${nonce}\n${email}`;
+export const tokenMessage = (nonce: string, deviceId: string, name: SignedName = SIGNS_AS) => `${name}-token-v1\n${nonce}\n${deviceId}`;
+export const approvalMessage = (accountId: string, deviceId: string, publicKey: string, name: SignedName = SIGNS_AS) =>
+  `${name}-approve-v1\n${accountId}\n${deviceId}\n${publicKey}`;
+export const signalMessage = (body: string, name: SignedName = SIGNS_AS) => `${name}-signal-v1\n${body}`;
+
+/** Checks a signature over one of the texts above, under either name. */
+export async function verifyNamed(publicKey: string, text: (name: SignedName) => string, signature: string): Promise<boolean> {
+  return (await verify(publicKey, text('lremote'), signature)) || (await verify(publicKey, text('noidesk'), signature));
+}

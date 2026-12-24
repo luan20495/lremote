@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@noidesk/protocol';
+import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@lremote/protocol';
 import type { Request, Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';

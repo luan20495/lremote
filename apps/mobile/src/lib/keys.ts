@@ -1,5 +1,5 @@
 /** Shortcuts for the remote computer's OS, and mapping from characters to physical keys. */
-import { SHORTCUTS } from '@noidesk/core';
+import { SHORTCUTS } from '@lremote/core';
 
 export type Mod = 'ctrl' | 'alt' | 'shift' | 'meta';
 export const MOD_CODE: Record<Mod, string> = { ctrl: 'ControlLeft', alt: 'AltLeft', shift: 'ShiftLeft', meta: 'MetaLeft' };

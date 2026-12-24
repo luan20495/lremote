@@ -203,7 +203,7 @@ test('keeps the text size when the keyboard opens and refits on rotation', () =>
 
 // --- Keys ---
 test('every shortcut key exists in the protocol', async () => {
-  const { KEYS } = await import('@noidesk/protocol');
+  const { KEYS } = await import('@lremote/protocol');
   const codes = [...shortcuts(true), ...shortcuts(false)].flatMap((s) => s.codes).concat([true, false].flatMap((m) => extraKeys(m).map((k) => k.code)), Object.values(MOD_CODE));
   for (const ch of 'aZđỆ09-=[]\\;\'`,./_+{}|:"~<>?!@#$%^&*() ') codes.push(charToKey(ch)!.code);
   for (const c of codes) assert.ok(Object.hasOwn(KEYS, c), c);

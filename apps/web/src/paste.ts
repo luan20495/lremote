@@ -1,4 +1,4 @@
-import type { ViewerSession } from '@noidesk/core';
+import type { ViewerSession } from '@lremote/core';
 import { viewerIsMac } from './env.js';
 
 /**

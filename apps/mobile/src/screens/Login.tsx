@@ -1,10 +1,10 @@
 import { useState } from 'preact/hooks';
-import { ApiError, type Me, type NoiDeskClient } from '@noidesk/core';
+import { ApiError, type Me, type LRemoteClient } from '@lremote/core';
 import { defaultName, platform } from '../lib/native.ts';
 import { prefs, setPref } from '../lib/prefs.ts';
 import { Button, errorText } from '../ui.tsx';
 
-export function Login({ client, notice, onDone }: { client: NoiDeskClient; notice: string; onDone: (m: Me) => void }) {
+export function Login({ client, notice, onDone }: { client: LRemoteClient; notice: string; onDone: (m: Me) => void }) {
   const [server, setServer] = useState(prefs.server);
   const [email, setEmail] = useState(prefs.email);
   const [password, setPassword] = useState('');

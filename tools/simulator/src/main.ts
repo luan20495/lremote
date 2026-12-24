@@ -21,7 +21,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 if (!process.env['SIM_NO_TUNE']) app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 if (process.getuid?.() === 0) app.commandLine.appendSwitch('no-sandbox');
-app.setPath('userData', arg('data', join(app.getPath('appData'), viewer ? 'noidesk-test-viewer' : 'noidesk-sim')));
+app.setPath('userData', arg('data', join(app.getPath('appData'), viewer ? 'lremote-test-viewer' : 'lremote-sim')));
 
 void app.whenReady().then(() => {
   protocol.handle('app', (req) => {
@@ -32,9 +32,9 @@ void app.whenReady().then(() => {
   const win = new BrowserWindow({ width: 1000, height: 700, webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
   win.webContents.on('console-message', (e) => console.log(e.message));
   const q = new URLSearchParams({
-    server: server.origin, email: arg('email', 'sim@noidesk.local'), password: arg('password', 'noidesk-sim-2026'),
+    server: server.origin, email: arg('email', 'sim@lremote.local'), password: arg('password', 'lremote-sim-2026'),
     signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Simulator'), platform: arg('platform', 'windows'), motion: arg('motion', '0'),
   });
-  void win.loadURL(`app://noidesk/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
+  void win.loadURL(`app://lremote/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
 });
 app.on('window-all-closed', () => app.quit());
