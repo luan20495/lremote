@@ -1,10 +1,11 @@
-import { APP_NAME } from '@lremote/core';
+import { APP_NAME, isKey } from '@lremote/core';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, Tray, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
+import { adminInput, changeAdminInput } from './admin-input.js';
 import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
 import type { FromMacKeys } from './mac-keys-process.js';
@@ -52,7 +53,7 @@ const host = new HostControl({
   cursor: (c) => agent?.webContents.send('host:cursor', c),
 });
 
-const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), autostart: app.getLoginItemSettings().openAtLogin });
+const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), admin: adminInput(), autostart: app.getLoginItemSettings().openAtLogin });
 const broadcast = () => ui?.webContents.send('status', status());
 
 // --- Windows ---
@@ -265,6 +266,21 @@ handle(fromUi, 'app:service', async (what: unknown) => {
     if (response !== 0 || host.controlledBy) return;
   }
   await changeService(what, broadcast);
+});
+/** `to`: this machine's key and the devices allowed in, with names to show; null turns it off. */
+handle(fromUi, 'app:admin-input', async (to: { host: string; devices: { name: string; publicKey: string }[] } | null) => {
+  if (!ui) return;
+  if (host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
+  if (to) {
+    if (!isKey(to.host) || !Array.isArray(to.devices) || !to.devices.length || !to.devices.every((d) => isKey(d.publicKey))) return;
+    const { response } = await dialog.showMessageBox(ui, {
+      type: 'question', message: 'Cho các thiết bị này dùng cả cửa sổ quản trị?',
+      detail: `${to.devices.map((d) => `• ${String(d.name).slice(0, 80)}`).join('\n')}\n\nChúng bấm chuột và gõ phím được trên mọi cửa sổ của PC này, kể cả PowerShell quản trị và Task Manager, nên chỉ cho thiết bị của chính bạn. Windows sẽ hỏi quyền quản trị một lần.\n\nHộp hỏi quyền của Windows và màn hình khoá vẫn phải bấm tại PC.`,
+      buttons: ['Cho phép', 'Huỷ'], defaultId: 0, cancelId: 1,
+    });
+    if (response !== 0 || host.controlledBy) return;
+  }
+  await changeAdminInput(to && { host: to.host, devices: to.devices.map((d) => d.publicKey) }, broadcast);
 });
 handle(fromUi, 'app:server-emails', () => askServer({ do: 'emails' }));
 /** Resetting a password needs no old password, so someone must be at the server machine itself. */

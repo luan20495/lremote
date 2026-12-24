@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, type DeviceCert,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, type DeviceCert, type InputEvent,
 } from './index.js';
 
 const ACC = 'acc';
@@ -162,4 +162,31 @@ test('approvals and handshakes signed under either name are accepted, other name
   const open = () => new SignalVerifier(a.key.publicKey, 's', 'a', 'b');
   for (const name of ['lremote', 'noidesk'] as const) assert.equal((await open().open(body, await sign(a.key.privateKey, signalMessage(body, name)))).kind, 'request');
   await assert.rejects(open().open(body, await sign(a.key.privateKey, `other-signal-v1\n${body}`)));
+});
+
+test('guarded input: only a listed device with its own key, for this machine and this connection, is accepted', async () => {
+  const [pc, mac, other] = await Promise.all([generateDeviceKey(), generateDeviceKey(), generateDeviceKey()]);
+  const helper = () => GuardTwin.create(pc.publicKey, [mac.publicKey]);
+  const one = await helper();
+  const good = await GuardedInput.create(mac.privateKey, pc.publicKey, one.helperKey);
+  assert.equal(await one.accept(other.publicKey, good.grant), false, 'not listed');
+  assert.equal(await one.accept(mac.publicKey, (await GuardedInput.create(other.privateKey, pc.publicKey, one.helperKey)).grant), false, 'signed by another device');
+  assert.equal(await one.accept(mac.publicKey, (await GuardedInput.create(mac.privateKey, other.publicKey, one.helperKey)).grant), false, 'meant for another machine');
+  assert.equal(await (await helper()).accept(mac.publicKey, good.grant), false, 'meant for another connection');
+  const move = await good.seal({ t: 'm', n: 7, x: 0.5, y: 1 });
+  assert.equal(await one.open(move!), null, 'nothing before the grant');
+  assert.equal(await one.accept(mac.publicKey, good.grant), true);
+  assert.deepEqual(await one.open(move!), { n: 7, event: new Uint8Array([109, 0, 128, 255, 255]) });
+  const bent = new Uint8Array(move!.slice(0));
+  bent[0] = 8;
+  assert.equal(await one.open(bent.buffer), null, 'the number is protected too');
+});
+
+test('guarded input: the layout that input.c reads', () => {
+  const hex = (e: InputEvent) => { const b = packInput(e); return b && Buffer.from(b).toString('hex'); };
+  assert.equal(hex({ t: 'b', n: 1, b: 2, d: true, x: 0, y: 1 }), '6202010000ffff');
+  assert.equal(hex({ t: 'w', n: 1, dx: 0, dy: -100, s: true }), '77000000006079feff01');
+  assert.equal(hex({ t: 'k', n: 1, c: 'ArrowUp', d: false }), '6b48e000');
+  assert.equal(hex({ t: 'x', n: 1, s: 'ế' }), '78bf1e');
+  assert.equal(hex({ t: 'r', n: 1 }), '72');
 });

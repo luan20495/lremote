@@ -8,5 +8,5 @@ tool() { command -v "x86_64-w64-mingw32-$1" || command -v "$1" || { echo "MinGW-
 GCC=$(tool gcc); WINDRES=$(tool windres)
 cp service.rc service.manifest service.ico "$T/"
 (cd "$T" && "$WINDRES" service.rc -O coff -o service.res)
-"$GCC" -O2 -Wall -Wextra -Wno-missing-field-initializers -municode -mwindows -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -static -s service.c "$T/service.res" -o "$O/LRemoteService.exe" \
+"$GCC" -O2 -Wall -Wextra -Wno-missing-field-initializers -municode -mwindows -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -static -s service.c input.c common.c "$T/service.res" -o "$O/LRemoteService.exe" \
   -ladvapi32 -lshell32 -lole32 -luuid -luser32 -lbcrypt

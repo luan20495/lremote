@@ -460,6 +460,45 @@ function Service({ s: { service, server } }: { s: Status }) {
   );
 }
 
+/** Windows drops input for administrator windows unless this is on. The list of devices is fixed until someone at the PC changes it. */
+function AdminWindows({ s: { admin, controlledBy }, me }: { s: Status; me: Me }) {
+  const [error, setError] = useState('');
+  const [known, setMine] = useState<DeviceView[] | null>(null);
+  useEffect(() => {
+    const load = () => void client.devices().then(async (l) => {
+      const ok = await Promise.all(l.map(async (d) => d.status === 'approved' && d.id !== me.device.id && (await client.trusts(d.id, l))));
+      setMine(l.filter((_d, i) => ok[i]));
+    }, () => undefined);
+    load();
+    return client.on('devices', load);
+  }, []);
+  const mine = known ?? [];
+  const host = client.identity?.publicKey ?? '';
+  const isIn = (d: DeviceView) => admin.devices.includes(d.publicKey);
+  const missing = mine.filter((d) => !isIn(d));
+  // After the machine signed in anew, the old list names a machine that no longer exists.
+  const stale = admin.on && known !== null && (admin.outdated || admin.host !== host || admin.devices.some((k) => !mine.some((d) => d.publicKey === k)));
+  const go = (to: Parameters<typeof desktop.adminInput>[0]) => () => { setError(''); desktop.adminInput(to).catch((e) => setError(errorText(e))); };
+  const all = { host, devices: mine.map(({ name, publicKey }) => ({ name, publicKey })) };
+  return (
+    <div className="service">
+      <p><b>Điều khiển cả cửa sổ quản trị</b>: {admin.busy ? 'đang đổi…' : admin.on ? 'đang bật' : 'đang tắt'}</p>
+      <p className="muted small">{admin.on
+        ? `Dùng được: ${mine.filter(isIn).map((d) => d.name).join(', ') || 'chưa có thiết bị nào'}. Hộp hỏi quyền của Windows và màn hình khoá vẫn phải bấm tại PC.`
+        : 'Khi tắt, Windows chặn chuột và phím từ xa mỗi khi có cửa sổ quản trị ở trước, như PowerShell quản trị hay Task Manager.'}</p>
+      {admin.on && missing.length > 0 && <p className="caution">Chưa có trong danh sách: {missing.map((d) => d.name).join(', ')}. Bấm Cập nhật để thêm.</p>}
+      {stale && !missing.length && <p className="caution">Danh sách hoặc phiên bản đã cũ. Bấm Cập nhật.</p>}
+      <div className="row wrap">
+        {!admin.on ? <button disabled={admin.busy || !!controlledBy || !mine.length} onClick={go(all)}>Bật cho {mine.length} thiết bị của tôi</button> : <>
+          {(stale || missing.length > 0) && <button disabled={admin.busy || !!controlledBy || !mine.length} onClick={go(all)}>Cập nhật</button>}
+          <button disabled={admin.busy || !!controlledBy} onClick={go(null)}>Tắt</button></>}
+      </div>
+      {known && !mine.length && !admin.on && <p className="muted small">Duyệt một thiết bị khác trước.</p>}
+      {error && <p className="bad" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () => void }) {
   const [pw, setPw] = useState({ current: '', next: '' });
   const [msg, setMsg] = useState('');
@@ -479,7 +518,8 @@ function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () =
         <label className="check"><input type="checkbox" checked={s.settings.clipboard} onChange={(e) => void desktop.setSettings({ clipboard: e.target.checked })} /><span>Dùng chung clipboard (chữ) khi đang điều khiển</span></label>
         <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở {APP_NAME} khi đăng nhập vào máy</span></label>
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
-        <Permissions s={s} /></div>
+        <Permissions s={s} />
+        {s.admin.supported && <AdminWindows s={s} me={me} />}</div>
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
         {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button>{!s.service.on && <button disabled={s.service.busy} onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}</div>}
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}

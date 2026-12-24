@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
   startServer: call('app:start-server'),
   serverConfig: call('app:server-config'),
   service: call('app:service'),
+  adminInput: call('app:admin-input'),
   serverEmails: call('app:server-emails'),
   resetPassword: call('app:reset-password'),
   stopServer: call('app:stop-server'),

@@ -1,5 +1,5 @@
 # Drives two real copies of the app on a real Windows desktop: clicks, the title bar and its buttons, the sign, and a
-# window with higher rights. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
+# window with higher rights, without and with the helper for administrator windows. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
 name: Windows input
 on:
   workflow_dispatch:
@@ -36,6 +36,7 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
           npm run build
+          bash apps/desktop/service/build.sh apps/desktop/native
       - name: Input unit tests
         working-directory: app
         run: npm test -w @lremote/desktop

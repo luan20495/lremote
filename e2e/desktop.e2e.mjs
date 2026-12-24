@@ -5,11 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
+import { GuardTwin } from '../packages/protocol/dist/index.js';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
@@ -45,7 +47,7 @@ const server = LOCAL ? { url: '', close: async () => undefined } : await start({
 const apps = [];
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);
@@ -331,6 +333,58 @@ try {
     await until('text', () => readFileSync(typed, 'utf8').length > before, 2000);
     assert.ok(stuck, 'the main process was still stuck');
     await block;
+  });
+
+  await step('with the helper for administrator windows, input goes to it encrypted, and only from devices it knows', async () => {
+    const pcKey = await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey);
+    const macKey = await remote.evaluate(() => session.client.identity.publicKey);
+    const got = [];
+    /** Stands in for input.c. */
+    const helper = async (allowed) => {
+      const sockets = new Set();
+      const s = createServer(async (c) => {
+        sockets.add(c);
+        c.on('error', () => undefined).on('close', () => got.push('closed'));
+        const say = (kind, body) => { const b = Buffer.alloc(3 + body.length); b.writeUInt16LE(body.length + 1, 0); b[2] = kind; Buffer.from(body).copy(b, 3); c.write(b); };
+        const twin = await GuardTwin.create(pcKey, allowed);
+        let rest = Buffer.alloc(0), chain = Promise.resolve();
+        c.on('data', (d) => {
+          rest = Buffer.concat([rest, d]);
+          while (rest.length >= 2 && rest.length >= 2 + rest.readUInt16LE(0)) {
+            const b = rest.subarray(2, 2 + rest.readUInt16LE(0));
+            rest = rest.subarray(2 + b.length);
+            chain = chain.then(async () => {
+              if (b[0] === 2) got.push(`rect ${b.readInt32LE(9)}×${b.readInt32LE(13)}`);
+              else if (b[0] === 1) { const [device, key, sig] = b.toString('latin1', 1).split('\n'); const yes = await twin.accept(device, { key, sig }); got.push(`known ${yes}`); say(2, [yes ? 1 : 0]); }
+              else { const e = await twin.open(new Uint8Array(b.subarray(1)).buffer); got.push(e ? String.fromCharCode(e.event[0]) : 'unreadable'); }
+            });
+          }
+        });
+        say(1, Buffer.from(twin.helperKey, 'latin1'));
+      });
+      await new Promise((ok) => s.listen(join(tmp, 'guard.sock'), ok));
+      return () => new Promise((ok) => { for (const c of sockets) c.destroy(); s.close(ok); });
+    };
+    const before = clicks();
+    let stop = await helper([]);
+    await until('refused', () => got.includes('known false'), 8000);
+    await remote.mouse.click(...(await at(800, 60)));
+    await until('the ordinary way', () => clicks() === before + 2, 3000);
+    assert.ok(!got.includes('b'), 'nothing reaches a helper that does not know B');
+    await stop();
+    got.length = 0;
+    stop = await helper([macKey]);
+    await until('accepted', () => remote.evaluate(() => session.reachesAdministrator), 8000);
+    await remote.mouse.click(...(await at(800, 60)));
+    await remote.keyboard.type('ab');
+    await until('events', () => got.filter((e) => e === 'k').length === 4 && got.filter((e) => e === 'b').length === 2, 3000);
+    await sleep(300);
+    assert.equal(clicks(), before + 2, 'the app no longer presses anything itself');
+    assert.ok(got.includes('rect 1280×800') && !got.includes('unreadable'), got.join());
+    await stop();
+    await until('back to the ordinary way', () => remote.evaluate(() => !session.reachesAdministrator), 5000);
+    await remote.mouse.click(...(await at(800, 60)));
+    await until('clicks', () => clicks() === before + 4, 3000);
   });
 
   await step('full screen: the picture fills the display, the toolbar hides, resting at the top edge shows it, and there is a way out', async () => {

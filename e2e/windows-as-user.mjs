@@ -11,13 +11,22 @@ import koffi from 'koffi';
 
 // Keeps its rights, so that it can bring Notepad to the front, and put it away, when the test asks for it with a file.
 if (process.argv[2] === 'front') {
-  const { existsSync, rmSync } = await import('node:fs');
+  const { existsSync, readFileSync, renameSync, rmSync, writeFileSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
   const user32 = koffi.load('user32.dll');
   const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
   const SetForegroundWindow = user32.func('int __stdcall SetForegroundWindow(intptr window)');
   const keybd_event = user32.func('void __stdcall keybd_event(uint8 key, uint8 scan, uint32 flags, uintptr extra)');
   const ShowWindow = user32.func('int __stdcall ShowWindow(intptr window, int how)');
   setInterval(() => {
+    // A command that needs an administrator, as if the person had answered Windows' prompt.
+    if (existsSync(`${process.argv[3]}-run`)) {
+      const [program, ...args] = JSON.parse(readFileSync(`${process.argv[3]}-run`, 'utf8'));
+      rmSync(`${process.argv[3]}-run`);
+      const r = spawnSync(program, args, { encoding: 'utf8' });
+      writeFileSync(`${process.argv[3]}-tmp`, JSON.stringify({ code: r.status, out: `${r.stdout}${r.stderr}${r.error ?? ''}` }));
+      renameSync(`${process.argv[3]}-tmp`, `${process.argv[3]}-done`);
+    }
     if (existsSync(`${process.argv[3]}-away`)) {
       ShowWindow(FindWindowW('Notepad', null), 6);
       rmSync(`${process.argv[3]}-away`);
