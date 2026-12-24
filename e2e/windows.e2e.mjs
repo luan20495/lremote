@@ -521,9 +521,11 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
-    assert.equal(made.code, 0, made.out);
-    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${made.out}`); });
+    // It comes back only once the program that asks has ended, which is after the prompt.
+    let said = '';
+    const made = asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
+    made.then((r) => { said = `${r.code} ${r.out}`; }, (e) => { said = e.message; });
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
@@ -538,6 +540,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8').replaceAll('\0', '')), 10_000);
     await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
     await arrives();
+    await made.catch(() => undefined);
     await setting('ConsentPromptBehaviorAdmin', 0);
   });
 
