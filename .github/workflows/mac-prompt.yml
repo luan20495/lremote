@@ -1,0 +1,21 @@
+name: Mac prompt
+on:
+  push:
+    branches: [test/mac-prompt]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          npm i --no-save --prefix /tmp/e electron@45.8.2 >/dev/null 2>&1
+          /tmp/e/node_modules/.bin/electron tools/prompt-probe &
+          sleep 14
+          screencapture -x /tmp/s.png
+          sips -Z 900 -s format jpeg -s formatOptions 40 /tmp/s.png --out /tmp/s.jpg >/dev/null
+          echo "PICTURE $(base64 < /tmp/s.jpg | tr -d '\n')"
+          ps -axo command | grep -i "coreauth\|LocalAuth" | grep -v grep
+          wait
