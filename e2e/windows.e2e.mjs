@@ -91,6 +91,8 @@ await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
 remote.on('console', (m) => console.log('[remote]', m.text()));
+// B stands on the PC it controls, so its window disappears whenever that PC shows the lock screen, and a hidden window draws nothing.
+await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/remote.html')).webContents.setBackgroundThrottling(false));
 (await A.win('agent')).on('console', (m) => console.log('[agent]', m.text()));
 const again = setInterval(() => void remote.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText === 'Kết nối lại'); if (b) { console.log(document.querySelector('.over').innerText); b.click(); } }).catch(() => undefined), 5000);
 await until('B controls A', () => remote.evaluate(() => globalThis.session?.state === 'connected' && session.info?.canInput), 60_000).catch(async (e) => {
