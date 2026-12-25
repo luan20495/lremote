@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { systemFirst } from '../touch/keys.js';
+import { systemFirst } from '../touch/shortcuts.js';
 import { compact, full, withFn, type Key, type Page } from './layouts.js';
 import type { Presses } from './presses.js';
 

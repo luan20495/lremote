@@ -90,7 +90,10 @@ function apply(e: InputEvent): void {
     buttons.clear();
   }
   if (e.t !== 'm') log('input', e);
-  if (captured && e.t !== 'm') (draw(), captured.requestFrame());
+  if (captured && e.t !== 'm') {
+    draw();
+    captured.requestFrame();
+  }
 }
 
 const bridge: HostBridge = {

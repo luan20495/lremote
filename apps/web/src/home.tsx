@@ -265,6 +265,8 @@ const KINDS: Record<string, string> = {
 function History({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
   const [items, setItems] = useState<HistoryItem[] | null>(null);
   const { error, run } = useAction();
+  // `run` is new on every render and would load the list again each time.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => void run(async () => setItems(await client.history())), [client]);
   return (
     <Dialog title="Lịch sử" onClose={onClose}>

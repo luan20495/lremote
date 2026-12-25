@@ -1,0 +1,216 @@
+import type { DisplayInfo, HostControl, QualityMode } from '@lremote/protocol';
+import type { HostBridge } from './host.js';
+import { isPrivate, sameSubnet } from './network.js';
+import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
+import type { StatsEntry, StatsReport } from './rtc-stats.js';
+import { steady, type Steady } from './steady.js';
+import { videoPlan, type VideoPlan } from './video-plan.js';
+
+/** The picture of one session: what is captured, how it is encoded, and changing both without a gap. */
+export class HostVideo {
+  displayId = '';
+  private stream: MediaStream | null = null;
+  private feed: Steady | null = null;
+  private sender: RTCRtpSender | null = null;
+  private readonly rest = new RestingScreen();
+  private quality: QualityMode = 'auto';
+  private plan: VideoPlan = videoPlan('auto', {});
+  private viewerHz: number | undefined;
+  private hostHz: number | undefined;
+  private captureFps = 0;
+  /** Of the last picture. A capture that has just started may still report the largest size it was allowed. */
+  private height = 0;
+  private last: StatsEntry | null = null;
+  private swap: Promise<void> = Promise.resolve();
+  private losses = 0;
+  private closed = false;
+
+  /** `lost` is called when there is no way to get a picture any more. */
+  constructor(private readonly bridge: HostBridge, private readonly lost: () => void) {}
+
+  /** Starts capturing. Nothing leaves the machine until send(). */
+  async open(d: DisplayInfo): Promise<void> {
+    this.displayId = d.id;
+    this.hostHz = d.hz;
+    this.stream = await this.bridge.capture(d.id, (this.captureFps = this.plan.fps));
+    if (this.closed) stopStream(this.stream);
+  }
+
+  send(pc: RTCPeerConnection): void {
+    const stream = this.stream!;
+    const track = stream.getVideoTracks()[0]!;
+    this.watch(track);
+    this.feed = steady(track, (height) => this.onPicture(height));
+    const tr = pc.addTransceiver(this.feed.track, { direction: 'sendonly', streams: [stream] });
+    this.sender = tr.sender;
+    preferCodec(tr);
+  }
+
+  /** `before` runs once the new display gives pictures and before the first one is sent. */
+  async show(d: DisplayInfo, before: () => Promise<void>): Promise<void> {
+    await this.capture(d.id, this.plan.fps, before);
+    if (this.closed) return;
+    this.hostHz = d.hz;
+    await this.apply();
+  }
+  /** Captures the same display again, after Windows switched to another desktop. */
+  async again(): Promise<void> {
+    await this.capture(null, this.plan.fps);
+    await this.apply();
+  }
+  async setQuality(mode: QualityMode): Promise<void> {
+    this.quality = mode;
+    this.plan = videoPlan(mode, { relayed: this.plan.relayed });
+    await this.apply();
+  }
+  setViewerHz(hz: number | undefined): void {
+    this.viewerHz = hz ?? this.viewerHz;
+  }
+
+  /** Takes a full report of getStats(), adapts the picture to it and returns the figures for the viewer. */
+  async measure(all: StatsReport): Promise<HostControl | null> {
+    let o: StatsEntry | null = null;
+    let lan = false;
+    let relayed = false;
+    for (const s of all.values()) {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') o = s;
+      const pair = s.type === 'transport' && all.get(s.selectedCandidatePairId);
+      if (!pair) continue;
+      const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
+      if (mine?.candidateType === 'relay' || theirs?.candidateType === 'relay') relayed = true;
+      else if (mine && theirs) lan ||= isPrivate(theirs.address) || sameSubnet(mine.address, theirs.address);
+    }
+    if (!o) return null;
+    if (this.last && this.rest.sample(o.bytesSent - this.last.bytesSent, o.timestamp - this.last.timestamp)) void this.apply();
+    const l = this.last ?? { framesEncoded: 0, totalEncodeTime: 0 };
+    this.last = o;
+    const frames = o.framesEncoded - l.framesEncoded;
+    const limit = o.qualityLimitationReason;
+    const encodeMs = frames > 0 ? Math.round(((o.totalEncodeTime - l.totalEncodeTime) / frames) * 10_000) / 10 : null;
+    // A still screen says nothing about the encoder, so wait for a second's worth of pictures.
+    if (frames >= 30 || relayed !== this.plan.relayed) await this.replan({ hardware: o.powerEfficientEncoder, encodeMs, encodedHeight: o.frameHeight, lan, relayed });
+    return {
+      t: 'stats', encodeMs,
+      hardware: o.powerEfficientEncoder ?? null, encoder: o.encoderImplementation ?? null,
+      limitedBy: limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
+    };
+  }
+
+  /** Hands the current plan to the encoder. */
+  async apply(): Promise<void> {
+    const q = this.plan;
+    const track = this.sender?.track;
+    if (!this.sender || !track) return;
+    track.contentHint = q.hint;
+    const p = this.sender.getParameters();
+    if (!p.encodings?.length) return;
+    p.degradationPreference = q.prefer;
+    p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : q.bitrate;
+    p.encodings[0]!.maxFramerate = q.fps;
+    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight);
+    await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
+  }
+
+  close(): void {
+    this.closed = true;
+    this.feed?.stop();
+    if (this.stream) stopStream(this.stream);
+  }
+
+  private onPicture(height: number): void {
+    const resized = height !== this.height;
+    this.height = height;
+    if (this.rest.picture(performance.now()) || resized) void this.apply();
+  }
+
+  private async replan(f: { hardware: boolean | null; encodeMs: number | null; encodedHeight: number; lan: boolean; relayed: boolean }): Promise<void> {
+    const next = videoPlan(this.quality, { ...f, hostHz: this.hostHz, viewerHz: this.viewerHz }, this.plan);
+    if (next.fps === this.plan.fps && next.maxHeight === this.plan.maxHeight && next.bitrate === this.plan.bitrate) return;
+    this.plan = next;
+    if (next.fps > this.captureFps) {
+      try {
+        await this.capture(null, next.fps);
+      } catch (e) {
+        // The old capture is still running, so stay with what it gives.
+        console.warn('faster capture:', e);
+        this.hostHz = this.captureFps;
+      }
+    }
+    await this.apply();
+  }
+
+  /** Swaps the running capture for another without a gap in the picture. One at a time; null keeps the display. */
+  private capture(displayId: string | null, fps: number, before?: () => Promise<void>): Promise<void> {
+    return (this.swap = this.swap.catch(() => undefined).then(async () => {
+      if (this.closed) return;
+      const id = displayId ?? this.displayId;
+      const next = await this.bridge.capture(id, fps);
+      if (this.closed) return stopStream(next);
+      let feed: Steady | null = null;
+      try {
+        const track = next.getVideoTracks()[0]!;
+        this.watch(track);
+        await before?.();
+        feed = steady(track, (height) => this.onPicture(height));
+        await this.sender!.replaceTrack(feed.track);
+      } catch (e) {
+        feed?.stop();
+        stopStream(next);
+        throw e;
+      }
+      this.feed?.stop();
+      this.feed = feed;
+      if (this.stream) stopStream(this.stream);
+      this.stream = next;
+      this.displayId = id;
+      this.captureFps = fps;
+      // The session may have ended in the meantime.
+      if (this.closed) this.close();
+    }));
+  }
+
+  /** The person withdrew the permission or unplugged the display mid-session. */
+  private watch(track: MediaStreamTrack): void {
+    const since = performance.now();
+    const current = () => track === this.stream?.getVideoTracks()[0];
+    track.onended = () => {
+      if (!current()) return;
+      // Windows may end the capture whenever it switches to a lock screen or a prompt and back, which can be twice in a
+      // moment. So try again, but not for ever.
+      this.losses = performance.now() - since < 2000 ? this.losses + 1 : 1;
+      if (this.losses > 5) return this.lost();
+      setTimeout(() => {
+        if (current()) void this.again().catch(() => this.lost());
+      }, (this.losses - 1) * 300);
+    };
+  }
+}
+
+function stopStream(s: MediaStream): void {
+  for (const t of s.getTracks()) {
+    t.onended = null;
+    t.stop();
+  }
+}
+
+/** H.264 first, since Mac and Windows usually encode it in hardware; the other codecs stay as fallbacks. */
+function preferCodec(tr: RTCRtpTransceiver): void {
+  const caps = RTCRtpSender.getCapabilities('video')?.codecs;
+  if (!caps || !tr.setCodecPreferences) return;
+  const rank = (m: string) => ['video/H264', 'video/VP9', 'video/VP8'].indexOf(m);
+  try {
+    tr.setCodecPreferences([...caps].sort((a, b) => (rank(a.mimeType) + 1 || 9) - (rank(b.mimeType) + 1 || 9)));
+  } catch (e) {
+    console.warn('setCodecPreferences:', e);
+  }
+}
+
+/** Starts at 6 Mb/s instead of the default 0.3 Mb/s, so the first second is already sharp. WebRTC backs off on weak networks. */
+export function startFast(sdp: string): string {
+  const video = sdp.indexOf('m=video');
+  if (video < 0) return sdp;
+  const next = sdp.indexOf('\nm=', video);
+  const part = sdp.slice(video, next < 0 ? undefined : next);
+  const fast = part.replace(/^(a=fmtp:\d+ )(?!apt=)(.*?)(\r?)$/gm, '$1$2;x-google-start-bitrate=6000$3');
+  return sdp.slice(0, video) + fast + (next < 0 ? '' : sdp.slice(next));
+}

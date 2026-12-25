@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 
+/** Columns are typed where a row is used; PostgreSQL knows them, TypeScript cannot. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
 export type Query = <T extends Row = Row>(sql: string, params?: unknown[]) => Promise<T[]>;
 
@@ -106,9 +108,9 @@ class LiteDb extends Db {
   constructor(private readonly lite: PGlite) {
     super();
   }
-  query: Query = async (sql, params = []) => (await this.lite.query(sql, params)).rows as any;
+  query: Query = async (sql, params = []) => (await this.lite.query(sql, params)).rows as never;
   transaction<T>(fn: (q: Query) => Promise<T>): Promise<T> {
-    return this.lite.transaction((tx) => fn(async (sql, params = []) => (await tx.query(sql, params)).rows as any));
+    return this.lite.transaction((tx) => fn(async (sql, params = []) => (await tx.query(sql, params)).rows as never));
   }
   exec = (sql: string) => this.lite.exec(sql);
   close = () => this.lite.close();

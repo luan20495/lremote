@@ -375,7 +375,8 @@ try {
     const got = [];
     const [real, false_] = [await generateDeviceKey(), await generateDeviceKey()];
     writeFileSync(join(tmp, 'guard.sock.txt'), real.publicKey);
-    let talk, sendPicture;
+    let talk;
+    let sendPicture = null;
     /** Stands in for the service of input.c. */
     const helper = async (allowed, who = real) => {
       const sockets = new Set();

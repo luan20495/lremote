@@ -195,7 +195,7 @@ try {
     return databases(W.page);
   });
   await quit(W.app);
-  let C = await desktop('C', 2, OLD);
+  const C = await desktop('C', 2, OLD);
   await step('a new device, approved by the updated A, is trusted by B, which is still old', async () => {
     await joinB(C, A, 'PC C');
     await control(C, 'PC B');

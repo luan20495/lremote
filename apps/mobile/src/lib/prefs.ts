@@ -1,6 +1,6 @@
 /** Non-sensitive choices kept on the device. The device key lives in IndexedDB and cannot be exported. */
 import { useState } from 'preact/hooks';
-import type { Mode } from './gestures.ts';
+import type { Mode } from '@lremote/core/touch';
 import type { QualityMode } from '@lremote/core';
 
 interface Prefs { server: string; email: string; mode: Mode | ''; quality: QualityMode; hintSeen: boolean; swapKeys: boolean }

@@ -95,6 +95,6 @@ export class View {
 
 /**
  * Pointer height in CSS px. Windows draws it about 2% as tall as the screen, so it follows the zoom, but never
- * gets too small to find on a phone or so big that it hides what it points at. Same rule as in apps/web.
+ * gets too small to find on a phone or so big that it hides what it points at.
  */
 export const arrowHeight = (pictureHeight: number) => Math.max(14, Math.min(20, pictureHeight * 0.02));

@@ -1,13 +1,10 @@
-import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState } from '@lremote/core';
-import { Gestures, type Button as MouseButton, type Mode } from '../lib/gestures.ts';
-import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, shortcuts, systemFirst, type Mod } from '../lib/keys.ts';
+import { attachKeyboardMouse, reasonText, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState } from '@lremote/core';
+import { asNamed, FieldTyping, MOD_CODE, modOrder, TouchPointer, type Mod, type Mode } from '@lremote/core/touch';
 import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
 import { prefs, usePref } from '../lib/prefs.ts';
-import { PAD, TypeBuffer } from '../lib/typing.ts';
-import { arrowHeight, View } from '../lib/view.ts';
-import { Button, Icon, Sheet, type IconName } from '../ui.tsx';
+import { Button, Sheet } from '../ui.tsx';
+import { Compose, Guide, KeyRow, ShortcutsSheet, Stats, Tool } from './session-parts.tsx';
 
 type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | null;
 /** Reconnect automatically only for reasons caused by backgrounding or a flaky network. */
@@ -41,11 +38,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const arrow = useRef<HTMLDivElement>(null);
-  const glow = useRef<ReturnType<typeof setTimeout>>();
   const field = useRef<HTMLTextAreaElement>(null);
-  const view = useRef(new View()).current;
-  const buffer = useRef(new TypeBuffer()).current;
-  const cursor = useRef({ x: 0.5, y: 0.5 }).current;
   // The functions below run from DOM events, so they read current values through `live` instead of render-time snapshots.
   const live = useRef({ session, mode, mods, typing });
   live.current = { session, mode, mods, typing };
@@ -57,19 +50,6 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
     const t = setTimeout(() => setToast(''), 3500);
     return () => clearTimeout(t);
   }, [toast]);
-
-  const paint = useCallback(() => {
-    const v = video.current;
-    if (!v) return;
-    v.style.width = `${view.video.w}px`;
-    v.style.height = `${view.video.h}px`;
-    v.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-    const p = view.toBox(cursor.x, cursor.y);
-    const a = arrow.current;
-    if (!a) return;
-    a.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    a.style.height = `${arrowHeight(view.video.h * view.scale)}px`;
-  }, []);
 
   // Most hosts accept without asking, so mention the consent dialog only when the answer is slow.
   const [slow, setSlow] = useState(false);
@@ -108,7 +88,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
     session.start().catch(() => setState({ state: 'ended', reason: 'disconnected' }));
     const v = video.current!;
     const detach = attachKeyboardMouse(surface.current!, v, session);
-    if (import.meta.env.MODE === 'e2e') Object.assign(window, { session, view });
+    if (import.meta.env.MODE === 'e2e') Object.assign(window, { session, view: pointer.view });
     return () => {
       detach();
       offs.forEach((f) => f());
@@ -131,7 +111,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
       const s = live.current.session;
       if (document.hidden) {
         slept = true;
-        gestures.cancel();
+        pointer.cancel();
         s.releaseAll();
         field.current?.blur();
       } else if (slept) {
@@ -149,14 +129,6 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
   wake.current = state.state === 'ended' && RETRY.has(state.reason ?? '');
 
   // --- One-shot modifiers: turn on Ctrl, Alt..., then type, press a key or click ---
-  const raw = useCallback((fn: (s: ViewerSession) => void) => {
-    const s = live.current.session;
-    // On-screen keys already carry the remote's key names, so Cmd and Ctrl are not swapped again.
-    const swap = s.swapModifiers;
-    s.swapModifiers = false;
-    fn(s);
-    s.swapModifiers = swap;
-  }, []);
   const codesOf = (kind: 'once' | 'hold') => modOrder(mac).filter((m) => live.current.mods.get(m) === kind).map((m) => MOD_CODE[m]);
   const held = () => codesOf('once');
   const dropMods = () => {
@@ -170,10 +142,10 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
     if (!now) next.set(m, 'once');
     else if (now === 'once') {
       next.set(m, 'hold');
-      raw((s) => s.key(MOD_CODE[m], true));
+      asNamed(live.current.session, (s) => s.key(MOD_CODE[m], true));
     } else {
       next.delete(m);
-      raw((s) => s.key(MOD_CODE[m], false));
+      asNamed(live.current.session, (s) => s.key(MOD_CODE[m], false));
     }
     setMods((live.current.mods = next));
   };
@@ -184,175 +156,41 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
   const tapKeys = useCallback((codes: string[]) => {
     const down = new Set(codesOf('hold'));
     const all = [...new Set([...held(), ...codes])].filter((c) => !down.has(c));
-    raw((s) => s.combo(...all));
+    asNamed(live.current.session, (s) => s.combo(...all));
     dropMods();
   }, []);
 
   // --- Touch ---
-  const gestures = useMemo(() => {
-    let modsDown: string[] = [];
-    const place = (x: number, y: number) => {
-      cursor.x = Math.max(0, Math.min(1, x));
-      cursor.y = Math.max(0, Math.min(1, y));
-    };
-    return new Gestures({
-      mode: () => live.current.mode,
-      moveBy(dx, dy) {
-        if (!view.video.w) return;
-        place(cursor.x + dx / (view.video.w * view.scale), cursor.y + dy / (view.video.h * view.scale));
-        view.reveal(cursor.x, cursor.y);
-        live.current.session.move(cursor.x, cursor.y);
-        paint();
-      },
-      moveTo(px, py) {
-        const p = view.toVideo(px, py);
-        place(p.x, p.y);
-        live.current.session.move(cursor.x, cursor.y);
-        paint();
-      },
-      press(b: MouseButton) {
-        modsDown = held();
-        raw((s) => {
-          for (const c of modsDown) s.key(c, true);
-          s.button(b, true, cursor.x, cursor.y);
-        });
-        clearTimeout(glow.current);
-        arrow.current?.classList.add('down');
-      },
-      release(b: MouseButton) {
-        raw((s) => {
-          s.button(b, false, cursor.x, cursor.y);
-          for (const c of modsDown.splice(0).reverse()) s.key(c, false);
-        });
-        // A tap presses and releases at once, so keep the colour long enough to be seen.
-        clearTimeout(glow.current);
-        glow.current = setTimeout(() => arrow.current?.classList.remove('down'), 120);
-        dropMods();
-      },
-      scroll(dx, dy) {
-        // Content follows the finger: swiping up scrolls down. The smaller the picture, the larger the scroll.
-        const k = Math.max(1, Math.min(3, 1 / view.scale));
-        live.current.session.wheel(-dx * k, -dy * k);
-      },
-      zoom(x, y, f) {
-        view.zoomAt(x, y, f);
-        paint();
-      },
-      pan(dx, dy) {
-        view.pan(dx, dy);
-        paint();
-      },
-      held: buzz,
-    });
-  }, []);
-
-  useEffect(() => {
-    const el = surface.current!;
-    const at = (e: PointerEvent): [number, number, number] => {
-      const r = el.getBoundingClientRect();
-      return [e.pointerId, e.clientX - r.left, e.clientY - r.top];
-    };
-    const abort = new AbortController();
-    const on = (t: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void) =>
-      el.addEventListener(t, (e) => {
-        if (e.pointerType !== 'touch') return;
-        e.preventDefault();
-        fn(e);
-      }, { signal: abort.signal });
-    on('pointerdown', (e) => {
-      el.setPointerCapture(e.pointerId);
-      gestures.down(...at(e));
-    });
-    on('pointermove', (e) => gestures.move(...at(e)));
-    on('pointerup', (e) => gestures.up(e.pointerId));
-    on('pointercancel', () => gestures.cancel());
-    // Touching the picture must not dismiss the on-screen keyboard.
-    el.addEventListener('mousedown', (e) => e.preventDefault(), { signal: abort.signal });
-    // iOS: block system scrolling, zooming and callouts on the picture.
-    el.addEventListener('touchstart', (e) => e.preventDefault(), { signal: abort.signal, passive: false });
-    // The locally drawn cursor follows a real mouse connected to an iPad.
-    el.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const p = toVideoPoint(video.current!, e.clientX, e.clientY);
-      if (!p) return;
-      Object.assign(cursor, p);
-      paint();
-    }, { signal: abort.signal });
-    return () => {
-      abort.abort();
-      gestures.cancel();
-    };
-  }, []);
+  const [pointer] = useState(() => new TouchPointer({
+    session: () => live.current.session,
+    mode: () => live.current.mode,
+    video: () => video.current,
+    arrow: () => arrow.current,
+    heldKeys: held,
+    clicked: dropMods,
+    buzz,
+  }));
+  useEffect(() => pointer.attach(surface.current!), []);
 
   useLayoutEffect(() => {
     const el = stage.current!;
-    const ro = new ResizeObserver(() => {
-      const keyboard = live.current.typing;
-      view.resize(el.clientWidth, el.clientHeight, keyboard);
-      if (keyboard) view.reveal(cursor.x, cursor.y);
-      paint();
-    });
+    const ro = new ResizeObserver(() => pointer.resize(el.clientWidth, el.clientHeight, live.current.typing));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
   const onVideoSize = () => {
     const v = video.current!;
-    view.setVideo(v.videoWidth, v.videoHeight);
+    pointer.setVideo(v.videoWidth, v.videoHeight);
     setHasPicture(v.videoWidth > 0);
-    paint();
   };
 
   // --- On-screen keyboard ---
   const wasFit = useRef(true);
-  const refill = () => {
-    const f = field.current;
-    if (!f) return;
-    f.value = buffer.reset();
-    f.setSelectionRange(PAD.length, PAD.length);
-  };
-  const openKeyboard = () => {
-    refill();
-    // iOS opens the keyboard only when focus() runs inside the user's tap.
-    field.current?.focus({ preventScroll: true });
-  };
+  const [typed] = useState(() => new FieldTyping({
+    session: () => live.current.session, field: () => field.current, armed: () => live.current.mods.size > 0, tapKeys,
+  }));
   const closeKeyboard = () => field.current?.blur();
-  const sendText = (text: string) => {
-    const [first, ...more] = Array.from(text);
-    if (live.current.mods.size && first !== undefined && !more.length) {
-      const k = charToKey(first);
-      if (k) return tapKeys(k.shift ? ['ShiftLeft', k.code] : [k.code]);
-    }
-    live.current.session.text(text);
-  };
-  const onInput = (e: InputEvent) => {
-    const f = field.current!;
-    const armed = live.current.mods.size > 0;
-    for (const t of buffer.input(f.value)) {
-      if ('text' in t) sendText(t.text);
-      else for (let i = 0; i < t.times; i++) tapKeys([t.key]);
-    }
-    if (armed || (!e.isComposing && buffer.shouldReset(f.value))) refill();
-  };
-  // Physical keys while the field is focused: text goes through onInput so input methods work; function keys and combinations go straight through.
-  const down = useRef(new Set<string>()).current;
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.isComposing || !e.code || !Object.hasOwn(KEYS, e.code)) return;
-    const special = /^(Arrow|F\d|Escape|Tab|Home|End|Page|Delete|Insert)/.test(e.code);
-    const modifier = /^(Control|Alt|Meta)/.test(e.code);
-    if (!special && !modifier && !e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    down.add(e.code);
-    live.current.session.key(e.code, true);
-  };
-  const onKeyUp = (e: KeyboardEvent) => {
-    if (!down.delete(e.code)) return;
-    live.current.session.key(e.code, false);
-    if (/^Meta/.test(e.code)) {
-      for (const c of down) live.current.session.key(c, false);
-      down.clear();
-    }
-  };
   useEffect(() => onKeyboardHidden(closeKeyboard), []);
 
   const leave = () => {
@@ -370,11 +208,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
   const switchMode = () => {
     const next = mode === 'pointer' ? 'touch' : 'pointer';
     setMode(next);
-    if (next === 'pointer') {
-      const mid = view.toVideo(view.box.w / 2, view.box.h / 2);
-      Object.assign(cursor, mid);
-      paint();
-    }
+    if (next === 'pointer') pointer.center();
     say(next === 'pointer' ? 'Chế độ chuột: vuốt để đưa con trỏ, chạm để bấm.' : 'Chế độ cảm ứng: chạm đâu bấm đó, giữ để bấm chuột phải.');
   };
   const running = state.state === 'connected' || state.state === 'unstable';
@@ -415,40 +249,28 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
       </div>
 
       <textarea ref={field} class="field" aria-label="Gõ sang máy kia" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false}
-        onInput={(e) => onInput(e as unknown as InputEvent)} onCompositionEnd={() => setTimeout(() => field.current && buffer.shouldReset(field.current.value) && refill())}
-        onKeyDown={onKeyDown} onKeyUp={onKeyUp}
+        onInput={(e) => typed.input((e as unknown as InputEvent).isComposing)} onCompositionEnd={() => typed.composed()}
+        onKeyDown={(e) => typed.keyDown(e)} onKeyUp={(e) => typed.keyUp(e)}
         onFocus={() => {
-          wasFit.current = view.zoom < 1.01;
+          wasFit.current = pointer.view.zoom < 1.01;
           setTyping((live.current.typing = true));
         }}
         onBlur={() => {
           setTyping((live.current.typing = false));
-          down.clear();
+          typed.closed();
           clearMods();
           setCombos(false);
           session.releaseAll();
           // If the picture was fitted before the keyboard opened, fit it again after the keyboard closes.
-          if (wasFit.current) view.reset();
-          paint();
+          if (wasFit.current) pointer.fit();
+          else pointer.paint();
         }} />
 
       {typing ? (
-        // Block mousedown so that tapping the key row does not take focus from the field.
-        <div class="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
-          <button type="button" class="hide" aria-label="Cất bàn phím" onClick={closeKeyboard}><Icon name="down" size={20} /></button>
-          <button type="button" class="hide" aria-label="Tổ hợp phím" aria-pressed={combos} onClick={() => setCombos(!combos)}><Icon name="command" size={20} /></button>
-          <div class="row">
-            {!combos && modOrder(mac).map((m) => (
-              <button type="button" key={m} class="mod" aria-pressed={mods.has(m)} data-hold={mods.get(m) === 'hold'} onClick={() => tapMod(m)}>{modLabel(m, mac)}</button>
-            ))}
-            {combos
-              ? systemFirst(mac).map((k) => <button type="button" key={k.label} onClick={() => tapKeys(k.codes)}>{k.label}</button>)
-              : extraKeys(mac).map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
-          </div>
-        </div>
+        <KeyRow mac={mac} mods={mods} combos={combos} onCombos={setCombos} onHide={closeKeyboard} onMod={tapMod} onKeys={tapKeys} />
       ) : running && (
         <nav class="bar" aria-label="Công cụ điều khiển">
-          <Tool icon="keyboard" onClick={openKeyboard} disabled={viewOnly}>Bàn phím</Tool>
+          <Tool icon="keyboard" onClick={() => typed.open()} disabled={viewOnly}>Bàn phím</Tool>
           <Tool icon={mode === 'pointer' ? 'pointer' : 'finger'} onClick={switchMode} disabled={viewOnly}>{mode === 'pointer' ? 'Chuột' : 'Cảm ứng'}</Tool>
           <Tool icon="command" onClick={() => setPanel('keys')} disabled={viewOnly}>Phím tắt</Tool>
           {(info?.displays.length ?? 0) > 1 && <Tool icon="screens" onClick={() => setPanel('screens')}>Màn hình</Tool>}
@@ -457,23 +279,14 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
         </nav>
       )}
 
-      {panel === 'keys' && (
-        <Sheet title="Phím tắt" onClose={close}>
-          <div class="grid">
-            {shortcuts(mac).map((s) => (
-              <button type="button" key={s.label} onClick={() => { tapKeys(s.codes); close(); }}><strong>{s.label}</strong><span>{s.hint}</span></button>
-            ))}
-          </div>
-          <p class="muted small">Tổ hợp khác: mở bàn phím, chạm {mac ? 'Command, Option' : 'Ctrl, Win'} hoặc phím bổ trợ khác rồi gõ. Chạm hai lần để giữ phím đó.</p>
-        </Sheet>
-      )}
+      {panel === 'keys' && <ShortcutsSheet mac={mac} onClose={close} onKeys={(codes) => { tapKeys(codes); close(); }} />}
       {panel === 'screens' && info && (
         <Sheet title="Chọn màn hình" onClose={close}>
           <div class="grid wide">
             {info.displays.map((d) => (
               <button type="button" key={d.id} aria-pressed={d.id === info.active} onClick={() => {
                 session.setDisplay(d.id);
-                Object.assign(cursor, { x: 0.5, y: 0.5 });
+                Object.assign(pointer.cursor, { x: 0.5, y: 0.5 });
                 close();
               }}><strong>{d.label}</strong><span>{d.width} × {d.height}{d.primary ? ', màn hình chính' : ''}</span></button>
             ))}
@@ -507,13 +320,10 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
               close();
               writeClipboard(remoteClip).then(() => say('Đã chép về thiết bị này.')).catch(() => say('Không chép được.'));
             }}>Lấy clipboard của máy kia</button>
-            <button type="button" onClick={() => { view.reset(); paint(); close(); }}>Thu về vừa màn hình</button>
+            <button type="button" onClick={() => { pointer.fit(); close(); }}>Thu về vừa màn hình</button>
             <button type="button" onClick={() => setPanel('gestures')}>Xem lại cử chỉ</button>
           </div>
-          {stats && <p class="muted small stats">{[
-            stats.width && `${stats.width} × ${stats.height}`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`,
-            stats.rttMs !== null && `trễ ${stats.rttMs} ms`, stats.route && (stats.route === 'relay' ? 'qua máy chuyển tiếp' : 'nối thẳng'),
-          ].filter(Boolean).join(' · ')}</p>}
+          {stats && <Stats stats={stats} />}
         </Sheet>
       )}
       {panel === 'gestures' && <Guide mode={mode} onMode={setMode} onClose={() => { setHintSeen(true); close(); }} />}
@@ -531,40 +341,5 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
         </Sheet>
       )}
     </main>
-  );
-}
-
-function Tool({ icon, danger, children, ...p }: { icon: IconName; danger?: boolean; disabled?: boolean; onClick: () => void; children: ComponentChildren }) {
-  return <button type="button" class={danger ? 'danger' : ''} {...p}><Icon name={icon} /><span>{children}</span></button>;
-}
-
-const GUIDE: Record<Mode, [string, string][]> = {
-  pointer: [['Vuốt một ngón', 'đưa con trỏ'], ['Chạm', 'bấm chuột trái'], ['Chạm hai ngón', 'bấm chuột phải'], ['Giữ rồi vuốt', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-  touch: [['Chạm', 'bấm chuột trái tại đó'], ['Giữ', 'bấm chuột phải'], ['Vuốt một ngón', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-};
-function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => void; onClose: () => void }) {
-  return (
-    <Sheet title="Cách điều khiển" onClose={onClose}>
-      <div class="pick" role="group" aria-label="Kiểu cảm ứng">
-        <button type="button" aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chuột</button>
-        <button type="button" aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Cảm ứng</button>
-      </div>
-      <dl class="guide">{GUIDE[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
-      <Button onClick={onClose}>Bắt đầu</Button>
-    </Sheet>
-  );
-}
-
-/** Full composer: see the text before sending. Suits long text and apps whose autocomplete interferes with backspaces. */
-function Compose({ onClose, onSend }: { onClose: () => void; onSend: (text: string, enter: boolean) => void }) {
-  const [text, setText] = useState('');
-  return (
-    <Sheet title="Soạn rồi gửi" onClose={onClose}>
-      <textarea class="compose" rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label="Nội dung gửi" />
-      <div class="pair">
-        <Button disabled={!text} onClick={() => onSend(text.normalize('NFC'), false)}>Gửi</Button>
-        <Button kind="plain" disabled={!text} onClick={() => onSend(text.normalize('NFC'), true)}>Gửi và Enter</Button>
-      </div>
-    </Sheet>
   );
 }

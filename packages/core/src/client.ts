@@ -301,7 +301,7 @@ export class LRemoteClient extends Emitter<Events> {
       throw new ApiError(0, 'network', 'Không nối được tới máy chủ.');
     }
     const text = await r.text();
-    let data: any = null;
+    let data: { code?: string; message?: string } | null;
     try {
       data = text ? JSON.parse(text) : null;
     } catch {

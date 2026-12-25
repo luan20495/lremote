@@ -1,5 +1,4 @@
-import { charToKey } from '../touch/keys.ts';
-import type { Mod } from './presses.ts';
+import { charToKey, type Mod } from '@lremote/core/touch';
 
 /**
  * The keys drawn on screen, one set for Windows and one for Mac. `u` is a width relative to the other keys of the row.

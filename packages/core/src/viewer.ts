@@ -1,9 +1,10 @@
 import {
-  MAX_CLIPBOARD, parseObject, APP_NAME, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier,
+  MAX_CLIPBOARD, parseObject, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
+import { LinkStatsReader, type LinkStats } from './link-stats.js';
 
 /** waiting: calling the other machine, which may be asking the person there. */
 export type ViewerState = 'waiting' | 'connecting' | 'connected' | 'unstable' | 'ended';
@@ -20,36 +21,6 @@ export interface HostInfo {
   locked?: boolean;
   /** The window in use runs as administrator, so Windows drops clicks and keys for it. */
   refused?: boolean;
-}
-
-export interface LinkStats {
-  rttMs: number | null;
-  fps: number | null;
-  kbps: number | null;
-  width: number | null;
-  height: number | null;
-  codec: string | null;
-  /** direct: the two machines talk directly. relay: through TURN. */
-  route: 'direct' | 'relay' | null;
-  /** lan: same network. internet: direct over the internet. relay: through TURN. */
-  network: 'lan' | 'internet' | 'relay' | null;
-  /** Time a frame spends being assembled and decoded on this machine. */
-  receiveMs: number | null;
-  /** Time to encode a frame on the other machine, and whether hardware does it. */
-  encodeMs: number | null;
-  hardware: boolean | null;
-  /** What is holding quality back on the other machine. */
-  limitedBy: 'none' | 'cpu' | 'bandwidth' | null;
-  /** Estimate from a change on the remote screen to the frame being ready here: encoding + half a round trip + receiving. Excludes capture and display. */
-  latencyMs: number | null;
-  /** Share of packets lost in the last second, 0..1. */
-  loss: number | null;
-  /** For finding out where the bandwidth goes: size of an average picture, whole pictures (key frames) and share of data sent again, all in the last second. */
-  kbPerPicture: number | null;
-  keyFrames: number | null;
-  resent: number | null;
-  /** The other machine's encoder, by the name the browser engine gives it. */
-  encoder: string | null;
 }
 
 interface Events {
@@ -72,31 +43,6 @@ export interface CursorShape {
   /** Pixels per point, for sharp displays. */
   scale: number;
 }
-
-const REASONS: Record<string, string> = {
-  denied: 'Máy kia đã từ chối.',
-  timeout: 'Không ai bấm đồng ý trên máy kia.',
-  busy: 'Máy kia đang được một thiết bị khác điều khiển.',
-  replaced: 'Thiết bị khác đã vào máy này.',
-  untrusted: 'Máy kia chưa tin thiết bị này. Hãy xác nhận trên chính máy đó.',
-  'no-permission': `Máy kia chưa cấp quyền ghi màn hình cho ${APP_NAME}.`,
-  'host-stopped': 'Người ở máy kia đã ngắt phiên.',
-  host_offline: 'Máy kia không trực tuyến.',
-  same_device: 'Không thể điều khiển chính máy này.',
-  revoked: 'Thiết bị đã bị thu hồi.',
-  disconnected: 'Máy kia mất kết nối.',
-  lost: 'Mất kết nối với máy kia.',
-  offline: `Máy này không tới được máy chủ ${APP_NAME}. Kiểm tra mạng của máy này, rồi tới máy chủ.`,
-  'link-failed': 'Hai máy không nối được với nhau.',
-  'relay-limit': 'Đã dùng hết mức lưu lượng qua Cloudflare trong 31 ngày, nên LRemote ngừng đường này để không phát sinh tiền. Hai máy cùng mạng hoặc nối thẳng được thì vẫn dùng bình thường.',
-  'no-relay': 'Hai máy không nối thẳng được với nhau, và máy chủ chưa có TURN để chuyển tiếp.',
-  'bad-signature': 'Phiên bị dừng vì chữ ký của máy kia không khớp.',
-  'host-untrusted': 'Chưa xác minh được máy kia. So mã rồi bấm tin thiết bị trước khi kết nối.',
-};
-/** Nobody chose to end these, so an app may connect again by itself after a session that did work. */
-const PASSING = new Set(['disconnected', 'offline', 'link-failed', 'host_offline']);
-export const mayReconnect = (r: string | undefined) => !!r && PASSING.has(r);
-export const reasonText = (r: string | undefined) => (r ? (REASONS[r] ?? 'Phiên đã kết thúc.') : '');
 
 /** One control session, seen from the controlling side. */
 export class ViewerSession extends Emitter<Events> {
@@ -122,7 +68,7 @@ export class ViewerSession extends Emitter<Events> {
   private relayOffered = false;
   private relaySpent = false;
   private movedAt = 0;
-  private last: any = null;
+  private readonly reader = new LinkStatsReader();
   private hostStats: Extract<HostControl, { t: 'stats' }> | null = null;
   private off: () => void = () => {};
   private offNet: () => void = () => {};
@@ -399,47 +345,7 @@ export class ViewerSession extends Emitter<Events> {
 
   private async stats(): Promise<void> {
     if (!this.pc) return;
-    const h = this.hostStats;
-    const out: LinkStats = {
-      rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null,
-      receiveMs: null, encodeMs: h?.encodeMs ?? null, hardware: h?.hardware ?? null, limitedBy: h?.limitedBy ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: h?.encoder ?? null,
-    };
-    const report = await this.pc.getStats();
-    const all = new Map<string, any>();
-    report.forEach((s) => all.set(s.id, s));
-    for (const s of all.values()) {
-      if (s.type === 'inbound-rtp' && s.kind === 'video') {
-        const l = this.last;
-        out.fps = s.framesPerSecond ?? 0;
-        out.width = s.frameWidth ?? null;
-        out.height = s.frameHeight ?? null;
-        out.codec = all.get(s.codecId)?.mimeType?.replace('video/', '') ?? null;
-        if (l) {
-          out.kbps = Math.round(((s.bytesReceived - l.bytesReceived) * 8) / (s.timestamp - l.timestamp));
-          const frames = s.framesDecoded - l.framesDecoded;
-          // From the frame's first packet to the end of decoding, including time in the buffer.
-          if (frames > 0) out.receiveMs = round(((s.totalProcessingDelay - l.totalProcessingDelay) / frames) * 1000);
-          const bytes = s.bytesReceived - l.bytesReceived;
-          if (frames > 0) out.kbPerPicture = round(bytes / 1000 / frames);
-          out.keyFrames = (s.keyFramesDecoded ?? 0) - (l.keyFramesDecoded ?? 0);
-          if (bytes > 0) out.resent = ((s.retransmittedBytesReceived ?? 0) - (l.retransmittedBytesReceived ?? 0)) / bytes;
-          const lost = Math.max(0, s.packetsLost - l.packetsLost);
-          const got = s.packetsReceived - l.packetsReceived;
-          if (got + lost > 0) out.loss = lost / (got + lost);
-        }
-        this.last = s;
-      }
-      if (s.type === 'transport' && s.selectedCandidatePairId) {
-        const pair = all.get(s.selectedCandidatePairId);
-        if (!pair) continue;
-        if (pair.currentRoundTripTime != null) out.rttMs = round(pair.currentRoundTripTime * 1000);
-        const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
-        const relay = mine?.candidateType === 'relay' || theirs?.candidateType === 'relay';
-        out.route = relay ? 'relay' : 'direct';
-        out.network = relay ? 'relay' : isPrivate(theirs?.address) || sameSubnet(mine?.address, theirs?.address) ? 'lan' : 'internet';
-      }
-    }
-    if (out.rttMs != null && out.receiveMs != null && out.encodeMs != null) out.latencyMs = round(out.encodeMs + out.rttMs / 2 + out.receiveMs);
+    const out = this.reader.read(await this.pc.getStats(), this.hostStats);
     this.fast = out.network === 'lan';
     this.emit('stats', out);
   }
@@ -476,25 +382,3 @@ export class ViewerSession extends Emitter<Events> {
 const hasRelay = (servers: RTCIceServer[] | undefined) => !!servers?.some((s) => [s.urls].flat().some((u) => /^turns?:/.test(u)));
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const wide = (v: number) => Math.max(-10_000, Math.min(10_000, v));
-const round = (v: number) => Math.round(v * 10) / 10;
-
-/** Private network address, including local IPv6 and the .local names browsers use to hide IPs. */
-export function isPrivate(a: string | null | undefined): boolean {
-  if (!a) return false;
-  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^(::1$|f[cd]|fe[89ab])|\.local$/i.test(a);
-}
-
-/** Behind one router the link may use public IPv6; the first 64 bits are then the same. */
-export function sameSubnet(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false;
-  if (a.includes(':') !== b.includes(':')) return false;
-  if (!a.includes(':')) return a.split('.').slice(0, 3).join() === b.split('.').slice(0, 3).join();
-  const head = (ip: string) => {
-    const [l = '', r = ''] = ip.replace(/%.*/, '').split('::');
-    const left = l ? l.split(':') : [];
-    const right = r ? r.split(':') : [];
-    const full = ip.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
-    return full.slice(0, 4).map((x) => parseInt(x, 16)).join();
-  };
-  return head(a) === head(b);
-}

@@ -1,3 +1,5 @@
+import { MOD_CODE, type Mod } from '@lremote/core/touch';
+
 /**
  * What fingers on the on-screen keyboard mean for the remote keys. Free of DOM access, so it can be unit tested.
  *
@@ -7,7 +9,6 @@
  * - tapped twice quickly: really held down over there until it is tapped again, as Alt+Tab, Tab, Tab needs;
  * - held with one finger while another one types: a chord, as on a physical keyboard.
  */
-export type Mod = 'ctrl' | 'alt' | 'shift' | 'meta';
 export type Latch = 'once' | 'locked';
 export interface Stroke {
   code: string;
@@ -15,7 +16,6 @@ export interface Stroke {
   shift?: boolean;
 }
 
-export const MODS: Record<Mod, string> = { ctrl: 'ControlLeft', alt: 'AltLeft', shift: 'ShiftLeft', meta: 'MetaLeft' };
 const REPEATS = new Set(['Backspace', 'Delete', 'Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 const REPEAT_AFTER = 420;
 const REPEAT_EVERY = 45;
@@ -69,17 +69,17 @@ export class Presses {
       if (!('mod' in f)) continue;
       f.used = true;
       if (this.latched.get(f.mod) === 'once') this.latched.delete(f.mod);
-      this.set(MODS[f.mod], true);
+      this.set(MOD_CODE[f.mod], true);
     }
     const once = [...this.latched].filter(([, how]) => how === 'once').map(([m]) => m);
-    const shortcut = once.some((m) => m !== 'shift') || (['ctrl', 'alt', 'meta'] as const).some((m) => this.down.has(MODS[m]));
+    const shortcut = once.some((m) => m !== 'shift') || (['ctrl', 'alt', 'meta'] as const).some((m) => this.down.has(MOD_CODE[m]));
     const capital = this.caps && !shortcut && /^Key/.test(code);
-    const shifted = once.includes('shift') || this.down.has(MODS.shift);
+    const shifted = once.includes('shift') || this.down.has(MOD_CODE.shift);
     for (const m of once) {
       this.latched.delete(m);
-      if (m !== 'shift' || !capital) hold(MODS[m]);
+      if (m !== 'shift' || !capital) hold(MOD_CODE[m]);
     }
-    if (shift || (capital && !shifted)) hold(MODS.shift);
+    if (shift || (capital && !shifted)) hold(MOD_CODE.shift);
     this.set(code, true);
     this.fingers.set(id, { code, extra });
     if (REPEATS.has(code)) this.timer = setTimeout(() => this.repeat(code), REPEAT_AFTER);
@@ -102,10 +102,10 @@ export class Presses {
       this.latchedAt = now;
     } else if (was === 'once' && now - this.latchedAt < DOUBLE_TAP) {
       this.latched.set(f.mod, 'locked');
-      this.set(MODS[f.mod], true);
+      this.set(MOD_CODE[f.mod], true);
     } else {
       this.latched.delete(f.mod);
-      this.set(MODS[f.mod], false);
+      this.set(MOD_CODE[f.mod], false);
     }
     this.changed();
   }
@@ -116,7 +116,7 @@ export class Presses {
     if (!f) return;
     this.fingers.delete(id);
     if ('mod' in f) {
-      if (f.used && this.latched.get(f.mod) !== 'locked') this.set(MODS[f.mod], false);
+      if (f.used && this.latched.get(f.mod) !== 'locked') this.set(MOD_CODE[f.mod], false);
       return;
     }
     if (REPEATS.has(f.code)) clearTimeout(this.timer);
@@ -154,7 +154,7 @@ export class Presses {
       f.used = true;
       mods.add(f.mod);
     }
-    return [...mods].map((m) => MODS[m]).filter((c) => !this.down.has(c));
+    return [...mods].map((m) => MOD_CODE[m]).filter((c) => !this.down.has(c));
   }
   dropOnce(): void {
     let any = false;
