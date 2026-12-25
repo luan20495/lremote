@@ -1,5 +1,6 @@
 // Network simulator: joins network namespaces through TUN and sets delay, loss and bandwidth for each pair.
 // Usage: netsim ns1 ns2 ns3   (the i-th ns gets 10.9.i.2 and 2001:db8:9:i::2). Commands on stdin: "a b delay_ms jitter_ms loss_% kbit queue_ms block"
+// NETSIM_OUT=<file>: writes down every packet as it arrives: from, to (16 bits each), length (32 bits), the packet.
 // block: 0 nothing, 1 everything, 4 only IPv4, 6 only IPv6. For IPv6, give each ns an address and a default route on sim0.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -42,6 +43,7 @@ int main(int argc, char **argv) {
   }
   puts("ready"); fflush(stdout);
   static unsigned char buf[65536];
+  FILE *out = getenv("NETSIM_OUT") ? fopen(getenv("NETSIM_OUT"), "wb") : 0;
   for (;;) {
     struct pollfd pf[MAXN + 1];
     for (int i = 0; i < n; i++) pf[i] = (struct pollfd){fd[i], POLLIN, 0};
@@ -54,10 +56,11 @@ int main(int argc, char **argv) {
     if (pf[n].revents & (POLLIN | POLLHUP)) {
       char line[256]; int k = 0; char ch;
       while (k < 255 && read(0, &ch, 1) == 1 && ch != '\n') line[k++] = ch;
-      if (!k) return 0;
+      if (!k) { if (out) fclose(out); return 0; }
       line[k] = 0; int a, b, bl; double d, jt, ls, kb, qu;
       if (sscanf(line, "%d %d %lf %lf %lf %lf %lf %d", &a, &b, &d, &jt, &ls, &kb, &qu, &bl) == 8)
         for (int x = 0; x < 2; x++) { Link *l = x ? &L[b - 1][a - 1] : &L[a - 1][b - 1]; l->delay = d; l->jitter = jt; l->loss = ls; l->kbit = kb; l->queue = qu; l->block = bl; }
+      if (out) fflush(out);
       puts("ok"); fflush(stdout);
     }
     t = now();
@@ -82,6 +85,6 @@ int main(int argc, char **argv) {
       Pkt *p = &l->q[l->t]; p->at = at; p->len = len; p->b = malloc(len); memcpy(p->b, buf, len); l->t = (l->t + 1) % Q;
     }
     t = now();
-    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { Link *l = &L[i][j]; while (l->h != l->t && l->q[l->h].at <= t) { Pkt *p = &l->q[l->h]; if (write(fd[j], p->b, p->len) < 0) {} free(p->b); l->h = (l->h + 1) % Q; } }
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { Link *l = &L[i][j]; while (l->h != l->t && l->q[l->h].at <= t) { Pkt *p = &l->q[l->h]; if (out) { unsigned short who[2] = {i + 1, j + 1}; fwrite(who, 2, 2, out); fwrite(&p->len, 4, 1, out); fwrite(p->b, 1, p->len, out); } if (write(fd[j], p->b, p->len) < 0) {} free(p->b); l->h = (l->h + 1) % Q; } }
   }
 }
