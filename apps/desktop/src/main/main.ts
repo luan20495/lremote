@@ -481,7 +481,7 @@ else {
   });
 }
 
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; base-uri 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; base-uri 'none'; frame-ancestors 'none'";
 /** Certificates the system does not trust pass only if their fingerprint is the one the person confirmed for that server. */
 app.on('certificate-error', (e, _w, url, _error, cert, cb) => {
   e.preventDefault();

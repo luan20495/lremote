@@ -224,8 +224,11 @@ export class AuthService {
 
   async login(body: Fields, from: From): Promise<AuthResult> {
     const { place, outside } = from;
-    let [mail, device, gate, code] = ['', null as DeviceRegistration | null, null as Gate | null, body['code']];
+    let mail: string;
+    let device: DeviceRegistration;
+    let gate: Gate;
     let ok: boolean;
+    let code = body['code'];
     if (body['proof'] === undefined) {
       // Apps from before 0.1.19 send the password itself.
       mail = email(body['email']);
