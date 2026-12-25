@@ -3,7 +3,7 @@ import { APP_NAME, ApiError, LRemoteClient, passwordProblem, type Me } from '@lr
 import { useEffect, useState, type FormEvent } from 'react';
 import { desktop, type LocalServer, type Status } from '../desktop-api.js';
 import { mailHint } from '../mail-hint.js';
-import { client, errorText, Password, PASSWORD_HINT, useCode } from './common.js';
+import { client, CodeField, errorText, Password, PASSWORD_HINT, useCode } from './common.js';
 import { type Cert, CertDialog, ResetPassword, ServerCard, untrustedCert } from './server.js';
 import { Permissions } from './settings.js';
 
@@ -30,9 +30,11 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cert, setCert] = useState<Cert | null>(null);
+  /** null: the account has not asked for the second step. */
+  const [code, setCode] = useState<string | null>(null);
   useEffect(() => void desktop.info().then((i) => setF((v) => ({ ...v, name: v.name || i.name }))), []);
   /** An old error next to a corrected field would mislead, so any change clears it. */
-  const change = (k: keyof typeof f, value: string) => { setF({ ...f, [k]: value }); setError(''); };
+  const change = (k: keyof typeof f, value: string) => { setF({ ...f, [k]: value }); setError(''); if (k === 'email') setCode(null); };
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => change(k, e.target.value);
   const meant = mailHint(f.email);
 
@@ -59,6 +61,7 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
     e?.preventDefault();
     const wrong = problem(f, mode);
     if (wrong) return setError(wrong);
+    if (mode === 'login' && code === '') return setError('Nhập mã xác thực.');
     setBusy(true);
     setError('');
     try {
@@ -68,10 +71,12 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
       if (mode === 'register') {
         const r = await client.register(p);
         onDone(r.me, r.recoveryCodes);
-      } else onDone(await client.login(p));
+      } else onDone(await client.login({ ...p, ...(code ? { code: code.trim() } : {}) }));
     } catch (x) {
       const c = await untrustedCert(x, f.serverUrl);
       if (c) return setCert(c);
+      if (x instanceof ApiError && x.code === 'code_needed') return setCode('');
+      if (x instanceof ApiError && x.code === 'bad_code') setCode('');
       setError(errorText(x) + (x instanceof ApiError && x.code === 'bad_credentials' ? own ? ' Quên thì bấm "Quên mật khẩu?" bên dưới.' : ' Quên thì đặt lại ngay trên máy đang làm máy chủ, trong Cài đặt.' : ''));
     } finally {
       setBusy(false);
@@ -92,6 +97,7 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
         {meant && <p className="muted small" role="status">Có phải bạn muốn gõ <button type="button" className="link" onClick={() => change('email', meant)}>{meant}</button>?</p>}
         <Password label="Mật khẩu" value={f.password} onChange={(v) => change('password', v)} create={mode === 'register'} {...(mode === 'register' ? { hint: PASSWORD_HINT } : {})} />
         <label><span>Tên máy này</span><input required maxLength={80} value={f.name} onChange={set('name')} /></label>
+        {mode === 'login' && code !== null && <CodeField recovery value={code} onChange={(v) => { setCode(v); setError(''); }} />}
         {mode === 'register' && <label><span>Mã mời (nếu có)</span><input value={f.signupCode} onChange={set('signupCode')} /></label>}
         {error && <p className="bad" role="alert">{error}</p>}
         {notice && !error && <p role="status">{notice}</p>}

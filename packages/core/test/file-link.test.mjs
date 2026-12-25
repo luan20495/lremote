@@ -102,6 +102,13 @@ test('says why a file is not taken', async () => {
     return a.last[0].why;
   };
   assert.equal(await run({ files: () => false }), 'off');
+  const [a, b] = await pair();
+  a.link.send(source('Báo cáo.pdf.lnk', bytes(10)));
+  await until(() => a.last[0]?.why === 'kind');
+  // The same from a sender that does not look at it itself.
+  a.link.say({ t: 'offer', id: 9, name: 'desktop.ini', size: 10 });
+  await sleep(30);
+  assert.equal(b.files.length + b.last.length, 0);
   assert.equal(await run({ refuse: () => 'relay-limit' }), 'relay-limit');
   assert.equal(await run({ accept: async () => { throw new FileRefusal('space'); } }), 'space');
   assert.equal(await run({ accept: async () => ({ write: async () => { throw new Error('ENOSPC: no space left'); }, finish: async () => {}, abort: () => {} }) }), 'space');

@@ -336,7 +336,7 @@ export class AuthService {
     const acc = (await this.db.query('select password_hash from accounts where id = $1', [who.accountId]))[0]!;
     if (!(await verifyHash(acc['password_hash'], str(password, 'Mật khẩu hiện tại', 200)))) {
       if (this.limiter.count(`wrong:${who.device.id}`, HOUR) === 3) await this.devices.notable(who.accountId, who.device.id, 'password.wrong', null, null);
-      throw fail(403, 'bad_credentials', 'Mật khẩu hiện tại không đúng.');
+      throw fail(403, 'bad_credentials', 'Mật khẩu không đúng.');
     }
   }
 

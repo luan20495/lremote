@@ -30,8 +30,9 @@ export type FileMessage =
 /**
  * off: the machine takes no files. space: its disk is full. relay-limit: the month's traffic through the relay does not
  * allow it. cancelled: a person stopped it. busy: a window for choosing is open already. unwanted: nobody asked for it.
+ * kind: see isTrickyFile().
  */
-export const FILE_PROBLEMS = ['off', 'space', 'relay-limit', 'cancelled', 'busy', 'unwanted', 'too-long', 'failed'] as const;
+export const FILE_PROBLEMS = ['off', 'space', 'relay-limit', 'cancelled', 'busy', 'unwanted', 'too-long', 'kind', 'failed'] as const;
 export type FileProblem = (typeof FILE_PROBLEMS)[number];
 
 /** In characters. Longer than MAX_CLIPBOARD goes over the `files` channel. */
@@ -75,8 +76,15 @@ export function parseFileMessage(raw: unknown): FileMessage | null {
   }
 }
 
+/**
+ * Files that a system acts on without anyone opening them, such as a shortcut whose icon is on another computer, or that
+ * lead somewhere else than they say. They do not travel by themselves; in a zip file they can.
+ */
+const TRICKY = /^(desktop|autorun|folder)\.(ini|inf|htt)$|\.(lnk|url|website|scf|pif|library-ms|search-ms|searchconnector-ms|appref-ms|settingcontent-ms|theme|themepack|deskthemepack|webloc|inetloc|fileloc)$/i;
+export const isTrickyFile = (name: string): boolean => TRICKY.test(safeFileName(name));
+
 /** What Windows keeps for devices, whatever ending follows. */
-const DEVICES = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
+const DEVICES = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i;
 /** A name that is safe on Windows and on a Mac: no folder in it, nothing hidden, and it shows as what it is. */
 export function safeFileName(name: string): string {
   // Controls, and marks that turn the direction of writing, which make "exe.txt" out of "txt.exe".

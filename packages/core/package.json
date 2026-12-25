@@ -9,5 +9,5 @@
     "./touch": { "types": "./dist/touch/index.d.ts", "default": "./dist/touch/index.js" }
   },
   "scripts": { "build": "tsc -p tsconfig.json", "test": "node --test 'test/*.test.*'" },
-  "dependencies": { "@lremote/protocol": "0.1.0" }
+  "dependencies": { "@lremote/protocol": "0.1.0", "qrcode-generator": "^2.0.4" }
 }

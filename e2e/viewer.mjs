@@ -44,3 +44,22 @@ export async function launchViewer({ data, env = {}, ...account }) {
     end: () => page.evaluate(() => session.end()),
   };
 }
+
+/** Versions before 0.1.18 do not ask for the password. */
+async function confirm(ui, password, label, done) {
+  const box = ui.getByRole('dialog').getByLabel('Mật khẩu của tài khoản');
+  await box.or(done).first().waitFor();
+  if (!(await box.count())) return;
+  await box.fill(password);
+  await ui.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
+}
+/** Approves the device that waits in the main window: compare, then the account's password. */
+export async function approveIn(ui, password, button = 'Mã giống hệt, duyệt') {
+  await ui.getByRole('button', { name: button }).click();
+  await confirm(ui, password, 'Duyệt', ui.locator('body:not(:has(.card.warn b.code))'));
+}
+/** Lets a new device sign in from the internet after strangers have used up the tries. */
+export async function openDoorIn(ui, password) {
+  await ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' }).click();
+  await confirm(ui, password, 'Mở 10 phút', ui.getByText('Một thiết bị mới đăng nhập được tới'));
+}

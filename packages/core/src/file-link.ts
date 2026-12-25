@@ -1,4 +1,4 @@
-import { MAX_LONG_TEXT, parseFileMessage, type FileMessage, type FileProblem } from '@lremote/protocol';
+import { isTrickyFile, MAX_LONG_TEXT, parseFileMessage, type FileMessage, type FileProblem } from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 
 export interface FileSource {
@@ -249,7 +249,7 @@ export class FileLink extends Emitter<Events> {
     const o: Outgoing = { key: `out-${id}`, id, out: true, name: source.name, size: source.size, moved: 0, state: 'waiting', speed: null, source, text, sent: 0, ended: false, way: [], block: null };
     this.outgoing.push(o);
     if (!text) this.list(o);
-    const why = this.closed || (!text && this.ready !== true) ? 'off' : text ? null : (this.rules.refuse?.(source.size, true) ?? null);
+    const why = this.closed || (!text && this.ready !== true) ? 'off' : text ? null : isTrickyFile(source.name) ? 'kind' : (this.rules.refuse?.(source.size, true) ?? null);
     if (why) return this.fail(o, why, false);
     this.next();
   }
@@ -337,7 +337,7 @@ export class FileLink extends Emitter<Events> {
         if (m.size > MAX_TEXT_BYTES) throw new FileRefusal('too-long');
         i.sink = this.textSink();
       } else {
-        const why = (await this.rules.files()) ? (this.rules.refuse?.(m.size, false) ?? null) : 'off';
+        const why = !(await this.rules.files()) ? 'off' : isTrickyFile(m.name) ? 'kind' : (this.rules.refuse?.(m.size, false) ?? null);
         if (why) throw new FileRefusal(why);
         i.sink = await this.rules.accept(m.name, m.size);
         this.list(i);

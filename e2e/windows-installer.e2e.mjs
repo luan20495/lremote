@@ -15,6 +15,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
+import { approveIn, openDoorIn } from './viewer.mjs';
 
 const WINDOWS = process.platform === 'win32';
 const [OLD_SETUP, NEW_SETUP] = process.argv.slice(2);
@@ -144,12 +145,12 @@ try {
     const locked = B.ui.getByText('đang khoá thiết bị mới từ internet');
     await B.ui.getByText('Chờ duyệt thiết bị này').or(locked).waitFor();
     if (await locked.count()) {
-      await press(A, 'Cho thiết bị mới vào từ internet, 10 phút');
+      await openDoorIn(A.ui, PASS);
       await A.ui.getByText('Một thiết bị mới đăng nhập được tới').waitFor();
       await press(B, 'Đăng nhập');
     }
     await B.ui.getByText('Chờ duyệt thiết bị này').waitFor();
-    await press(A, 'Mã giống hệt, duyệt');
+    await approveIn(A.ui, PASS);
     await press(B, 'Không, chỉ dùng', false);
     await online(B);
     await control(B, 'PC A');

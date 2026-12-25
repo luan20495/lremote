@@ -9,7 +9,7 @@ import { AccessNotice, AddDevice, DeviceRow, History, PendingCard } from './ui/d
 import { AskForRights } from './ui/rights.js';
 import { Permissions, SettingsPage } from './ui/settings.js';
 
-function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }) {
+function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) => void; onSignOut: () => void }) {
   const [tab, setTab] = useState<'devices' | 'history' | 'settings'>('devices');
   const [list, setList] = useState<DeviceView[] | null>(null);
   const [trust, setTrust] = useState<Record<string, boolean>>({});
@@ -34,7 +34,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
   }, [refresh]);
   const act = (p: Promise<unknown>) => void p.then(refresh, (e) => setError(errorText(e)));
   const live = list?.filter((d) => d.status === 'approved') ?? [];
-  const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
+  const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} all={live} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
   const others = live.filter((d) => !d.canHost);
   return (
     <div className="app">
@@ -55,7 +55,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
         <AddDevice waiting={list?.filter((d) => d.status === 'pending').length ?? 0} />
       </>}
       {tab === 'history' && <History />}
-      {tab === 'settings' && <SettingsPage s={s} me={me} onSignOut={onSignOut} />}
+      {tab === 'settings' && <SettingsPage s={s} me={me} onMe={onMe} onSignOut={onSignOut} />}
     </div>
   );
 }
@@ -84,7 +84,7 @@ function App() {
   if (!me) return <SignIn onDone={(m, c) => { if (c) setCodes(c); setMe(m); void desktop.identityChanged(); }} />;
   if (me.device.status !== 'approved') return <Pending me={me} onApproved={approved} onSignOut={signOut} />;
   if (!s.settings.onboarded) return <Onboarding s={s} />;
-  return <Main me={me} s={s} onSignOut={signOut} />;
+  return <Main me={me} s={s} onMe={setMe} onSignOut={signOut} />;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

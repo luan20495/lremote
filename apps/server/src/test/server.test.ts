@@ -1,7 +1,7 @@
 import { ApiError, MemoryStore, LRemoteClient, approvalMessage, generateDeviceKey, loginMessage, sign, tokenMessage, type ServerMessage } from '@lremote/core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
@@ -823,7 +823,7 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
 test('silent connections from one address leave room for everyone else, and do not stay', async () => {
   const s = await start(settings({ ipLimitScale: 1 }));
   const port = Number(new URL(s.url).port);
-  const dial = (address: string) => new Promise<{ status: string; socket: import('node:net').Socket }>((done) => {
+  const dial = (address: string) => new Promise<{ status: string; socket: Socket }>((done) => {
     const socket = connect(port, '127.0.0.1', () => socket.write(`GET /ws HTTP/1.1\r\nHost: localhost:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nX-Forwarded-For: ${address}\r\n\r\n`));
     socket.on('error', () => undefined);
     socket.once('data', (d) => done({ status: String(d).split(' ')[1]!, socket }));

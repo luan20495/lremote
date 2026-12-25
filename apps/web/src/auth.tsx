@@ -2,7 +2,7 @@ import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type Lin
 import { useEffect, useState } from 'react';
 import { Brand } from './App.js';
 import { defaultDeviceName } from './env.js';
-import { Code, Field, Group, LinkNote, PasswordField, Problem, Spinner, submitting, useAction } from './ui.js';
+import { Code, CodeField, Field, Group, LinkNote, PasswordField, Problem, Spinner, submitting, useAction } from './ui.js';
 
 export function SignIn({ client, notice, onDone }: { client: LRemoteClient; notice: string; onDone: (me: Me, recoveryCodes: string[]) => void }) {
   const [creating, setCreating] = useState(false);
@@ -10,6 +10,8 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
   const [password, setPassword] = useState('');
   const [name, setName] = useState(defaultDeviceName);
   const [signupCode, setSignupCode] = useState('');
+  /** null: the account has not asked for the second step. */
+  const [code, setCode] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
 
   const submit = () => run(async () => {
@@ -20,8 +22,10 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
       if (creating) {
         const r = await client.register({ ...p, signupCode: signupCode.trim() });
         onDone(r.me, r.recoveryCodes);
-      } else onDone(await client.login(p), []);
+      } else onDone(await client.login({ ...p, ...(code ? { code: code.trim() } : {}) }), []);
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'code_needed') return setCode('');
+      if (e instanceof ApiError && e.code === 'bad_code') setCode('');
       if (e instanceof ApiError || !client.identity) throw e;
       // The server accepted the device but the browser could not store its key: remove that device again.
       await client.signOut();
@@ -37,11 +41,12 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
       <form onSubmit={submitting(() => void submit())}>
         <Group note={creating ? `Mật khẩu ít nhất ${PASSWORD_MIN} ký tự. Để trống mã mời nếu đây là tài khoản đầu tiên của máy chủ.` : undefined}>
           <Field label="Email" short="Email">{(f) => (
-            <input {...f} type="email" autoCapitalize="none" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input {...f} type="email" autoCapitalize="none" autoComplete="username" required autoFocus value={email} onChange={(e) => { setEmail(e.target.value); setCode(null); }} />
           )}</Field>
           <PasswordField label="Mật khẩu" short="Mật khẩu" value={password} onChange={setPassword} fresh={creating} />
           {creating && <Field label="Mã mời" short="Mã mời">{(f) => <input {...f} autoComplete="off" value={signupCode} onChange={(e) => setSignupCode(e.target.value)} />}</Field>}
         </Group>
+        {!creating && code !== null && <Group note={CODE_NOTE}><CodeField value={code} onChange={setCode} /></Group>}
         <Group note="Tên này hiện trên các thiết bị khác của bạn.">
           <Field label="Tên trình duyệt này" short="Tên">{(f) => <input {...f} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         </Group>
@@ -51,6 +56,41 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
       <button className="plain" onClick={() => { setCreating(!creating); setError(''); }}>
         {creating ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Tạo mới'}
       </button>
+    </main>
+  );
+}
+
+const CODE_NOTE = 'Mở ứng dụng xác thực trên điện thoại, nhập mã 6 số của LRemote. Mất điện thoại thì nhập một mã khôi phục.';
+
+/** The web asks for the password once a day. This browser stays approved, and what it may do is unchanged. */
+export function SignInAgain({ client, onDone, onSignOut }: { client: LRemoteClient; onDone: (me: Me) => void; onSignOut: () => Promise<void> }) {
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  const email = client.identity?.email ?? '';
+  return (
+    <main className="narrow">
+      <Brand />
+      <h1>Đăng nhập lại</h1>
+      <p className="quiet">Trang web hỏi lại mật khẩu mỗi ngày một lần. Trình duyệt này vẫn được duyệt, không phải so mã lại.</p>
+      <form onSubmit={submitting(() => void run(async () => {
+        try {
+          onDone(await client.signInAgain(password, code?.trim() || undefined));
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'code_needed') return setCode('');
+          if (e instanceof ApiError && e.code === 'bad_code') setCode('');
+          throw e;
+        }
+      }))}>
+        <Group>
+          <Field label="Email" short="Email">{(f) => <input {...f} type="email" autoComplete="username" readOnly value={email} />}</Field>
+          <PasswordField label="Mật khẩu" short="Mật khẩu" value={password} onChange={setPassword} />
+        </Group>
+        {code !== null && <Group note={CODE_NOTE}><CodeField value={code} onChange={setCode} /></Group>}
+        <Problem text={error} />
+        <button className="primary big" disabled={busy}>{busy ? 'Đang xử lý…' : 'Đăng nhập'}</button>
+      </form>
+      <button className="plain" onClick={() => void onSignOut()}>Dùng tài khoản khác</button>
     </main>
   );
 }

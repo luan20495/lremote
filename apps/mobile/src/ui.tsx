@@ -53,6 +53,21 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
+/** Password field with a show button and a warning when a Vietnamese input method has added accents. */
+export function Password({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div class="password">
+      <label>Mật khẩu
+        <input name="password" type={shown ? 'text' : 'password'} value={value} onInput={(e) => onChange(e.currentTarget.value)}
+          autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck={false} required />
+      </label>
+      <button type="button" aria-pressed={shown} aria-label="Hiện mật khẩu" onClick={() => setShown(!shown)}>{shown ? 'Ẩn' : 'Hiện'}</button>
+      {/[^\x20-\x7e]/.test(value) && <p class="caution" role="status">Mật khẩu đang có chữ có dấu, thường do bộ gõ tiếng Việt tự thêm. Bấm Hiện để xem lại.</p>}
+    </div>
+  );
+}
+
 /** A device's 12-character code, compared by eye. */
 export function Code({ publicKey }: { publicKey: string }) {
   const [code, setCode] = useState('');

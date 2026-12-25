@@ -1,7 +1,7 @@
-import { APP_NAME, passwordProblem, type Me } from '@lremote/core';
+import { APP_NAME, passwordProblem, qrPath, type Me } from '@lremote/core';
 import { useState } from 'react';
 import { desktop, type Status } from '../desktop-api.js';
-import { client, errorText, Password, PASSWORD_HINT } from './common.js';
+import { client, CodeField, Confirm, Dialog, errorText, Password, PASSWORD_HINT } from './common.js';
 import { RightsSetting } from './rights.js';
 import { RelayLine, ResetPassword, ServerAddress } from './server.js';
 
@@ -19,19 +19,58 @@ export function Permissions({ s }: { s: Status }) {
   );
 }
 
-function RenewCodes() {
+function RenewCodes({ second }: { second: boolean }) {
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
   const [codes, setCodes] = useState<string[] | null>(null);
   const [error, setError] = useState('');
   return (
-    <form className="card" onSubmit={(e) => { e.preventDefault(); client.renewRecoveryCodes(password).then((c) => { setCodes(c); setPassword(''); setError(''); }, (x) => setError(errorText(x))); }}>
+    <form className="card" onSubmit={(e) => { e.preventDefault(); client.renewRecoveryCodes(password, code.trim() || undefined).then((c) => { setCodes(c); setPassword(''); setCode(''); setError(''); }, (x) => setError(errorText(x))); }}>
       <h2>Mã khôi phục</h2>
       <p className="muted">Đánh mất hoặc lỡ để lộ mã thì tạo lại. Tất cả mã cũ hết tác dụng ngay.</p>
       {codes ? <><div className="codes">{codes.map((c) => <span key={c}>{c}</span>)}</div>
         <div className="row" style={{ marginTop: 12 }}><button type="button" onClick={() => void desktop.writeClipboard(codes.join('\n'))}>Chép</button><button type="button" onClick={() => setCodes(null)}>Đã lưu</button></div></>
         : <><Password label="Mật khẩu của bạn" value={password} onChange={setPassword} />
+          {second && <CodeField value={code} onChange={setCode} />}
           {error && <p className="bad" role="alert">{error}</p>}<button>Tạo lại mã</button></>}
     </form>
+  );
+}
+
+/** Shows the secret for an authenticator app, then asks for a code to prove that the app has it. */
+function SetUpSecondStep({ secret, uri, onClose, onMe }: { secret: string; uri: string; onClose: () => void; onMe: (me: Me) => void }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [qr] = useState(() => qrPath(uri));
+  return (
+    <Dialog onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); client.turnOnSecondStep(code.trim()).then((me) => { onMe(me); onClose(); }, (x) => { setError(errorText(x)); setCode(''); }); }}>
+        <h2>Quét bằng ứng dụng xác thực</h2>
+        <p>Mở Google Authenticator, Microsoft Authenticator, 1Password hoặc Mật khẩu của Apple trên điện thoại, chọn thêm tài khoản rồi quét hình này.</p>
+        <svg className="qr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label="Mã QR cho ứng dụng xác thực"><rect width={qr.size} height={qr.size} fill="#fff" /><path d={qr.d} fill="#000" /></svg>
+        <p className="muted small">Không quét được thì nhập tay: <span className="code">{secret.replace(/(.{4})(?=.)/g, '$1 ')}</span></p>
+        <CodeField value={code} onChange={(v) => { setCode(v); setError(''); }} />
+        {error && <p className="bad" role="alert">{error}</p>}
+        <div className="row"><span className="grow" /><button type="button" onClick={onClose}>Huỷ</button><button className="primary">Bật</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function SecondStep({ on, onMe }: { on: boolean; onMe: (me: Me) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [offer, setOffer] = useState<{ secret: string; uri: string } | null>(null);
+  return (
+    <div className="card">
+      <h2>Xác thực hai bước</h2>
+      <p>{on ? 'Đang bật. Thiết bị mới phải có mật khẩu và mã trong ứng dụng xác thực. Mất điện thoại thì dùng một mã khôi phục.' : 'Đang tắt. Bật lên thì người biết mật khẩu của bạn vẫn không vào được nếu không có mã trên điện thoại của bạn.'}</p>
+      <p className="muted small">Thiết bị đã duyệt không bị hỏi mã khi kết nối.</p>
+      <button onClick={() => setAsking(true)}>{on ? 'Tắt xác thực hai bước' : 'Bật xác thực hai bước'}</button>
+      {asking && (on
+        ? <Confirm title="Tắt xác thực hai bước?" button="Tắt" danger code onClose={() => setAsking(false)} run={async (password, code) => onMe(await client.turnOffSecondStep(password, code.trim()))}><p>Từ đó chỉ cần mật khẩu là một thiết bị mới xin vào được.</p></Confirm>
+        : <Confirm title="Bật xác thực hai bước" button="Tiếp tục" onClose={() => setAsking(false)} run={async (password) => setOffer(await client.offerSecondStep(password))} />)}
+      {offer && <SetUpSecondStep {...offer} onClose={() => setOffer(null)} onMe={onMe} />}
+    </div>
   );
 }
 
@@ -55,8 +94,9 @@ function Service({ s: { service, server } }: { s: Status }) {
   );
 }
 
-export function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOut: () => void }) {
-  const [pw, setPw] = useState({ current: '', next: '' });
+export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; onMe: (me: Me) => void; onSignOut: () => void }) {
+  const [pw, setPw] = useState({ current: '', next: '', code: '' });
+  const second = me.secondStep === true;
   const [msg, setMsg] = useState('');
   const [resetting, setResetting] = useState(false);
   const [accessError, setAccessError] = useState('');
@@ -82,15 +122,17 @@ export function SettingsPage({ s, me, onSignOut }: { s: Status; me: Me; onSignOu
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
         <RelayLine here={!!s.server} />
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '' }); }, (x) => setMsg(errorText(x))); }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next, pw.code.trim() || undefined).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '', code: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
         <Password label="Mật khẩu hiện tại" value={pw.current} onChange={(current) => setPw({ ...pw, current })} />
         <Password label="Mật khẩu mới" value={pw.next} onChange={(next) => setPw({ ...pw, next })} create hint={PASSWORD_HINT} />
+        {second && <CodeField value={pw.code} onChange={(code) => setPw({ ...pw, code })} />}
         {msg && <p role="status">{msg}</p>}
         <div className="row wrap"><button>Đổi mật khẩu</button>{s.server && <button type="button" onClick={() => setResetting(true)}>Quên mật khẩu hiện tại</button>}<button type="button" className="danger" onClick={onSignOut}>Đăng xuất máy này</button></div>
       </form>
       {resetting && <ResetPassword onClose={() => setResetting(false)} onDone={(email) => { setResetting(false); setMsg(`Đã đặt lại mật khẩu của ${email}.`); }} />}
-      <RenewCodes />
+      <SecondStep on={second} onMe={onMe} />
+      <RenewCodes second={second} />
     </>
   );
 }

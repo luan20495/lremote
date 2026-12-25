@@ -1,20 +1,20 @@
-import { APP_NAME, deviceCode, type DeviceView, type LinkState, type Me, type LRemoteClient } from '@lremote/core';
+import { alertText, APP_NAME, deviceCode, letInBy, type DeviceView, type LinkState, type Me, type LRemoteClient } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Brand } from './App.js';
 import { errorText, platformText, timeText } from './env.js';
-import { AddDevice, Approve, Details, DeviceIcon, History, Password, Revoke, Trust, type Row } from './home/sheets.js';
+import { AddDevice, Approve, Details, DeviceIcon, History, Password, Revoke, SecondStep, Trust, type Row } from './home/sheets.js';
 import { Chevron, Clock, Devices, Info, Lock, Person, Plus } from './icons.js';
 import { lastHost, saveLastHost } from './touch/prefs.js';
 import { Ask, Group, LinkNote, Sheet, Spinner } from './ui.js';
 
 /** `inList`: opened from the sheet with the other devices, so closing it leads back there. */
-type Open = { kind: 'approve' | 'trust' | 'details' | 'revoke'; device: Row; inList?: boolean } | { kind: 'devices' | 'add' | 'history' | 'account' | 'password' | 'signout' } | null;
+type Open = { kind: 'approve' | 'trust' | 'details' | 'revoke'; device: Row; inList?: boolean } | { kind: 'devices' | 'add' | 'history' | 'account' | 'password' | 'second' | 'signout' } | null;
 
 /** How a computer is doing, in a few words. */
 const hostState = (d: Row) => (d.hosting ? 'Sẵn sàng' : d.online ? 'Chưa bật nhận điều khiển' : d.lastSeenAt ? `Ngoại tuyến từ ${timeText(d.lastSeenAt)}` : 'Ngoại tuyến');
 
-export function Home({ client, me, link, onConnect, onSignOut }: {
-  client: LRemoteClient; me: Me; link: LinkState; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;
+export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
+  client: LRemoteClient; me: Me; link: LinkState; onMe: (me: Me) => void; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;
 }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problem, setProblem] = useState('');
@@ -39,6 +39,11 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
     void reload();
     return client.on('devices', () => void reload());
   }, [client, reload]);
+
+  /** Something the owner should hear about; stays until it is put away. */
+  const [alert, setAlert] = useState<{ title: string; body: string } | null>(null);
+  // A device that asks to join shows by itself below.
+  useEffect(() => client.on('alert', (a) => a.kind !== 'device.requested' && setAlert(alertText(a))), [client]);
 
   const close = () => setOpen((o) => (o && 'inList' in o && o.inList ? { kind: 'devices' } : null));
   const done = () => {
@@ -87,6 +92,8 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
         <h1>Máy tính</h1>
         {link !== 'online' && rows && <p className="quiet waiting" role="status"><Spinner /><span><LinkNote text="Đang nối lại máy chủ… Trạng thái bên dưới có thể đã cũ." /></span></p>}
         {problem && <div className="problem" role="alert">{problem} <button className="plain" onClick={() => void reload()}>Thử lại</button></div>}
+
+        {alert && <div className="problem notice" role="alert"><strong>{alert.title}</strong><span>{alert.body}</span><button className="plain" onClick={() => setAlert(null)}>Đã hiểu</button></div>}
 
         {pending.length > 0 && (
           <div className="pending">
@@ -163,17 +170,19 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
       )}
       {open?.kind === 'approve' && <Approve client={client} device={open.device} onClose={close} onDone={done} />}
       {open?.kind === 'trust' && <Trust client={client} device={open.device} onClose={close} onDone={done} />}
-      {open?.kind === 'revoke' && <Revoke client={client} device={open.device} admitted={approvedUnder(open.device.id, rows ?? [])} onClose={close} onDone={done} />}
+      {open?.kind === 'revoke' && <Revoke client={client} device={open.device} admitted={letInBy(open.device.id, rows ?? [])} onClose={close} onDone={done} />}
       {open?.kind === 'add' && <AddDevice client={client} until={doorUntil} onOpened={setDoorUntil} onClose={close} />}
       {open?.kind === 'history' && <History client={client} onClose={close} />}
       {open?.kind === 'account' && (
         <Sheet title="Tài khoản" onClose={close}>
           <div className="hero"><span className="tile"><Person size={32} /></span><strong>{me.email}</strong></div>
-          <Group><li><button className="row" onClick={() => setOpen({ kind: 'password' })}><Lock /><span className="text">Đổi mật khẩu</span><Chevron size={16} /></button></li></Group>
+          <Group><li><button className="row" onClick={() => setOpen({ kind: 'password' })}><Lock /><span className="text">Đổi mật khẩu</span><Chevron size={16} /></button></li>
+            <li><button className="row" onClick={() => setOpen({ kind: 'second' })}><Lock /><span className="text">Xác thực hai bước</span><span className="value">{me.secondStep ? 'Đang bật' : 'Đang tắt'}</span><Chevron size={16} /></button></li></Group>
           <Group><li><button className="row danger" onClick={() => setOpen({ kind: 'signout' })}>Đăng xuất</button></li></Group>
         </Sheet>
       )}
-      {open?.kind === 'password' && <Password client={client} onClose={close} />}
+      {open?.kind === 'password' && <Password client={client} second={me.secondStep === true} onClose={close} />}
+      {open?.kind === 'second' && <SecondStep client={client} on={me.secondStep === true} onMe={onMe} onClose={close} />}
       {open?.kind === 'signout' && (
         <Ask title="Đăng xuất khỏi trình duyệt này?" onClose={close} buttons={<button className="danger" onClick={() => void onSignOut()}>Đăng xuất</button>}>
           <p>Khoá của trình duyệt sẽ bị xoá. Lần sau đăng nhập, bạn cần duyệt lại từ một thiết bị khác hoặc dùng mã khôi phục.</p>
@@ -182,18 +191,4 @@ export function Home({ client, me, link, onConnect, onSignOut }: {
       )}
     </>
   );
-}
-
-/** Every device admitted by a signature from `id`, directly or indirectly. */
-function approvedUnder(id: string, rows: Row[]): Row[] {
-  const out: Row[] = [];
-  const queue = [id];
-  for (let cur = queue.shift(); cur; cur = queue.shift()) {
-    for (const d of rows) {
-      if (d.approvedBy !== cur || d.id === id || out.includes(d)) continue;
-      out.push(d);
-      queue.push(d.id);
-    }
-  }
-  return out;
 }

@@ -13,6 +13,7 @@ import * as playwright from 'playwright-core';
 import electronPath from 'electron';
 import { start } from '../../server/dist/app.js';
 import { loadConfig } from '../../server/dist/config.js';
+import { codeAt, stepAt } from '../../server/dist/second.js';
 
 const root = join(import.meta.dirname, '../../..');
 const tmp = mkdtempSync(join(tmpdir(), 'lremote-web-'));
@@ -109,6 +110,11 @@ const signIn = async (name, password = PASS) => {
   await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
   if (name) await page.getByLabel('Tên trình duyệt này').fill(name);
   await page.locator('button.primary').click();
+};
+const confirmWith = (password) => page.locator('dialog').getByLabel('Mật khẩu của tài khoản', { exact: true }).fill(password);
+const approve = async () => {
+  await confirmWith(PASS);
+  await button('Mã khớp, duyệt').click();
 };
 const pixel = () => page.evaluate(() => {
   const v = document.querySelector('video');
@@ -212,7 +218,7 @@ async function touchSteps() {
     assert.equal(await page.getByLabel('Mật khẩu', { exact: true }).getAttribute('type'), 'password');
     await signIn();
     await see('Chờ duyệt trình duyệt này');
-    await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending')));
+    await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending'), sim.password));
     await button('Điều khiển Host A').waitFor();
     await shot('21-iphone-devices');
     assert.ok(channel.length > 0 && (await page.evaluate(() => window.wsTried)) > 0, 'must use the fallback channel');
@@ -675,7 +681,7 @@ async function touchSteps() {
 
   await step('own keyboard for a Mac: its own keys in its own order, fn, Command Q, Spotlight', async () => {
     const mac = (sims.now = await launchSim('Host Mac', ['--approve=off', '--platform=mac']));
-    await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending')));
+    await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending'), sim.password));
     await page.setViewportSize({ width: 402, height: 760 });
     await page.reload();
     await button('Điều khiển Host Mac').tap();
@@ -719,7 +725,7 @@ async function touchSteps() {
     await button('Cất bàn phím').tap();
     await button('Ngắt').tap();
     await until('host is free', async () => !(await mac.state()).controlled);
-    await sim.page.evaluate(async () => sim.client.revoke((await sim.client.devices()).find((x) => x.name === 'Host Mac').id));
+    await sim.page.evaluate(async () => sim.client.revoke((await sim.client.devices()).find((x) => x.name === 'Host Mac').id, sim.password));
     await mac.app.close();
   });
   await ctx.close();
@@ -777,7 +783,7 @@ try {
     await until('code after reload', async () => (await page.locator('.code').textContent()) === shown);
     const code = await sim.page.evaluate(async () => {
       const d = (await sim.client.devices()).find((x) => x.status === 'pending');
-      await sim.client.approve(d);
+      await sim.client.approve(d, sim.password);
       return d.publicKey;
     });
     const { deviceCode } = await import('@lremote/core');
@@ -1031,7 +1037,7 @@ try {
       await page.goto(server.url);
       await signIn('Fake Mac');
       await see('Chờ duyệt trình duyệt này');
-      await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending')));
+      await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending'), sim.password));
       await button('Điều khiển Host A').waitFor();
       await connect();
       const log = [];
@@ -1066,7 +1072,7 @@ try {
       const shown = await page.locator('dialog .code').textContent();
       assert.match(shown, /^[2-9A-Z]{4}(-[2-9A-Z]{4}){2}$/);
       if (m === 'denied') await shot('08-approve');
-      await button('Mã khớp, duyệt').click();
+      await approve();
       await button(`Điều khiển Host ${m}`).waitFor();
     }
     await sim.page.evaluate(async (serverUrl) => {
@@ -1110,7 +1116,7 @@ try {
     await page.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('sai');
     await page.getByLabel('Mật khẩu mới', { exact: true }).fill('mat-khau-moi-2026');
     await button('Lưu').click();
-    await see('Mật khẩu hiện tại không đúng.');
+    await see('Mật khẩu không đúng.');
     await page.getByLabel('Mật khẩu hiện tại', { exact: true }).fill(PASS);
     await button('Lưu').click();
     await see('Đã đổi mật khẩu');
@@ -1120,6 +1126,7 @@ try {
   await step('revoke a machine from the web app', async () => {
     await button('Chi tiết Host denied').click();
     await button('Thu hồi thiết bị').click();
+    await confirmWith('mat-khau-moi-2026');
     await page.locator('dialog').getByRole('button', { name: 'Thu hồi', exact: true }).click();
     await until('gone from the list', async () => (await button('Điều khiển Host denied').count()) === 0);
   });
@@ -1128,7 +1135,7 @@ try {
     await connect('Meeting room PC');
     await sim.page.evaluate(async () => {
       const d = (await sim.client.devices()).find((x) => x.platform === 'web' && x.status === 'approved');
-      await sim.client.revoke(d.id);
+      await sim.client.revoke(d.id, 'mat-khau-moi-2026');
     });
     await see('không còn trong tài khoản', { exact: false });
     await until('host is free', async () => !(await sim.state()).controlled, 5000);
@@ -1159,7 +1166,7 @@ try {
     // The simulator signs in and the web app approves it; then the web app signs out and returns with a recovery code.
     const b = await launchSim('Host B', ['--approve=off'], s2.url);
     await button('Xem mã và duyệt Host B').click();
-    await button('Mã khớp, duyệt').click();
+    await approve();
     await button('Điều khiển Host B').waitFor();
     await button('Tài khoản').click();
     await button('Đăng xuất').click();
@@ -1198,6 +1205,7 @@ try {
     const openDoor = async () => {
       await button('Thêm thiết bị').click();
       await page.getByText('Thiết bị mới báo máy chủ tạm không nhận?').click();
+      await confirmWith(PASS);
       await button('Cho thiết bị mới vào từ internet, 10 phút').click();
       await see('Một thiết bị mới đăng nhập được tới', { exact: false });
     };
@@ -1228,11 +1236,81 @@ try {
     await see('Chờ duyệt trình duyệt này');
     await page.goto(home.url);
     await page.locator('li', { hasText: 'Away browser' }).getByRole('button', { name: 'Xem mã và duyệt Away browser' }).click();
-    await button('Mã khớp, duyệt').click();
+    await approve();
     await page.goto(outside);
     await see('Chưa có máy nào để điều khiển.', { exact: false });
     phone.disconnect();
     await home.close();
+  });
+
+  await step('second step, notices, and the password again when the day is over', async () => {
+    const s2 = await serve({ webSignInMs: 6000 });
+    await page.goto(s2.url);
+    await button('Chưa có tài khoản? Tạo mới').click();
+    await signIn('Home browser');
+    await page.getByLabel('Tôi đã lưu').check();
+    await button('Tiếp tục').click();
+    await button('Tài khoản').click();
+    await button('Xác thực hai bước Đang tắt').click();
+    await confirmWith('sai-mat-khau-1');
+    await button('Tiếp').click();
+    await see('Mật khẩu không đúng.', { exact: false });
+    await confirmWith(PASS);
+    await button('Tiếp').click();
+    const secret = await page.locator('.secret code').textContent();
+    // One code is good for one use, so take the one before, this one and the next.
+    const now = stepAt(Date.now());
+    const [first, second, third] = [now - 1, now, now + 1].map((n) => codeAt(secret, n));
+    const read = await page.evaluate(async () => {
+      if (!('BarcodeDetector' in window)) return null;
+      const svg = new XMLSerializer().serializeToString(document.querySelector('.qr'));
+      const img = new Image(300, 300);
+      img.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      await img.decode();
+      return (await new window.BarcodeDetector({ formats: ['qr_code'] }).detect(await createImageBitmap(img)))[0]?.rawValue ?? null;
+    }).catch(() => null);
+    if (read) assert.match(read, new RegExp(`secret=${secret}`));
+    await shot('15-second-step');
+    await page.getByLabel('Mã xác thực').fill('000000');
+    await button('Bật').click();
+    await see('Mã chưa đúng.', { exact: false });
+    await page.getByLabel('Mã xác thực').fill(first);
+    await button('Bật').click();
+    await see('Đã bật.', { exact: false });
+    await button('Đóng').click();
+
+    // Someone who knows the password but has no code: refused, and the owner hears about it at once.
+    const { LRemoteClient, MemoryStore } = await import('@lremote/core');
+    const thief = () => new LRemoteClient({ store: new MemoryStore() }).login({ serverUrl: s2.url, email: EMAIL, password: PASS, name: 'Thief', platform: 'windows', canHost: false, code: '111111' }).then(() => 'in', (e) => e.code);
+    for (let i = 0; i < 3; i++) assert.equal(await thief(), 'bad_code');
+    await see('Có người biết mật khẩu của bạn');
+    await shot('16-notice');
+    await button('Đã hiểu').click();
+    await button('Lịch sử').click();
+    await see('Đúng mật khẩu, sai mã xác thực 3 lần');
+    await see('Bật xác thực hai bước');
+    await shot('17-history');
+    await button('Đóng').click();
+
+    await page.waitForTimeout(6000);
+    await page.reload();
+    await page.getByRole('heading', { name: 'Đăng nhập lại' }).waitFor();
+    assert.equal(await page.getByLabel('Email').inputValue(), EMAIL);
+    await page.getByLabel('Mật khẩu', { exact: true }).fill(PASS);
+    await button('Đăng nhập').click();
+    await page.getByLabel('Mã xác thực').fill(second);
+    await shot('18-sign-in-again');
+    await button('Đăng nhập').click();
+    await see('Chưa có máy nào để điều khiển.', { exact: false });
+    await button('Tài khoản').click();
+    await button('Xác thực hai bước Đang bật').click();
+    await confirmWith(PASS);
+    await page.getByLabel('Mã xác thực').fill(third);
+    await button('Tắt').click();
+    await see('Đã tắt.', { exact: false });
+    await button('Đóng').click();
+    await s2.close();
+    return read ? 'the QR code reads right' : 'QR code not read here';
   });
 
   await step('no JavaScript or CSP errors on the page', async () => {

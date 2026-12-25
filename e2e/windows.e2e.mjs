@@ -11,7 +11,7 @@ import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
-import { launchViewer } from './viewer.mjs';
+import { approveIn, launchViewer } from './viewer.mjs';
 
 const root = join(import.meta.dirname, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'lremote-win-'));
@@ -89,7 +89,7 @@ await A.ui.getByRole('button', { name: 'Đã lưu' }).click();
 await A.ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
 const B = await launch('B');
 await account(B, 'B', false);
-await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
+await approveIn(A.ui, 'a rather long password 2026');
 await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
@@ -311,6 +311,7 @@ await step('files: one goes to A, and one is chosen from B in the window that op
   const [name, content] = ['báo cáo tháng 12.txt', 'Tiếng Việt '.repeat(100_000)];
   await remote.evaluate(([name, content]) => { const f = new File([content], name); session.files.send({ name, size: f.size, read: async (at, n) => new Uint8Array(await f.slice(at, at + n).arrayBuffer()) }); }, [name, content]);
   await until('on A', () => existsSync(join(tmp, 'files-A', name)) && readFileSync(join(tmp, 'files-A', name), 'utf8') === content, 15_000);
+  assert.match(readFileSync(`${join(tmp, 'files-A', name)}:Zone.Identifier`, 'utf8'), /ZoneId=3/, 'Windows knows that it came from elsewhere');
   const path = join(tmp, 'here', 'từ A.txt');
   writeFileSync(path, content);
   await remote.evaluate(() => session.askForFiles());
@@ -603,7 +604,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     C = await launchViewer({ data: join(tmp, 'C'), serverUrl: server.url, email: 'test@example.test', password: 'a rather long password 2026', name: 'Phone' });
     apps.push(C.app);
     // B is on the list and approves C, so the helper takes C as well, and nobody has to ask Windows again.
-    await remote.evaluate(async (id) => session.client.approve((await session.client.devices()).find((d) => d.id === id)), C.id);
+    await remote.evaluate(async (id) => session.client.approve((await session.client.devices()).find((d) => d.id === id), 'a rather long password 2026'), C.id);
     await C.open();
     await until('C controls A too', () => C.connected(), 30_000);
     assert.ok(!readFileSync(`${folder}\\devices.txt`, 'utf8').includes(await C.key()));

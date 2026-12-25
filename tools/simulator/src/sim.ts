@@ -241,7 +241,7 @@ const sumOf = (b: Uint8Array) => b.reduce((n, x) => (n * 31 + x) >>> 0, 0);
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: get('platform') });
-Object.assign(window, { sim: { client, agent, received, testBytes, sumOf, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
+Object.assign(window, { sim: { client, password: get('password'), agent, received, testBytes, sumOf, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
 
 async function signIn(): Promise<void> {
   try {
@@ -264,7 +264,7 @@ async function approveAll(): Promise<void> {
   for (const d of await client.devices()) {
     if (d.status !== 'pending') continue;
     log('approve', { name: d.name, code: await deviceCode(d.publicKey) });
-    await client.approve(d).catch(() => undefined);
+    await client.approve(d, get('password')).catch(() => undefined);
   }
 }
 

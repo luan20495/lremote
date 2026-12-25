@@ -160,7 +160,7 @@ try {
     });
     assert.equal(seen.code, code);
     assert.equal(seen.canHost, false);
-    await sim.evaluate(async () => { const c = window.sim.client; await c.approve((await c.devices()).find((x) => x.status === 'pending')); });
+    await sim.evaluate(async () => { const c = window.sim.client; await c.approve((await c.devices()).find((x) => x.status === 'pending'), window.sim.password); });
     await page.getByText('Máy của bạn').waitFor({ timeout: 5000 });
   });
   await step('the list shows the online computer', async () => {
@@ -408,6 +408,7 @@ try {
     await page.getByText('Laptop mới xin vào tài khoản').waitFor({ timeout: 5000 });
     assert.ok(await page.getByText('mà không phải hỏi lại').isVisible(), 'approval must state what it grants');
     await shot('16-approve-device');
+    await page.locator('input[name=password]').fill('lremote-sim-2026');
     await press('Duyệt');
     await until('approved', () => sim.evaluate(async () => (await extra.reloadMe()).device.status === 'approved'));
     await page.getByText('Laptop mới').waitFor({ timeout: 4000 });
@@ -423,6 +424,7 @@ try {
     }, outside);
     assert.equal(await login(), 'pairing_closed');
     await press('Thêm thiết bị');
+    await page.locator('input[name=password]').fill('lremote-sim-2026');
     await press('Cho thiết bị mới vào từ internet, 10 phút');
     await page.getByText(/đăng nhập được tới \d\d:\d\d/).waitFor({ timeout: 4000 });
     await shot('17-add-device');
@@ -433,7 +435,7 @@ try {
     assert.equal(await login(), 'pairing_closed', 'the door closes after one device');
   });
   await step('a revoked device returns to the sign-in screen', async () => {
-    await sim.evaluate(async () => { const c = window.sim.client; await c.revoke((await c.devices()).find((d) => !d.canHost && d.status === 'approved').id); });
+    await sim.evaluate(async () => { const c = window.sim.client; await c.revoke((await c.devices()).find((d) => !d.canHost && d.status === 'approved').id, window.sim.password); });
     await page.getByRole('button', { name: 'Đăng nhập' }).waitFor({ timeout: 5000 });
   });
   await step('no console errors', () => assert.deepEqual(problems.filter((p) => !/401|403|status of/.test(p)), []));

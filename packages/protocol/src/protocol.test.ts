@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, safeFileName, type DeviceCert, type InputEvent,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, isTrickyFile, safeFileName, type DeviceCert, type InputEvent,
 } from './index.js';
 
 const ACC = 'acc';
@@ -209,9 +209,13 @@ test('guarded input: a device that one on the list approved is accepted too, but
   assert.equal(await attempt(phone, way('phone', [PC, MAC, await cert('phone', phone, 'mac', mac, 'other')])), false, 'an approval for another account');
 });
 test('files: names that are safe on every system', () => {
-  for (const [from, to] of [['báo cáo.pdf', 'báo cáo.pdf'], ['..\\..\\Startup\\x.bat', '_.._Startup_x.bat'], ['/etc/passwd', '_etc_passwd'], ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['a\u202Etxt.exe', 'atxt.exe'], ['  .bashrc', 'bashrc'], ['x. . ', 'x'], ['', 'file'], ['a:b?.txt', 'a_b_.txt'], ['...', 'file']] as const) assert.equal(safeFileName(from), to, JSON.stringify(from));
+  for (const [from, to] of [['báo cáo.pdf', 'báo cáo.pdf'], ['..\\..\\Startup\\x.bat', '_.._Startup_x.bat'], ['/etc/passwd', '_etc_passwd'], ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['a\u202Etxt.exe', 'atxt.exe'], ['  .bashrc', 'bashrc'], ['x. . ', 'x'], ['', 'file'], ['a:b?.txt', 'a_b_.txt'], ['...', 'file'], ['CONIN$', '_CONIN$'], ['NUL .txt', '_NUL .txt']] as const) assert.equal(safeFileName(from), to, JSON.stringify(from));
   const long = safeFileName(`${'ế'.repeat(300)}.docx`);
   assert.ok(new TextEncoder().encode(long).length <= 200 && long.endsWith('ế.docx'));
+});
+test('files: kinds that a system acts on by itself', () => {
+  for (const name of ['x.lnk', 'X.URL', 'desktop.ini', 'a.library-ms', 'b.scf', 'c.lnk. ', 'autorun.inf', 'd.webloc']) assert.equal(isTrickyFile(name), true, name);
+  for (const name of ['x.pdf', 'settings.ini', 'lnk', 'link.txt', 'setup.exe', 'a.url.txt', 'ảnh.png']) assert.equal(isTrickyFile(name), false, name);
 });
 test('files: messages from the other side are checked', () => {
   const parse = (m: unknown) => parseFileMessage(JSON.stringify(m));
