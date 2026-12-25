@@ -154,4 +154,6 @@ Mất điện thoại: mở LRemote trên máy khác, **Thiết bị** > nút **
 
 ## Cloudflare thấy gì
 
-Trang web, email và mật khẩu lúc đăng nhập đi qua Cloudflare, và về kỹ thuật họ đọc được. Hình màn hình, chuột và phím được mã hoá giữa hai máy của bạn, kể cả khi đi qua TURN.
+Trang web, email, tên thiết bị và địa chỉ mạng đi qua Cloudflare, và về kỹ thuật họ đọc được. Mật khẩu thì không: từ bản 0.1.19 nó không rời thiết bị của bạn. App cũ hơn vẫn gửi mật khẩu cho tới khi được cập nhật, nên cập nhật hết các máy rồi đổi mật khẩu một lần.
+
+Hình màn hình, chuột, phím, clipboard và file được mã hoá giữa hai máy của bạn, kể cả khi đi qua TURN.
