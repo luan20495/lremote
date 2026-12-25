@@ -289,6 +289,19 @@ const details = async () => {
   }
   await until('forty steps', async () => (await wheel()) === -4800, 5000).catch(() => undefined);
   const steps = await wheel();
+  if (process.platform === 'win32' && steps !== -4800) {
+    // Whose fault is it? The same from this process, without LRemote in between.
+    const { default: koffi } = await import('koffi');
+    const send = koffi.load('user32.dll').func('unsigned int __stdcall SendInput(unsigned int n, const void *inputs, int size)');
+    const one = Buffer.alloc(40);
+    one.writeInt32LE(-120, 16);
+    one.writeUInt32LE(0x0800, 20);
+    const events = (await probe.log('wheel')).length;
+    await probe.clear();
+    for (let i = 0; i < 20; i++) { send(1, one, 40); send(1, one, 40); await sleep(100); }
+    await sleep(3000);
+    console.log(`     wheel: ${steps} in ${events} events; straight from this test: ${await wheel()} in ${(await probe.log('wheel')).length} events`);
+  }
   const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
   assert.equal(steps, -4800, 'forty steps of 120');
   // X11 knows only whole steps.
@@ -546,7 +559,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     let said = '';
     const made = asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
     made.then((r) => { said = `${r.code} ${r.out}`; }, (e) => { said = e.message; });
-    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { console.log((await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process -IncludeUserName | Where-Object UserName -like *lremote-test | Format-Table Id, ProcessName, SessionId, MainWindowTitle | Out-String; Get-WinEvent -LogName Application -MaxEvents 8 | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300')).out.slice(0, 5000)); await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
