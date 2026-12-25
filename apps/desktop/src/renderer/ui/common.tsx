@@ -30,7 +30,7 @@ export function CodeField({ value, onChange, recovery }: { value: string; onChan
 }
 
 /** Asks for the account's password, and for the code where the second step is on and `code` says that this needs it. */
-export function Confirm({ title, children, button, danger, code, onClose, run }: { title: string; children?: ReactNode; button: string; danger?: boolean; code?: boolean; onClose: () => void; run: (password: string, code: string) => Promise<unknown> }) {
+export function Confirm({ title, children, button, danger, code, onClose, run }: { title: string; children?: ReactNode; button: string; danger?: boolean; code?: boolean | 'recovery'; onClose: () => void; run: (password: string, code: string) => Promise<unknown> }) {
   const [password, setPassword] = useState('');
   const [digits, setDigits] = useState('');
   const [error, setError] = useState('');
@@ -54,7 +54,7 @@ export function Confirm({ title, children, button, danger, code, onClose, run }:
         <h2>{title}</h2>
         {children}
         <Password label="Mật khẩu của tài khoản" value={password} onChange={(v) => { setPassword(v); setError(''); }} />
-        {code && <CodeField value={digits} onChange={(v) => { setDigits(v); setError(''); }} />}
+        {code && <CodeField recovery={code === 'recovery'} value={digits} onChange={(v) => { setDigits(v); setError(''); }} />}
         {error && <p className="bad" role="alert">{error}</p>}
         <div className="row"><span className="grow" /><button type="button" onClick={onClose}>Huỷ</button><button className={danger ? 'danger' : 'primary'} disabled={busy}>{busy ? 'Đang xử lý…' : button}</button></div>
       </form>

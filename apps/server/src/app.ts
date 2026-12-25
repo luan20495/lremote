@@ -140,7 +140,10 @@ export async function start(config: Config): Promise<Running> {
   await app.listen(config.port, config.host);
   const tunnel = config.tunnelPort === null ? null : await tunnelListener(app.getHttpAdapter().getInstance(), config.tunnelPort, gateway);
   const devices = app.get(DeviceService);
-  const prune = () => void devices.prune().catch((e: Error) => console.error('prune:', e.message));
+  const prune = () => {
+    app.get(RateLimiter).prune();
+    void devices.prune().catch((e: Error) => console.error('prune:', e.message));
+  };
   prune();
   const daily = setInterval(prune, 86_400_000).unref();
   const port = (app.getHttpServer().address() as { port: number }).port;

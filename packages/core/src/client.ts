@@ -308,21 +308,38 @@ export class LRemoteClient extends Emitter<Events> {
   /**
    * Remembers revocations on this machine, so the server cannot silently bring a removed device back. From then on an
    * approval by a removed device counts for nothing. The devices it had let in before, and that the owner keeps, are pinned here
-   * at that moment, or taking out an old machine would take out everything that was added with it.
+   * at that moment, or taking out an old machine would take out everything that was added with it. Only what an earlier list had
+   * already shown: the list comes from the server, and a stolen key could sign something new in the same moment.
    */
   private async learn(list: DeviceView[]): Promise<void> {
     const id = await this.sync();
     const gone = list.filter((d) => d.status === 'revoked' && !id.revoked.includes(d.id)).map((d) => d.id);
-    if (!Object.keys(id.anchors).length || (!gone.length && id.strict)) return;
+    const approved = list.filter((d) => d.status === 'approved').map((d) => d.id).sort();
+    const news = approved.join() !== id.seen?.join();
+    if (!Object.keys(id.anchors).length || (!gone.length && id.strict && !news)) return;
     const [before, after] = [new Set(id.revoked), new Set([...id.revoked, ...gone])];
     for (const d of list) {
-      if (d.status !== 'approved' || Object.hasOwn(id.anchors, d.id)) continue;
+      if (d.status !== 'approved' || Object.hasOwn(id.anchors, d.id) || (id.seen && !id.seen.includes(d.id))) continue;
       // Machines from before 0.1.18 did not look at who had been removed along the way; this is where they catch up.
       const known = await isTrusted(id.accountId, d.id, list, id.anchors, before, !id.strict);
-      if (known && !(await isTrusted(id.accountId, d.id, list, id.anchors, after))) id.anchors[d.id] = d.publicKey;
+      if (known && !(await isTrusted(id.accountId, d.id, list, id.anchors, after))) {
+        id.anchors[d.id] = d.publicKey;
+        if (!id.strict) id.review = [...(id.review ?? []), d.id];
+      }
     }
+    id.seen = approved;
     id.revoked = [...after];
     id.strict = true;
+    await this.opts.store.save(id);
+  }
+
+  /** Devices that a removed one had let in before 0.1.18 and that stayed: ask the owner once whether they are theirs. */
+  toReview(list: DeviceView[]): DeviceView[] {
+    return list.filter((d) => d.status === 'approved' && this.identity?.review?.includes(d.id));
+  }
+  async reviewed(): Promise<void> {
+    const id = await this.sync();
+    delete id.review;
     await this.opts.store.save(id);
   }
 

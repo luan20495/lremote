@@ -58,6 +58,7 @@ export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
   const computers = approved.filter((d) => d.canHost).sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, 'vi'));
   const own = (d: Row) => Number(d.id === me.device.id);
   const others = approved.filter((d) => !d.canHost).sort((a, b) => own(b) - own(a) || Number(b.online) - Number(a.online) || (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? ''));
+  const review = client.toReview(approved);
   const unverified = others.filter((d) => !d.trusted).length;
 
   useEffect(() => {
@@ -94,6 +95,8 @@ export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
         {problem && <div className="problem" role="alert">{problem} <button className="plain" onClick={() => void reload()}>Thử lại</button></div>}
 
         {alert && <div className="problem notice" role="alert"><strong>{alert.title}</strong><span>{alert.body}</span><button className="plain" onClick={() => setAlert(null)}>Đã hiểu</button></div>}
+
+        {review.length > 0 && <div className="problem notice" role="alert"><strong>Những thiết bị này có phải của bạn không?</strong><span>{review.map((d) => d.name).join(', ')} do một thiết bị đã bị thu hồi duyệt vào từ trước. Không nhận ra máy nào thì mở chi tiết của nó rồi thu hồi.</span><button className="plain" onClick={() => void client.reviewed().then(reload)}>Đều là của tôi</button></div>}
 
         {pending.length > 0 && (
           <div className="pending">

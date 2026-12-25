@@ -4,7 +4,7 @@ import {
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
-import { FileLink, FileRefusal, type FileSink } from './file-link.js';
+import { FileLink, FileRefusal, type FileSink, WantedFiles } from './file-link.js';
 import { LinkStatsReader, type LinkStats } from './link-stats.js';
 import { hasRelay, ReachReader } from './route.js';
 
@@ -223,17 +223,13 @@ export class ViewerSession extends Emitter<Events> {
         files: () => !!take,
         texts: () => true,
         // Only what this side asked for, so that a machine that was taken over cannot leave files here.
-        accept: (name, size) => {
-          if (!take || this.expected <= 0) throw new FileRefusal('unwanted');
-          this.expected--;
+        accept: (name, size, more) => {
+          if (!take || !this.wanted.take(more)) throw new FileRefusal('unwanted');
           return take(name, size);
         },
       }));
-      files.on('answer', (a) => {
-        // One answer to each question, so that a machine cannot send files nobody asked for.
-        this.expected = this.asked ? Math.min(a.count, MOST_FILES) : 0;
-        this.asked = false;
-      });
+      files.on('answer', (a) => this.wanted.answered(a.count));
+      files.on('busy', (on) => !on && this.wanted.rested());
       files.on('text', (t) => this.emit('clipboard', t));
       this.emit('files', files);
     } else if (ch.label === 'control') {
@@ -410,11 +406,10 @@ export class ViewerSession extends Emitter<Events> {
     this.ctl({ t: 'clip', text });
     return true;
   }
-  private asked = false;
-  private expected = 0;
+  private readonly wanted = new WantedFiles();
   /** Lets the person choose files over there, in a window they see in the picture. They come here one after the other. */
   askForFiles(): void {
-    this.asked = !!this.files;
+    if (this.files) this.wanted.asked();
     this.files?.ask();
   }
 
@@ -462,8 +457,6 @@ export class ViewerSession extends Emitter<Events> {
 
 /** Every engine takes 256 KB, one of them closes the channel when it gets more, and older versions of LRemote throw. */
 const MAX_MESSAGE = 262_144;
-/** From one window for choosing over there. */
-const MOST_FILES = 200;
 export function fitsOneMessage(text: string, pc: RTCPeerConnection | null): boolean {
   if (text.length > MAX_CLIPBOARD) return false;
   const most = Math.min(pc?.sctp?.maxMessageSize || 65_536, MAX_MESSAGE);
