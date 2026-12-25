@@ -31,7 +31,9 @@ const until = async (what, fn, ms = 40_000) => {
   for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) { try { const v = await soon(what, fn()); if (v) return v; } catch (e) { last = e; } }
   throw new Error(`Timed out: ${what} ${last?.message.split('\n')[0] ?? ''}`);
 };
-const step = async (name, fn) => { const t = Date.now(); const note = await fn(); console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`); };
+let since = Date.now();
+const took = (what) => { console.log(`     ${what}: ${Date.now() - since} ms`); since = Date.now(); };
+const step = async (name, fn) => { const t = (since = Date.now()); const note = await fn(); console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`); };
 setTimeout(() => { console.log('FAILED: more than 12 minutes'); process.exit(1); }, 720_000).unref();
 const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE'));
 // B reaches the server at this machine's own address, which must not go through a proxy.
@@ -105,9 +107,24 @@ const control = async (from, name, administrator = false) => {
   await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
   await row.getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
-  await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000).catch(async (e) => {
-    throw new Error(`${e.message}; the window says: ${await remote.evaluate(() => `${window.session?.state} ${window.session?.reason ?? ''} ${document.querySelector('video')?.videoWidth} ${document.body.innerText}`)}; ${name} says: ${await A.ui.locator('body').innerText()}`);
-  });
+  const at = Date.now();
+  const seen = [];
+  const note = (who) => (m) => seen.push(`${Date.now() - at} ms ${who}: ${m.text()}`);
+  const agent = A.app.windows().find((w) => !w.isClosed() && w.url().includes('/agent.html'));
+  const [here, there] = [note('viewer'), note('host')];
+  remote.on('console', here);
+  agent?.on('console', there);
+  let last;
+  const look = async () => {
+    const [state, width, pc] = await remote.evaluate(() => [window.session?.state, document.querySelector('video')?.videoWidth, ((c) => c && `${c.connectionState} ${c.iceConnectionState} ${c.signalingState}`)(window.session?.pc)]);
+    const now = `${state}, ${pc}, picture ${width}`;
+    if (now !== last) seen.push(`${Date.now() - at} ms ${(last = now)}`);
+    return state === 'connected' && width > 0;
+  };
+  await until(`a picture of ${name}`, look, 60_000).catch(async (e) => {
+    throw new Error(`${e.message}\n${seen.join('\n')}\nviewer: ${await remote.evaluate(() => document.body.innerText)}\nhost: ${await A.ui.locator('body').innerText()}`);
+  }).finally(() => agent?.off('console', there));
+  if (Date.now() - at > 5000) console.log(`slow, ${Date.now() - at} ms until the picture:\n${seen.join('\n')}`);
   if (administrator) await until('the helper accepts the device', () => remote.evaluate(() => window.session.reachesAdministrator), 20_000);
   await remote.evaluate(() => window.session.end());
   await sleep(500);
@@ -172,12 +189,16 @@ try {
     await press(A, 'Cài đặt');
     await press(A, 'Bật tự chạy');
     await both((s) => s.service.on && s.server?.service);
+    took('service');
     // From 0.1.17 on the app asks for it by itself, right after B was approved.
     if (minor === 1 && patch < 17) await press(A, 'Bật cho 1 thiết bị của tôi');
     await both((s) => s.admin.on);
+    took('helper');
     await press(A, 'Thiết bị');
     await online(B);
+    took('both online');
     await control(B, 'PC A', true);
+    took('session');
   });
 
   await step('updated: signed in, same server, B gets back by itself', async () => {
