@@ -129,7 +129,8 @@ try {
     await viewer.mouse.up();
     await until('drop', async () => (await simState()).buttons.length === 0);
     await viewer.mouse.wheel(0, 240);
-    await until('scroll', async () => (await simState()).scroll === 240);
+    // One step of a wheel, which counts the same however many pixels this browser makes of it.
+    await until('scroll', async () => (await simState()).scroll === 100);
   });
 
   await step('keyboard and Vietnamese text', async () => {

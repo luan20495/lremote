@@ -65,7 +65,7 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `POST /auth/register` | nothing | `{email, password, nonce, signature, device, signupCode?}` | `AuthResult` with `recoveryCodes`, shown only once |
 | `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending` |
 | `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token |
-| `POST /pairing` | token | `{}` | `{until}`. Lets one unknown device sign in from the internet within ten minutes |
+| `POST /pairing` | token | `{}` | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
 | `GET /me` | token, pending allowed | | `Me` |
 | `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
 | `POST /auth/password` | token | `{current, next}` | `{ok}` |
@@ -75,12 +75,13 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `PATCH /devices/:id` | token | `{name}` | 204 |
 | `DELETE /devices/:id?cascade=1` | token | | 204. Rejects, revokes, or signs oneself out |
 | `GET /history` | token | | `HistoryItem[]`, the latest 100 |
-| `GET /ice` | token | | `{iceServers}` for `RTCPeerConnection` |
+| `GET /ice` | token | | `{iceServers, relayLeft?}` for `RTCPeerConnection`. Metered TURN is in the list only while the device is in a session whose host counts its traffic, and `relayLeft` is above 0. Ask after `session.open` |
+| `GET /relay` | token | | `{used, limit, days}` in bytes, or `null` when nothing is metered |
 | `GET /channel`, `POST /channel` | see section 6 | | message link over HTTPS |
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`, `pairing_closed` (the server does not take new devices from the internet right now; show the message, it says what to do).
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
 
 Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code the length in an interface.
 
@@ -110,7 +111,7 @@ For the 12-character comparison code, see `deviceCode()` in `packages/protocol/s
 
 ## 6. Message link `/ws`
 
-First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`. `{"t":"ready"}` means success.
+First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`. `{"t":"ready"}` means success. A host that counts its TURN traffic adds `"meters":true`. Before that message the server accepts at most 4096 bytes a message and 10 messages.
 
 | Send | Receive |
 |---|---|
@@ -119,6 +120,8 @@ First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`
 | `{t:'signal', sessionId, body, sig}` | `{t:'signal', sessionId, from, body, sig}` |
 | `{t:'session.end', sessionId, reason}` | `{t:'session.ended', sessionId, reason}` |
 | `{t:'session.resume', sessionId}` for each running session, right after reconnecting | the missed messages, or `session.ended` if the session is gone |
+| the same again, if you still have that session | `{t:'session.back', sessionId}`: the other side returned to a session the server had given up on |
+| `{t:'relay', sessionId, bytes}` from the host, about every 10 seconds while TURN is in use | `{t:'relay.left', bytes}` |
 | | `{t:'error', code, sessionId?}`: `host_offline`, `same_device`, `device_pending`, `unsupported_version` |
 | | `{t:'signed-out'}`: the device was revoked |
 
@@ -136,11 +139,11 @@ Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 mes
 - `GET /api/v1/channel` with `Authorization: Bearer` returns a `text/event-stream`. The first message is `{t:'channel', key}`, followed by the same messages as `/ws`. Viewers only.
 - `POST /api/v1/channel` with `{key, messages: [...]}` sends messages in order. The server closes the channel after 45 silent seconds, and a closed channel answers 404.
 
-**Changing routes.** The host may send a new `offer` mid-session (ICE restart) with a higher `n`; the `answer` must carry the same `n`. The viewer sends `{kind:'restart'}` to ask for this, for example after changing networks. The host sends `{t:'hb'}` every 250 ms on `moves`; after more than a second of silence, send `restart`. If `/ws` drops, the server keeps the session for 45 seconds and waits for `session.resume`. `@lremote/core` does all of this.
+**Changing routes.** The host may send a new `offer` mid-session (ICE restart) with a higher `n`; the `answer` must carry the same `n`. The viewer sends `{kind:'restart'}` to ask for this, for example after changing networks. The host sends `{t:'hb'}` every 250 ms on `moves`; after more than a second of silence, send `restart`. If `/ws` drops, the server keeps the session for 45 seconds and waits for `session.resume`. After that it reports `disconnected`, which an app ignores while its WebRTC connection is up. A later `session.resume` brings the session back, also after a restart of the server, unless someone ended it or either device was revoked. `@lremote/core` does all of this.
 
 A bad signature, a wrong session or a repeated `seq` ends the session. Losing `/ws` while WebRTC is running does **not**.
 
-End reasons: `viewer-ended`, `host-stopped`, `denied`, `timeout`, `busy`, `untrusted`, `no-permission`, `revoked`, `disconnected`, `link-failed`, `bad-signature`. `reasonText()` has a Vietnamese sentence for each.
+End reasons: `viewer-ended`, `host-stopped`, `denied`, `timeout`, `busy`, `untrusted`, `no-permission`, `revoked`, `disconnected`, `link-failed`, `relay-limit`, `bad-signature`. `reasonText()` has a Vietnamese sentence for each. The `state` event of `ViewerSession` may add a `cause` that says more: `lost`, `offline`, `no-relay` or `relay-limit`. `mayReconnect(reason)` is true for ends that nobody chose.
 
 ## 7. WebRTC data channels
 
@@ -156,14 +159,15 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 
 | Message | Meaning |
 |---|---|
-| `{t:'m', n, x, y}` | move, at most about 125 per second |
-| `{t:'b', n, b, d, x, y}` | button `b`: 0 left, 1 middle, 2 right; `d` true means pressed |
-| `{t:'w', n, dx, dy}` | scroll in pixels; positive is down or right |
+| `{t:'m', n, x, y}` | move, at most about 250 per second on one network and 125 over the internet. The last one is repeated once the pointer rests |
+| `{t:'b', n, b, d, x, y}` | button `b`: 0 left, 1 middle, 2 right, 3 back, 4 forward; `d` true means pressed |
+| `{t:'w', n, dx, dy, s?}` | scroll in pixels; positive is down or right. `s: true`: a wheel that turns in steps, 100 each |
+| `{t:'z', n, d}` | pinch on a trackpad; negative zooms in |
 | `{t:'k', n, c, d}` | key by `KeyboardEvent.code`; the list is `KEYS` |
 | `{t:'x', n, s}` | type a Unicode string, at most 1000 characters; for on-screen keyboards and input methods |
 | `{t:'r', n}` | release every key and button; send when the app loses focus or goes to the background |
 
-`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, and `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters).
+`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds, and `{t:'cursor', id?, png?, x?, y?, scale?}` when the pointer changes shape, for viewers that asked. The picture comes once per id; no id means hidden. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters) and `{t:'view', hz?, cursor?}` (what this viewer can show, and whether it draws the pointer itself).
 
 `SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
 
@@ -174,6 +178,15 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.10, backward compatible. Web and phone apps get what lives in `@lremote/core` when they are rebuilt; what is left for them to do is marked with ▸.
+  - Sessions outlive a long loss of the message link and a restart of the server: `session.back`, and `session.resume` for a session the server no longer holds. ▸ Say so while `client.link` is not `online` during a session, and reconnect by itself where `mayReconnect(reason)` is true.
+  - `cause` on the `state` event. ▸ Show `reasonText(cause ?? reason)`.
+  - Metered TURN: `meters`, `relay`, `relay.left`, `relayLeft`, `GET /relay`, end reason `relay-limit`. A host older than 0.1.10 gets no Cloudflare TURN from a new server.
+  - New devices may sign in from the internet at any time. `pairing_closed` now means that strangers have used up the tries. ▸ Reword the texts about the ten minutes.
+  - `cursor` and `view` on `control`, `opts.drawCursor` and the `cursor` event. ▸ Draw the pointer from it. `setRefreshRate(hz)` for displays above 60 Hz.
+  - Buttons 3 and 4, `s` on `w`, event `z`, keys F13 to F24, Pause and the Japanese and Korean keys. `attachKeyboardMouse()` sends them all by itself.
+  - `refused` now also covers a window with higher rights that is in front: Windows then drops every move and click, over any window. ▸ Say that, instead of "the other windows still work".
+  - `LinkStats` gains `kbPerPicture`, `keyFrames`, `resent` and `encoder`.
 - v1, 2026-12-24, backward compatible; rebuild against `@lremote/core` to get it:
   - Packages are `@lremote/*` and the client class is `LRemoteClient`. Signed texts are accepted under two names, see section 5. The server also allows the origin `app://lremote`, and `GET /health` returns the name `lremote`.
   - `IndexedDbStore(name, previous)` moves the identity from the store's former name.

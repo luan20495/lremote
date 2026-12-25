@@ -39,7 +39,9 @@ run('xterm', ['-geometry', '50x8+740+0', '-e', `printf '\\033[?1000h'; stty raw 
 /** E2E_LOCAL=1: no separate server; press the "use this machine as the server" button like a real person. */
 const LOCAL = process.env.E2E_LOCAL === '1';
 const PORT = String(20000 + (process.pid % 20000));
-const server = LOCAL ? { url: '', close: async () => undefined } : await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
+/** How long the server waits for a lost side. E2E_GRACE=45000 tests the real length. */
+const GRACE = LOCAL ? 45_000 : Number(process.env.E2E_GRACE ?? 1500);
+const server = LOCAL ? { url: '', close: async () => undefined } : await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100, sessionGraceMs: GRACE });
 const apps = [];
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
@@ -100,6 +102,11 @@ try {
     await ui.getByLabel('Email').fill('luan');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
     await ui.getByText('Email cần có dạng').waitFor();
+    assert.equal(await ui.getByText('Email cần có dạng').count(), 1);
+    await ui.getByLabel('Email').fill('luan@gamil.com');
+    assert.equal(await ui.getByText('Email cần có dạng').count(), 0, 'correcting a field clears the error');
+    await ui.getByRole('button', { name: 'luan@gmail.com' }).click();
+    assert.equal(await ui.getByLabel('Email').inputValue(), 'luan@gmail.com');
     await ui.getByLabel('Email').fill(EMAIL);
     await ui.getByLabel('Mật khẩu').fill('ab12x');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
@@ -185,6 +192,7 @@ try {
       await ui.getByRole('button', { name: 'Đăng nhập' }).click();
     }
     await ui.getByText('Chờ duyệt thiết bị này').waitFor();
+    assert.equal(await ui.getByLabel(/Mã khôi phục/).count(), 0, 'nothing to type the device code into by mistake');
     const code = await until('code on B', async () => (await ui.locator('b.code').textContent()) || null);
     const seen = await until('code on A', async () => (await A.ui.locator('.card.warn b.code').textContent({ timeout: 500 })) || null);
     assert.equal(seen, code);
@@ -254,6 +262,42 @@ try {
     return JSON.stringify(text);
   });
 
+  await step('the pointer on B takes the shape of the one on A, and side buttons, pinching and input methods work', async () => {
+    const pointer = () => remote.evaluate(() => getComputedStyle(document.querySelector('.stage')).cursor);
+    await remote.mouse.move(...(await at(300, 560)));
+    await sleep(500); // The shape from before is still there for a moment.
+    const text = await until('the text pointer of xterm', async () => { const c = await pointer(); return /^image-set\(url\("data:image\/png/.test(c) && c; });
+    const size = await remote.evaluate((c) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(`${i.width}×${i.height}`); i.onerror = () => ok('broken'); i.src = /url\("([^"]+)"/.exec(c)[1]; }), text);
+    assert.match(size, /^\d+×\d+$/);
+    await remote.mouse.move(...(await at(900, 700)));
+    await until('another shape over the desktop', async () => (await pointer()) !== text);
+    await remote.mouse.move(...(await at(300, 560)));
+    await until('the text pointer again, from memory', async () => (await pointer()) === text);
+    const seen = () => readFileSync(clicked, 'latin1').match(/.{6}/gs)?.map((m) => m.charCodeAt(3) - 32) ?? [];
+    const [x, y] = await at(800, 60);
+    const cdp = await remote.context().newCDPSession(remote);
+    await remote.mouse.move(x, y);
+    const n = seen().length;
+    // xterm names the side buttons 128 and 129, and a release 3.
+    for (const button of ['back', 'forward']) for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 });
+    await until('both side buttons', () => seen().length === n + 4, 3000);
+    assert.deepEqual([seen()[n], seen()[n + 2]], [128, 129]);
+    // A pinch arrives as the wheel with ctrlKey, though no key is down. Over there it is Ctrl (16) with the wheel up (64).
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -10, modifiers: 2 });
+    await until('zoom', () => seen().at(-1) === 80, 3000);
+    await remote.mouse.wheel(0, 120);
+    await until('plain scrolling, Ctrl let go', () => seen().at(-1) === 65, 3000);
+    // UniKey on this machine replaces a letter: Backspace and the finished character, both without a key position.
+    await remote.mouse.click(...(await at(300, 560)));
+    const before = readFileSync(typed, 'utf8').length;
+    await remote.keyboard.type('u');
+    await remote.evaluate(() => { for (const key of ['Backspace', 'ư']) for (const type of ['keydown', 'keyup']) document.querySelector('.stage').dispatchEvent(new KeyboardEvent(type, { key, code: '', bubbles: true, cancelable: true })); });
+    await sleep(400);
+    await remote.keyboard.press('Enter');
+    assert.equal(await until('text', () => readFileSync(typed, 'utf8').slice(before)), 'ư\n');
+    return `text pointer ${size}`;
+  });
+
   await step('the sign shrinks to a mark and frees the area, opens again when pointed at, and stays for the whole session', async () => {
     const size = () => A.app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/banner.html')).getBounds(); return `${b.width}×${b.height}`; });
     await until('small', async () => (await size()) === '72×10', 9000);
@@ -319,12 +363,14 @@ try {
   });
 
   await step('closing the sign ends the session and leaves no key stuck', async () => {
-    // The first move after the window has changed size gets lost.
-    await remote.mouse.move(...(await at(640, 300)));
-    await remote.mouse.move(...(await at(640, 4)));
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
-    await until('the sign opens', () => banner.getByRole('button', { name: 'Ngắt' }).isVisible());
+    // The first moves after the window has changed size can get lost, so point at it again and again, as a person would.
+    let n = 0;
+    await until('the sign opens', async () => {
+      if (n++ % 20 === 0) await remote.mouse.move(...(await at(640 + (n % 3), 4)));
+      return banner.getByRole('button', { name: 'Ngắt' }).isVisible();
+    });
     await shot(banner, '07d-sign');
     await banner.getByRole('button', { name: 'Ngắt' }).click().catch(() => undefined);
     await until('B is told', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
@@ -385,6 +431,34 @@ try {
     await until('B sees A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
   });
 
+  await step('the session goes on without the message link, can change its route afterwards, and comes back by itself when it breaks', async () => {
+    await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }));
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    await until('connected', () => remote.evaluate(() => session.state === 'connected' && session.info));
+    // Only the link to the server is cut, as when a name cannot be looked up for a while.
+    await remote.evaluate(() => { window.first = session; session.client.disconnect(); });
+    await until('B says so', () => remote.getByText('Đang mất đường tới máy chủ').isVisible());
+    await shot(remote, '09-server-lost');
+    await sleep(GRACE + 1500);
+    assert.equal(await remote.evaluate(() => session.state), 'connected');
+    await remote.evaluate(() => session.client.connect());
+    await until('back online', () => remote.evaluate(() => session.client.link === 'online'));
+    await until('the notice goes', async () => !(await remote.getByText('Đang mất đường tới máy chủ').isVisible()));
+    const route = () => remote.evaluate(() => /ice-ufrag:(\S+)/.exec(session.pc.remoteDescription.sdp)[1]);
+    const before = await route();
+    await remote.evaluate(() => { session.lastReroute = -1e9; session.reroute(); });
+    await until('a new route is agreed on', async () => (await route()) !== before);
+    assert.equal(await remote.evaluate(() => session === window.first && session.state), 'connected');
+    // Now the session itself breaks: nobody has to press anything.
+    await remote.evaluate(() => session.end('link-failed'));
+    await until('connected again', () => remote.evaluate(() => session !== window.first && session.state === 'connected'));
+    // But not after someone hangs up on purpose.
+    await remote.evaluate(() => { window.first = session; session.end(); });
+    await sleep(2500);
+    assert.equal(await remote.evaluate(() => session === window.first && session.state), 'ended');
+    await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
+  });
+
   await step('B alone connects directly, then is revoked mid-session', async () => {
     const menu = () => A.ui.evaluate(() => document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]').click());
     await menu();
@@ -400,6 +474,14 @@ try {
     assert.match(denied, /đang bị điều khiển/);
     const st = await until('stats', () => remote.evaluate(() => /Cùng mạng/.test(document.querySelector('.stats').textContent) && /trễ/.test(document.querySelector('.stats').textContent) && document.querySelector('.stats').textContent));
     console.log('     ', st);
+    // The toolbar stays one line high in a narrow window, with the way out in sight.
+    const size = (width) => B.app.evaluate(({ BrowserWindow }, w) => { const r = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/remote.html')); const old = r.getSize(); r.setSize(w, old[1]); return old[0]; }, width);
+    const wide = await size(560);
+    await until('narrow', () => remote.evaluate(() => innerWidth <= 600));
+    const bar = await remote.evaluate(() => { const b = document.querySelector('.bar').getBoundingClientRect(); const end = [...document.querySelectorAll('.bar button')].at(-1).getBoundingClientRect(); return { h: b.height, out: end.right > innerWidth }; });
+    await shot(remote, '10-narrow');
+    assert.ok(bar.h < 50 && !bar.out, JSON.stringify(bar));
+    await size(wide);
     if (shots) {
       await A.ui.getByRole('button', { name: 'Cài đặt' }).evaluate((b) => b.click());
       await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/ui.html')).showInactive());

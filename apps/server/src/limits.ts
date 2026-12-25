@@ -9,6 +9,7 @@ export class RateLimiter {
   private readonly hits = new Map<string, { count: number; reset: number }>();
 
   hit(key: string, max: number, windowMs: number): void {
+    if (max < 1) throw fail(429, 'rate_limited', 'Thử quá nhiều lần. Đợi vài phút rồi thử lại.');
     const now = Date.now();
     if (this.hits.size > 50_000) for (const [k, v] of this.hits) if (v.reset < now) this.hits.delete(k);
     const cur = this.hits.get(key);
@@ -25,8 +26,8 @@ export class RateLimiter {
 }
 
 /**
- * When a home server can be reached from the internet, a device it does not know may only sign in while an approved
- * device has opened this window. Strangers therefore cannot try passwords at all.
+ * When strangers on the internet have used up an account's password tries for the day, an approved device can still
+ * let one new device sign in from there within this window.
  */
 @Injectable()
 export class Pairing {

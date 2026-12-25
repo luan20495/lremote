@@ -8,6 +8,8 @@ export interface Conn {
   role: 'ui' | 'host';
   /** The app asked to receive control, but its device was still pending when it connected. */
   wantsHost: boolean;
+  /** It counts its TURN traffic. */
+  meters: boolean;
   send(m: ServerMessage): void;
   close(code: number, reason: string): void;
 }
@@ -16,6 +18,8 @@ export interface Conn {
 @Injectable()
 export class Presence {
   private readonly conns = new Map<number, Conn>();
+  /** Called when a device is revoked, connected or not. */
+  onRevoked: (deviceId: string) => void = () => {};
 
   add(c: Conn): void {
     // One receiving side per machine: a new connection replaces the old one after a dropped network.
@@ -50,7 +54,11 @@ export class Presence {
   toAccount(accountId: string, m: ServerMessage): void {
     for (const c of this.conns.values()) if (c.accountId === accountId) c.send(m);
   }
+  toDevice(deviceId: string, m: ServerMessage): void {
+    for (const c of this.conns.values()) if (c.deviceId === deviceId) c.send(m);
+  }
   kick(deviceId: string): void {
+    this.onRevoked(deviceId);
     for (const c of [...this.conns.values()]) {
       if (c.deviceId !== deviceId) continue;
       c.send({ t: 'signed-out' });

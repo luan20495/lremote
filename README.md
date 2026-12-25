@@ -17,20 +17,20 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.9. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-24, desktop version 0.1.10. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
 | Windows app | Installs, opens, runs the server, creates the account. Clicking and typing in other apps from an iPhone browser | Clicking LRemote's own window, fixed in 0.1.6, and the shrinking sign, fixed in 0.1.7: both confirmed on GitHub's Windows Server 2025, not yet on a PC. Upgrading from 0.1.4, with Wine and between real Linux builds |
 | Controlling a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
-| Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine and on GitHub's Windows Server 2025, which also confirmed the permissions and the firewall rules. Not yet on Windows: the button in the app, the administrator prompt, a real restart |
-| Mac app | Nothing yet | Packaging only. The app has never been opened on a Mac |
-| Desktop to desktop control | Nothing yet | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
+| Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine and on GitHub's Windows Server 2025, which also confirmed the permissions and the firewall rules. Setup.exe there too: updating from 0.1.7, turning the service on and off with the app's buttons, uninstalling and installing again. Not yet: the administrator prompt, a real restart, Windows 10 and 11 |
+| Mac app | Opens on a Mac mini, signs in, controls a PC (0.1.9). Being controlled: not yet | Packaging. The system shortcuts of 0.1.10 have never run on a Mac |
+| Desktop to desktop control | Mac to Windows 11 through TURN with 0.1.9: works with hardware encoding, but 1 to 2 fps and about 400 ms on a still screen, and no input while an administrator's window was in front. 0.1.10 addresses both; not yet confirmed there | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
 | Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
-| Internet route | Nothing yet | Simulated networks with a local coturn, and the tunnel listener with imitated tunnel requests. Never run behind a real Cloudflare Tunnel |
+| Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
-Does not work yet: the Windows lock screen and administrator prompts, controlling a PC before someone signs in, file transfer, sound and automatic updates.
+Does not work yet: the Windows lock screen and administrator prompts, windows that run as administrator, controlling a PC before someone signs in, file transfer, sound and automatic updates.
 
 ## Architecture
 
@@ -39,7 +39,7 @@ controlling device ── HTTPS + WebSocket ── server ── controlled mach
         └────────── WebRTC: picture, mouse, keys ──────────┘
 ```
 
-The server handles accounts and introductions only. Picture and input travel over WebRTC, directly between the two machines or through a TURN relay, and are encrypted end to end.
+The server handles accounts and introductions only. A running session does not need it: it goes on while the server is away. Picture and input travel over WebRTC, directly between the two machines or through a TURN relay, and are encrypted end to end.
 
 | Choice | Why |
 |---|---|
@@ -83,7 +83,7 @@ npm run desktop    # in a third terminal: the desktop app
 ```
 
 ```bash
-npm test             # protocol and server
+npm test             # protocol, core, desktop input and server
 npm run e2e:sim      # a full session against the simulator
 npm run e2e:desktop  # two desktop apps; Linux with Xvfb, openbox and xterm
 ```
@@ -133,7 +133,10 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Everything in code and Git is in English |
 | 2026-12-24 | The rules above for branches, commits, pull requests and licences |
 | 2026-12-24 | The app is called LRemote. The logo is the teal symbol with two linked points, without any word |
-| 2026-12-24 | The internet route uses the owner's domain, toolsmcp.uk, managed at Cloudflare, with their always-on Windows PC as the server. Nothing is exposed yet |
+| 2026-12-24 | The internet route uses the owner's domain, toolsmcp.uk, managed at Cloudflare, with their always-on Windows PC as the server. Open since 2026-12-24 |
+| 2026-12-24 | Cloudflare must never cost money: relayed traffic stops at 900 GB in 31 days, and direct routes go on |
+| 2026-12-24 | The right password always gets a new device as far as the waiting list, from the internet too. One approval, with the codes compared, lasts for good |
+| 2026-12-24 | Remote control works on every window, administrator ones included, through the Windows service. Then administrator prompts and the lock screen. To be built |
 
 ## Running the server
 
@@ -152,9 +155,10 @@ To reach it from the internet, follow [docs/vi/INTERNET.md](docs/vi/INTERNET.md)
 
 ## Known limits and next work
 
-1. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
-2. Unattended access. The server can already start with Windows, before anyone signs in ([how](docs/WINDOWS-SERVICE.md)). Still open: the lock screen, the sign-in screen and administrator prompts. The first two wait for a test on a real PC, the last for the owner's decision.
-3. File transfer.
-4. Signed builds, then automatic updates.
+1. Mouse and keys on windows that run as administrator, through the Windows service ([design](docs/WINDOWS-SERVICE.md)). Until then such a window blocks remote input while it is in front.
+2. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
+3. Unattended access. The server can already start with Windows, before anyone signs in ([how](docs/WINDOWS-SERVICE.md)). Still open: the lock screen, the sign-in screen and administrator prompts. They wait for a test on a real PC.
+4. File transfer.
+5. Signed builds, then automatic updates.
 
 [docs/DESIGN.md](docs/DESIGN.md) lists every known limit with what it would take to lift it, and the costs of signing and hosting.

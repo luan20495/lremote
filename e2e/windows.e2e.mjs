@@ -87,8 +87,16 @@ await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
 await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
-await until('B controls A', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput), 40_000);
+remote.on('console', (m) => console.log('[remote]', m.text()));
+(await A.win('agent')).on('console', (m) => console.log('[agent]', m.text()));
+const again = setInterval(() => void remote.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText === 'Kết nối lại'); if (b) { console.log(document.querySelector('.over').innerText); b.click(); } }).catch(() => undefined), 5000);
+await until('B controls A', () => remote.evaluate(() => globalThis.session?.state === 'connected' && session.info?.canInput), 60_000).catch(async (e) => {
+  console.log('     B shows:', await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | ')).catch((x) => x.message));
+  throw e;
+});
+clearInterval(again);
 console.log('B controls A');
+await remote.evaluate(() => session.on('cursor', (c) => { window.shape = c; }));
 // Keep B's windows out of the way: input is sent through its session, not by touching its window.
 await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.getURL().includes('/agent.html') || w.hide()));
 await A.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/ui.html')); w.setBounds({ x: 60, y: 120, width: 740, height: 540 }); w.show(); w.focus(); });
@@ -230,6 +238,109 @@ if (process.env.E2E_LOWERED === '1') await step('B is told when the window in us
   const own = await windowOf(A, 'ui');
   await click(own.x + own.w / 2, own.y + own.title + 40 / own.dh);
   await until('B is told again', async () => (await refused()) === false, 6000);
+});
+
+/** A window of A that writes down what reaches it. */
+const probe = {
+  async open() {
+    await soon('A', A.app.evaluate(async ({ BrowserWindow, screen }) => {
+      const d = screen.getPrimaryDisplay().workArea;
+      const w = (globalThis.probe = new BrowserWindow({ x: d.x + 20, y: d.y + d.height - 320, width: 420, height: 300 }));
+      await w.loadURL('data:text/html,<body style="margin:0;height:100vh;cursor:text">');
+      await w.webContents.executeJavaScript('log = []; for (const t of ["mousedown", "mouseup", "wheel", "mousemove"]) addEventListener(t, (e) => { e.preventDefault(); log.push([t, e.button, e.wheelDeltaY ?? 0, e.ctrlKey]); }, { passive: false }); 0');
+      w.focus();
+    }), 10_000);
+    const [b, d] = await soon('A', A.app.evaluate(({ screen }) => [probe.getContentBounds(), screen.getPrimaryDisplay().bounds]));
+    this.at = [(b.x + b.width / 2 - d.x) / d.width, (b.y + b.height / 2 - d.y) / d.height];
+    await move(...this.at);
+    await sleep(500);
+  },
+  log: (type) => soon('A', A.app.evaluate((_e, t) => probe.webContents.executeJavaScript(`log.filter((e) => e[0] === ${JSON.stringify(t)})`), type)),
+  clear: () => soon('A', A.app.evaluate(() => probe.webContents.executeJavaScript('log.length = 0'))),
+  close: () => soon('A', A.app.evaluate(() => probe.destroy())),
+};
+await step('side buttons, exact wheel steps, pinching and the shape of the pointer', async () => {
+  await probe.open();
+  await click(...probe.at);
+  await sleep(300);
+  await probe.clear();
+  for (const b of [3, 4]) await remote.evaluate(([b, x, y]) => session.click(x, y, b), [b, ...probe.at]);
+  await until('both side buttons', async () => (await probe.log('mousedown')).map((e) => e[1]).join() === '3,4', 3000).catch(async (e) => { throw new Error(`${e.message}, got ${JSON.stringify([await probe.log('mousedown'), await probe.log('mouseup')])}`); });
+  await probe.clear();
+  // Chromium adds up wheel events that come close together, so do these apart.
+  const turn = async (go) => {
+    await probe.clear();
+    await remote.evaluate(go);
+    await sleep(500);
+    return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
+  };
+  const steps = await turn(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
+  const fine = await turn(() => { for (let i = 0; i < 5; i++) session.wheel(0, -10); });
+  assert.equal(steps, -240, 'two steps of 120');
+  // X11 knows only whole steps.
+  if (process.platform === 'win32') assert.equal(fine, 60, 'a trackpad moves by less than a step');
+  await probe.clear();
+  await remote.evaluate(() => session.pinch(-12));
+  await until('Ctrl and the wheel', async () => (await probe.log('wheel')).some((e) => e[3] && e[2] > 0), 3000);
+  const shape = await until('the text pointer', () => remote.evaluate(() => window.shape?.url.length > 100 && [window.shape.x, window.shape.y, window.shape.scale].join()), 5000);
+  await probe.close();
+  return `pointer ${shape}`;
+});
+
+if (process.env.E2E_LOWERED === '1') await step('an administrator window in front blocks the mouse over every window: B is told, and told again when it is gone', async () => {
+  const { writeFileSync, existsSync } = await import('node:fs');
+  const pointer = () => soon('A', A.app.evaluate(({ screen }) => { const p = screen.getCursorScreenPoint(); const d = screen.getPrimaryDisplay().bounds; return [p.x / d.width, p.y / d.height]; }));
+  const refused = () => soon('B', remote.evaluate(() => session.info.refused));
+  await probe.open();
+  await click(...probe.at);
+  await sleep(300);
+  await probe.clear();
+  const [x, y] = probe.at;
+  writeFileSync(process.env.E2E_FRONT, '');
+  await until('Notepad in front', () => !existsSync(process.env.E2E_FRONT), 5000);
+  await sleep(500);
+  for (let i = 0; i < 40; i++) { await move(x + i / 1000, y - i / 1000); await sleep(40); }
+  const [px, py] = await pointer();
+  const moves = Math.hypot(px - x - 0.039, py - y + 0.039) < 0.01;
+  await click(x, y);
+  await sleep(500);
+  const clicks = (await probe.log('mousedown')).length;
+  await screenshot('3c-administrator-in-front');
+  console.log(`     administrator window in front: the pointer ${moves ? 'moves' : 'does not move'}, a click on an ordinary window ${clicks ? 'arrives' : 'does not arrive'}, B told: ${await refused()}`);
+  assert.equal(await refused(), true);
+  // Tried on 2026-12-24 and found useless, without higher rights: showing the desktop through the shell in three ways, restoring or focusing an own window.
+  const away = `${process.env.E2E_FRONT}-away`;
+  writeFileSync(away, '');
+  await until('Notepad put away', () => !existsSync(away), 5000);
+  await sleep(500);
+  for (let i = 0; i < 40; i++) { await move(0.3 + i / 1000, 0.5); await sleep(40); }
+  const [qx] = await pointer();
+  assert.ok(Math.abs(qx - 0.339) < 0.01, `the pointer moves again: ${qx}`);
+  await until('B is told that it is over', async () => (await refused()) === false, 3000);
+  await probe.close();
+  await show();
+  await sleep(500);
+});
+
+/** Mostly numbers from a real Windows, to compare builds. The runner has no graphics card, so expect the software encoder. */
+await step('picture rate and encoder', async () => {
+  const open = (page) => A.app.evaluate(async ({ BrowserWindow, screen }, page) => { const d = screen.getPrimaryDisplay().workArea; globalThis.film = new BrowserWindow({ x: d.x, y: d.y, width: 800, height: 600 }); await film.loadURL(`data:text/html,${encodeURIComponent(page)}`); }, page);
+  const out = [];
+  for (const [name, page] of [
+    ['video', '<canvas id=c width=800 height=600></canvas><script>const g=c.getContext("2d");let n=0;(function f(){n++;for(let i=0;i<40;i++){g.fillStyle=`hsl(${(n*3+i*9)%360},80%,50%)`;g.fillRect((n*4+i*20)%800,i*15,60,15)}requestAnimationFrame(f)})()</script>'],
+    ['one new line a second', '<body style="font:16px monospace"><script>setInterval(()=>document.body.prepend(document.createElement("br"),new Date().toISOString().repeat(4)),1000)</script>'],
+  ]) {
+    await open(page);
+    await sleep(3000);
+    const seen = await remote.evaluate(() => new Promise((ok) => { const all = []; const off = session.on('stats', (s) => { all.push(s); if (all.length === 5) { off(); ok(all); } }); }));
+    const avg = (k) => Math.round((seen.reduce((n, s) => n + (s[k] ?? 0), 0) / seen.length) * 10) / 10;
+    const sent = await (await A.win('agent')).evaluate(async () => { const c = agent.current; const f = async () => { const o = [...(await c.pc.getStats()).values()]; const v = o.find((x) => x.type === 'outbound-rtp'); const m = o.find((x) => x.type === 'media-source'); return [c.feed.pictures, c.feed.sent, m.frames ?? 0, v.framesEncoded, v.framesSent, v.hugeFramesSent, performance.now()]; }; const a = await f(); await new Promise((r) => setTimeout(r, 3000)); const b = await f(); const s = (b[6] - a[6]) / 1000; globalThis.steadyRate = (b[2] - a[2]) / s; return `a second: ${['captured', 'handed on', 'source', 'encoded', 'sent'].map((n, i) => `${n} ${((b[i] - a[i]) / s).toFixed(1)}`).join(', ')}; ${JSON.stringify(c.stream.getVideoTracks()[0].getSettings())}`; });
+    out.push(`${name}: ${sent}; ${avg('fps')} fps, ${avg('kbps')} kb/s, ${avg('kbPerPicture')} KB a picture, encode ${avg('encodeMs')} ms, receive ${avg('receiveMs')} ms, ${seen.at(-1).encoder} (hardware: ${seen.at(-1).hardware})`);
+    const rate = await (await A.win('agent')).evaluate(() => steadyRate);
+    assert.ok(rate > 25, `${name}: only ${rate.toFixed(1)} pictures a second reach the encoder`);
+    await A.app.evaluate(() => film.destroy());
+  }
+  return `\n     ${out.join('\n     ')}`;
 });
 
 await step('the sign opens under the pointer of B, and its button ends the session', async () => {

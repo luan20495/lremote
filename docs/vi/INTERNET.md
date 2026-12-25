@@ -2,9 +2,9 @@
 
 PC Windows luôn bật làm máy chủ, tên miền của bạn dẫn tới nó qua Cloudflare Tunnel. Không cần thuê máy chủ, không cần mở cổng trên router.
 
-**Cần bản LRemote 0.1.4 trở lên trên PC làm máy chủ.** Bản cũ chưa có khoá chặn người lạ thử mật khẩu, nên đừng mở ra internet với bản cũ.
+**Cần bản LRemote 0.1.10 trở lên trên PC làm máy chủ và trên mọi máy bị điều khiển.** Bản cũ có lỗi để người lạ làm máy chủ dừng, và không đếm được lưu lượng.
 
-Các bước này soạn theo tài liệu Cloudflare đọc ngày 23 và 24/12/2026, **chưa chạy thử với tài khoản thật**. Tên nút có thể khác đôi chút.
+Đường này đã chạy thật ngày 24/12/2026: một máy Mac điều khiển PC Windows từ mạng khác.
 
 ## Chi phí
 
@@ -14,7 +14,15 @@ Các bước này soạn theo tài liệu Cloudflare đọc ngày 23 và 24/12/2
 | Chuyển hình khi hai máy không nối thẳng được (TURN) | Miễn phí 1.000 GB mỗi tháng, sau đó 0,05 USD mỗi GB |
 | Tên miền | Bạn đã có |
 
-Ở 10 Mb/s, một giờ điều khiển qua TURN tốn khoảng 4,5 GB, nên 1.000 GB được khoảng 220 giờ. Nối thẳng thì không tốn. Tài liệu không nói rõ có phải thêm thẻ thanh toán mới bật được TURN hay không. Nếu Cloudflare đòi thẻ, bạn có thể bỏ qua bước 3: máy nào nối thẳng được vẫn dùng bình thường.
+Nối thẳng thì không tốn. Qua TURN, hình dùng nhiều nhất 8 Mb/s, tức khoảng 3,6 GB một giờ, nên 900 GB được ít nhất 250 giờ.
+
+**LRemote tự ngừng dùng TURN khi đã chuyển 900 GB trong 31 ngày gần nhất**, để không phát sinh tiền. Hai máy cùng mạng hoặc nối thẳng được thì vẫn dùng bình thường. Xem đã dùng bao nhiêu ở **Cài đặt** > **Máy chủ**. Muốn đổi mức thì thêm dòng này vào **Cấu hình qua internet**:
+
+```
+RELAY_LIMIT_GB=900
+```
+
+Phần chừa lại 100 GB là cho những gì LRemote không thấy: dịch vụ khác cùng dùng Cloudflare Realtime trên tài khoản đó, và vài giây cuối nếu máy tắt đột ngột.
 
 ## 1. Khoá các cửa trước
 
@@ -54,17 +62,49 @@ Giữ hai mã trên PC, đừng gửi cho ai và đừng dán vào khung chat.
 
 ## 4. Tạo đường hầm
 
-1. Chọn một tên, ví dụ `remote.toolsmcp.uk`. Vào **DNS** > **Records** của tên miền, tìm `remote`. Đã có bản ghi trùng tên thì chọn tên khác, đừng sửa bản ghi đó.
-2. Vào **Networking** > **Tunnels** > **Create Tunnel**, đặt tên `lremote`.
-3. Chọn **Windows**. Tải và cài `cloudflared`, mở **Command Prompt** bằng quyền quản trị, rồi chạy lệnh cài đặt mà trang đó hiện ra. Lệnh chứa mã bí mật, đừng chia sẻ. `cloudflared` sẽ tự chạy mỗi khi PC khởi động.
-4. Đợi đường hầm báo **Healthy**.
-5. Mở đường hầm vừa tạo, ở **Routes** chọn **Add route** > **Published application**. Chọn tên con `remote`, tên miền `toolsmcp.uk`, và ở **Service URL** điền:
+Làm trên PC, trong **Windows PowerShell**. Đổi `remote.toolsmcp.uk` thành tên bạn chọn. Trước đó vào **DNS** > **Records** của tên miền, chắc rằng chưa có bản ghi nào trùng tên.
+
+1. Cài công cụ của Cloudflare, rồi đóng và mở lại PowerShell:
 
 ```
-http://127.0.0.1:8788
+winget install --id Cloudflare.cloudflared
 ```
 
-6. Kiểm tra số cổng với dòng **Địa chỉ cho Cloudflare Tunnel** trong Cài đặt của LRemote. Dùng đúng cổng 8788, không dùng 8787: nhờ cổng này máy chủ biết ai đến từ internet.
+2. Đăng nhập. Trình duyệt mở ra, chọn đúng tên miền:
+
+```
+cloudflared tunnel login
+```
+
+3. Tạo đường hầm và gắn tên:
+
+```
+cloudflared tunnel create lremote
+cloudflared tunnel route dns lremote remote.toolsmcp.uk
+```
+
+4. Tạo thư mục `C:\LRemoteTunnel` với tệp `config.yml`. Mã đường hầm và tệp `.json` là hai thứ mà lệnh `create` vừa in ra:
+
+```
+tunnel: mã đường hầm
+credentials-file: đường dẫn tới tệp .json
+ingress:
+  - hostname: remote.toolsmcp.uk
+    service: http://127.0.0.1:8788
+  - service: http_status:404
+```
+
+5. Chạy thử:
+
+```
+cloudflared tunnel --config C:\LRemoteTunnel\config.yml run
+```
+
+Thấy các dòng **Registered tunnel connection** là được. Đường hầm chỉ chạy khi cửa sổ này còn mở, nên sau đó cần cho nó tự chạy cùng Windows.
+
+Tệp `.json` và tệp `cert.pem` là chìa khoá của đường hầm, đừng gửi cho ai.
+
+Số cổng phải khớp dòng **Địa chỉ cho Cloudflare Tunnel** trong Cài đặt của LRemote. Dùng đúng cổng 8788, không dùng 8787: nhờ cổng này máy chủ biết ai đến từ internet.
 
 ## 5. Đổi địa chỉ trên các máy
 
@@ -77,24 +117,22 @@ Cùng mạng thì hình vẫn đi thẳng giữa hai máy. Mất internet thì a
 
 ## 6. Thêm thiết bị mới từ internet
 
-Bình thường máy chủ từ chối mọi thiết bị lạ đăng nhập từ internet, kể cả khi đúng mật khẩu.
+1. Trên thiết bị mới, mở app hoặc `https://remote.toolsmcp.uk` rồi đăng nhập. Đúng mật khẩu thì thiết bị vào hàng chờ.
+2. Trên một máy đã duyệt, mở **Thiết bị**, so mã trên hai máy, giống hệt thì bấm **Duyệt**. Duyệt một lần là dùng mãi.
 
-1. Trên một máy tính đã duyệt, mở **Thiết bị**, kéo xuống mục **Thêm thiết bị**, bấm **Cho thiết bị mới vào từ internet, 10 phút**.
-2. Trên thiết bị mới, mở app hoặc `https://remote.toolsmcp.uk` rồi đăng nhập. Cửa đóng lại ngay sau một thiết bị.
-3. So mã trên hai máy, giống hệt thì bấm **Duyệt**.
+Ai được duyệt sẽ điều khiển được PC, nên đừng duyệt thiết bị lạ, kể cả khi tên trông quen. Thấy thiết bị lạ trong hàng chờ nghĩa là có người biết mật khẩu: bấm từ chối rồi đổi mật khẩu.
 
-Trình duyệt trên cùng Wi-Fi mà mở bằng tên miền cũng tính là từ internet.
+Trang đăng nhập luôn mở ra internet, nên hãy đặt mật khẩu dài và không dùng lại ở nơi khác. Người lạ thử sai quá nhiều thì máy chủ tạm không nhận thiết bị mới từ ngoài trong một ngày. Khi đó, trên một máy đã duyệt mở **Thiết bị** > **Thêm thiết bị** > **Thiết bị mới báo máy chủ tạm không nhận?** và bấm nút ở đó. Máy đã duyệt không bị ảnh hưởng.
 
 ## 7. Kiểm tra
 
 - [ ] Điện thoại tắt Wi-Fi, dùng 4G, mở `https://remote.toolsmcp.uk`: thấy trang đăng nhập, không có cảnh báo chứng chỉ.
-- [ ] Chưa mở cửa mà đăng nhập: bị báo đang khoá thiết bị mới.
-- [ ] Mở cửa, đăng nhập, duyệt: điều khiển được PC. Dòng ở góc ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
+- [ ] Đăng nhập, so mã, duyệt: điều khiển được PC. Dòng ở góc ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
 - [ ] Khởi động lại PC, đợi vài phút: nối lại được mà không phải làm gì, nếu đã chọn tự đăng nhập.
 
 ## Tắt nhanh
 
-Muốn ngắt khỏi internet ngay: trong Cloudflare, xoá route `remote` của đường hầm. Hoặc trên PC, mở **Services** của Windows và dừng **Cloudflared**. Dùng trong cùng mạng không bị ảnh hưởng.
+Muốn ngắt khỏi internet ngay: trong Cloudflare, xoá route `remote` của đường hầm. Hoặc trên PC, mở **Services** của Windows và dừng **Cloudflared**, hoặc đóng cửa sổ PowerShell đang chạy đường hầm. Dùng trong cùng mạng không bị ảnh hưởng.
 
 Mất điện thoại: mở LRemote trên máy khác, **Thiết bị** > nút **⋯** cạnh điện thoại đó > thu hồi. Phiên đang chạy cũng bị ngắt.
 

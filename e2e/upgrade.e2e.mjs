@@ -100,7 +100,9 @@ const approve = async (by, name) => {
 const letIn = async (by) => {
   // 0.1.4 kept showing the door as open after a device had used it.
   if (await by.ui.getByText('Một thiết bị mới đăng nhập được tới').count()) await by.ui.reload();
-  await by.ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' }).click();
+  // From 0.1.10 on, new devices need no open door.
+  const door = by.ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' });
+  if (await door.isVisible()) await door.click();
 };
 
 let failed = false;

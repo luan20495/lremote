@@ -1,4 +1,4 @@
-import { APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@lremote/core';
+import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, mayReconnect, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
@@ -6,6 +6,9 @@ import { desktop } from './desktop-api.js';
 const deviceId = new URLSearchParams(location.search).get('device')!;
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
 const isMac = /Mac/.test(navigator.platform);
+
+/** Seconds before each try to connect again. It goes on for about ten minutes, then waits for a press. */
+const RETRY_S = [1, 2, 4, 8, ...Array<number>(38).fill(15)];
 
 /** A machine in direct mode answers at once; longer than that means it is asking the person there. */
 function Waiting() {
@@ -21,12 +24,17 @@ function Remote() {
   const stage = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [session, setSession] = useState<ViewerSession | null>(null);
-  const [state, setState] = useState<{ state: ViewerState; reason?: string }>({ state: 'waiting' });
+  const [state, setState] = useState<{ state: ViewerState; reason?: string; cause?: string }>({ state: 'waiting' });
   const [info, setInfo] = useState<HostInfo | null>(null);
   const [stats, setStats] = useState<LinkStats | null>(null);
   const [quality, setQuality] = useState<QualityMode>('auto');
   const [swap, setSwap] = useState(true);
   const lastClip = useRef('');
+
+  /** A session has worked since the person last pressed connect. */
+  const worked = useRef(false);
+  const [tries, setTries] = useState(0);
+  const [serverLost, setServerLost] = useState(false);
 
   const connect = useCallback(async () => {
     setInfo(null);
@@ -36,27 +44,67 @@ function Remote() {
       client.connect();
       const host = (await client.devices()).find((d) => d.id === deviceId);
       if (!host) return setState({ state: 'ended', reason: 'host_offline' });
-      const s = new ViewerSession(client, host, { viewerIsMac: isMac });
+      const s = new ViewerSession(client, host, { viewerIsMac: isMac, drawCursor: true });
       s.on('state', setState);
       s.on('info', setInfo);
       s.on('stats', setStats);
+      // The pointer here takes the shape of the one over there, so it moves without waiting for the picture.
+      s.on('cursor', (c) => {
+        const css = c && `image-set(url("${c.url}") ${c.scale}x) ${Math.round(c.x / c.scale)} ${Math.round(c.y / c.scale)}, default`;
+        stage.current?.style.setProperty('--pointer', css ?? 'default');
+      });
       s.on('stream', (st) => video.current && (video.current.srcObject = st));
       s.on('clipboard', (t) => { lastClip.current = t; void desktop.writeClipboard(t); });
       setSession(s);
       (window as unknown as { session: ViewerSession }).session = s;
       await s.start();
-    } catch {
-      setState({ state: 'ended', reason: 'disconnected' });
+    } catch (e) {
+      console.warn('connect:', e);
+      setState({ state: 'ended', reason: e instanceof ApiError && e.code === 'network' ? 'offline' : 'disconnected' });
     }
   }, []);
 
   useEffect(() => { void connect(); }, [connect]);
+  // Nobody chose to end it: connect again by itself, sooner when the network comes back.
+  const retrying = state.state === 'ended' && worked.current && mayReconnect(state.reason) && tries < RETRY_S.length;
+  useEffect(() => {
+    if (state.state !== 'connected') return;
+    worked.current = true;
+    setTries(0);
+  }, [state]);
+  useEffect(() => {
+    if (!retrying) return;
+    const again = () => { off(); clearTimeout(timer); setTries((n) => n + 1); void connect(); };
+    const off = client.on('network', again);
+    const timer = setTimeout(again, RETRY_S[tries]! * 1000);
+    return () => { off(); clearTimeout(timer); };
+  }, [retrying, connect]);
+  useEffect(() => {
+    // Short gaps happen all the time and need no word.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer);
+      if (client.link === 'online') setServerLost(false);
+      else timer = setTimeout(() => setServerLost(true), 4000);
+    };
+    look();
+    const off = client.on('link', look);
+    desktop.onResume(() => client.probe());
+    return () => { off(); clearTimeout(timer); };
+  }, []);
+  const watching = state.state !== 'ended' || retrying;
+  useEffect(() => { void desktop.watching(watching); }, [watching]);
   useEffect(() => {
     if (!session || !stage.current || !video.current) return;
     const detach = attachKeyboardMouse(stage.current, video.current, session);
+    // The window may move to a faster or slower display.
+    const rate = () => void desktop.refreshRate().then((hz) => session.setRefreshRate(hz));
+    rate();
+    const rateTimer = setInterval(rate, 5000);
+    const offKeys = desktop.onKey((code, down) => session.key(code, down));
     const bye = () => session.end();
     addEventListener('beforeunload', bye);
-    return () => { detach(); removeEventListener('beforeunload', bye); };
+    return () => { detach(); offKeys(); clearInterval(rateTimer); removeEventListener('beforeunload', bye); };
   }, [session]);
   useEffect(() => { if (session) session.swapModifiers = swap; }, [session, swap]);
   useEffect(() => {
@@ -139,6 +187,26 @@ function Remote() {
     stage.current?.focus();
   };
 
+  const numbers = live && stats ? [
+    stats.network && { lan: 'Cùng mạng', internet: 'Internet, nối thẳng', relay: 'Internet, qua máy chủ' }[stats.network],
+    stats.fps != null && `${Math.round(stats.fps)} fps`,
+    stats.rttMs != null && `mạng ${stats.rttMs} ms`,
+    stats.latencyMs != null && `trễ khoảng ${Math.round(stats.latencyMs)} ms`,
+    stats.kbps != null && `${(stats.kbps / 1000).toFixed(1)} Mb/s`,
+    stats.codec && `${stats.codec}${stats.hardware ? ' phần cứng' : stats.hardware === false ? ' phần mềm' : ''}`,
+  ].filter(Boolean).join(' · ') : '';
+
+  const details = stats ? [
+    stats.width && `${stats.width}×${stats.height}`,
+    stats.kbPerPicture != null && `mỗi hình ${stats.kbPerPicture} KB`,
+    stats.keyFrames != null && `${stats.keyFrames} hình khoá`,
+    stats.resent != null && `gửi lại ${Math.round(stats.resent * 100)}%`,
+    stats.loss != null && `mất gói ${(stats.loss * 100).toFixed(1)}%`,
+    stats.encodeMs != null && `mã hoá ${stats.encodeMs} ms`,
+    stats.receiveMs != null && `nhận ${stats.receiveMs} ms`,
+    stats.encoder,
+  ].filter(Boolean).join(' · ') : '';
+
   return (
     <>
       <div className={`bar ${full ? 'float' : ''} ${!full || barShown || !live ? '' : 'away'}`} style={full ? { top } : undefined}>
@@ -148,17 +216,11 @@ function Remote() {
         {info && hostMac !== isMac && <button aria-pressed={swap} title="Bật: Ctrl+C ở máy này thành ⌘C ở Mac và ngược lại, Alt+Tab thành ⌘Tab. Tắt: gửi đúng phím bạn bấm." onClick={() => setSwap(!swap)}>{swap ? 'Cmd ⇄ Ctrl: bật' : 'Cmd ⇄ Ctrl: tắt'}</button>}
         <button disabled={!live && !full} title={isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} onClick={() => void toggleFull(!full)}>{full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}</button>
         <button className="danger" disabled={state.state === 'ended'} onClick={() => session?.end()}>Kết thúc</button>
-        <span className="stats">{live && stats && [
-          stats.network && { lan: 'Cùng mạng', internet: 'Internet, nối thẳng', relay: 'Internet, qua máy chủ' }[stats.network],
-          stats.fps != null && `${Math.round(stats.fps)} fps`,
-          stats.rttMs != null && `mạng ${stats.rttMs} ms`,
-          stats.latencyMs != null && `trễ khoảng ${Math.round(stats.latencyMs)} ms`,
-          stats.kbps != null && `${(stats.kbps / 1000).toFixed(1)} Mb/s`,
-          stats.codec && `${stats.codec}${stats.hardware ? ' phần cứng' : stats.hardware === false ? ' phần mềm' : ''}`,
-        ].filter(Boolean).join(' · ')}</span>
+        <span className="stats" title={numbers && [numbers, details].join('\n')}>{numbers}</span>
       </div>
+      {live && serverLost && <div className="note">Đang mất đường tới máy chủ {APP_NAME}. Phiên này vẫn chạy, còn đường tới máy chủ sẽ tự nối lại.</div>}
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}
-      {live && !info?.locked && info?.refused && <div className="note">Cửa sổ này chạy bằng quyền quản trị, nên Windows không nhận bấm và gõ từ xa. Các cửa sổ khác vẫn dùng bình thường.</div>}
+      {live && !info?.locked && info?.refused && <div className="note">Trên máy kia có cửa sổ chạy bằng quyền quản trị ở trước, nên Windows chặn chuột và phím từ xa ở mọi cửa sổ. Đóng hoặc thu nhỏ cửa sổ đó tại máy kia, hoặc mở {APP_NAME} ở đó bằng Run as administrator.</div>}
       {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
       {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>
@@ -167,7 +229,7 @@ function Remote() {
           {state.state === 'waiting' && <Waiting />}
           {state.state === 'connecting' && <p>Đang kết nối…</p>}
           {state.state === 'unstable' && <p>Mạng chập chờn, đang nối lại…</p>}
-          {state.state === 'ended' && <><p>{state.reason === 'viewer-ended' ? 'Đã kết thúc.' : reasonText(state.reason)}</p><button className="primary" onClick={() => void connect()}>Kết nối lại</button></>}
+          {state.state === 'ended' && <><p>{state.reason === 'viewer-ended' ? 'Đã kết thúc.' : reasonText(state.cause ?? state.reason)}</p>{retrying && <p>Đang tự nối lại…</p>}<button className="primary" onClick={() => { setTries(0); void connect(); }}>{retrying ? 'Nối lại ngay' : 'Kết nối lại'}</button></>}
         </div></div>}
       </div>
     </>

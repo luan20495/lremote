@@ -1,13 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
+import type { IceAnswer } from '@lremote/protocol';
 import { CONFIG } from './auth.js';
 import type { Config } from './config.js';
 
-export interface IceServer {
-  urls: string[];
-  username?: string;
-  credential?: string;
-}
+type IceServer = IceAnswer['iceServers'][number];
 
 const TTL = 12 * 3600;
 
@@ -19,7 +16,8 @@ export class TurnService {
 
   constructor(@Inject(CONFIG) private readonly config: Config) {}
 
-  async servers(deviceId: string): Promise<IceServer[]> {
+  /** `metered`: Cloudflare's TURN may be used, because the session counts its traffic and the limit is not reached. */
+  async servers(deviceId: string, metered: boolean): Promise<IceServer[]> {
     const { stunUrls, turnUrls, turnSecret, cloudflareTurn } = this.config;
     const out: IceServer[] = [];
     if (stunUrls.length) out.push({ urls: stunUrls });
@@ -28,7 +26,7 @@ export class TurnService {
       const username = `${Math.floor(Date.now() / 1000) + TTL}:${deviceId}`;
       out.push({ urls: turnUrls, username, credential: createHmac('sha1', turnSecret).update(username).digest('base64') });
     }
-    if (cloudflareTurn) out.push(...(await this.cloudflare()));
+    if (cloudflareTurn && metered) out.push(...(await this.cloudflare()));
     return out;
   }
 

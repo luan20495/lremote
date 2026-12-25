@@ -1,5 +1,9 @@
 import { HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent } from '@lremote/core';
 
+type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostBridge['watchCursor']>>[0], null>>[0];
+/** See cursor-process.ts. */
+type NativeCursor = { id: null } | { id: string; x: number; y: number; scale: number; png: string } | { id: string; x: number; y: number; scale: number; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
+
 interface Bridge {
   displays(): Promise<(DisplayInfo & { sourceId: string })[]>;
   consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
@@ -12,6 +16,8 @@ interface Bridge {
   refused(): Promise<boolean>;
   input(e: InputEvent[]): void;
   writeClipboard(t: string): void;
+  watchCursor(on: boolean): void;
+  onCursor(fn: (c: NativeCursor) => void): void;
   state(s: { signedIn: boolean; link: string }): void;
   pending(name: string): void;
   onStop(fn: () => void): void;
@@ -20,6 +26,24 @@ interface Bridge {
   onResume(fn: () => void): void;
 }
 const native = (window as unknown as { host: Bridge }).host;
+
+let reportCursor: ((c: CursorReport) => void) | null = null;
+/** One at a time, so a small picture that encodes faster cannot overtake the one before it. */
+let drawing: Promise<void> = Promise.resolve();
+/** Browsers refuse larger pointers. */
+const MAX_POINTER = 128;
+async function drawCursor(c: NativeCursor): Promise<CursorReport> {
+  if (c.id === null) return {};
+  if ('png' in c) return c;
+  const { id, x, y, width, height, rgba } = c;
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext('2d')!.putImageData(new ImageData(rgba, width, height), 0, 0);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  return { id, x, y, scale: Math.max(c.scale, width / MAX_POINTER, height / MAX_POINTER), png: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')) };
+}
+native.onCursor((c) => {
+  drawing = drawing.then(async () => reportCursor?.(await drawCursor(c))).catch((e: unknown) => console.warn('pointer:', e));
+});
 
 const bridge: HostBridge = {
   async displays() {
@@ -43,10 +67,16 @@ const bridge: HostBridge = {
   refused: () => native.refused(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
+  watchCursor(report) {
+    reportCursor = report;
+    native.watchCursor(report !== null);
+  },
 };
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
+// For the tests.
+(window as unknown as { agent: HostAgent }).agent = agent;
 native.onStop(() => agent.stop());
 native.onClip((t) => agent.pushClipboard(t));
 native.onPermissions(() => void agent.refreshInfo());

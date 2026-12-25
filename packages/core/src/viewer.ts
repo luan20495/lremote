@@ -1,6 +1,6 @@
 import {
   MAX_CLIPBOARD, parseObject, APP_NAME, KeyMapper, SignalSigner, SignalVerifier,
-  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
+  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
@@ -44,14 +44,33 @@ export interface LinkStats {
   latencyMs: number | null;
   /** Share of packets lost in the last second, 0..1. */
   loss: number | null;
+  /** For finding out where the bandwidth goes: size of an average picture, whole pictures (key frames) and share of data sent again, all in the last second. */
+  kbPerPicture: number | null;
+  keyFrames: number | null;
+  resent: number | null;
+  /** The other machine's encoder, by the name the browser engine gives it. */
+  encoder: string | null;
 }
 
 interface Events {
-  state: { state: ViewerState; reason?: string };
+  /** `cause` says more than `reason` where this side knows it; both go into reasonText(). */
+  state: { state: ViewerState; reason?: string; cause?: string };
   stream: MediaStream;
   info: HostInfo;
   clipboard: string;
   stats: LinkStats;
+  /** The remote pointer changed shape; null when it is hidden there. Only with `drawCursor`. */
+  cursor: CursorShape | null;
+}
+
+export interface CursorShape {
+  /** data: URL of a PNG. */
+  url: string;
+  /** The point that clicks, in pixels of the picture. */
+  x: number;
+  y: number;
+  /** Pixels per point, for sharp displays. */
+  scale: number;
 }
 
 const REASONS: Record<string, string> = {
@@ -66,10 +85,17 @@ const REASONS: Record<string, string> = {
   same_device: 'Không thể điều khiển chính máy này.',
   revoked: 'Thiết bị đã bị thu hồi.',
   disconnected: 'Máy kia mất kết nối.',
-  'link-failed': 'Hai máy không nối được với nhau. Máy chủ có thể cần thêm TURN.',
+  lost: 'Mất kết nối với máy kia.',
+  offline: `Máy này không tới được máy chủ ${APP_NAME}. Kiểm tra mạng của máy này, rồi tới máy chủ.`,
+  'link-failed': 'Hai máy không nối được với nhau.',
+  'relay-limit': 'Đã dùng hết mức lưu lượng qua Cloudflare trong 31 ngày, nên LRemote ngừng đường này để không phát sinh tiền. Hai máy cùng mạng hoặc nối thẳng được thì vẫn dùng bình thường.',
+  'no-relay': 'Hai máy không nối thẳng được với nhau, và máy chủ chưa có TURN để chuyển tiếp.',
   'bad-signature': 'Phiên bị dừng vì chữ ký của máy kia không khớp.',
   'host-untrusted': 'Chưa xác minh được máy kia. So mã rồi bấm tin thiết bị trước khi kết nối.',
 };
+/** Nobody chose to end these, so an app may connect again by itself after a session that did work. */
+const PASSING = new Set(['disconnected', 'offline', 'link-failed', 'host_offline']);
+export const mayReconnect = (r: string | undefined) => !!r && PASSING.has(r);
 export const reasonText = (r: string | undefined) => (r ? (REASONS[r] ?? 'Phiên đã kết thúc.') : '');
 
 /** One control session, seen from the controlling side. */
@@ -92,11 +118,18 @@ export class ViewerSession extends Emitter<Events> {
   private moveTimer: ReturnType<typeof setTimeout> | null = null;
   private statsTimer?: ReturnType<typeof setInterval>;
   private failTimer?: ReturnType<typeof setTimeout>;
+  private worked = false;
+  private relayOffered = false;
+  private relaySpent = false;
   private movedAt = 0;
   private last: any = null;
   private hostStats: Extract<HostControl, { t: 'stats' }> | null = null;
   private off: () => void = () => {};
   private offNet: () => void = () => {};
+  private readonly shapes = new Map<string, CursorShape>();
+  private hz: number | null = null;
+  private fast = false;
+  private settle?: ReturnType<typeof setTimeout>;
   private heardAt = 0;
   private lastReroute = 0;
   private heartTimer?: ReturnType<typeof setInterval>;
@@ -106,7 +139,7 @@ export class ViewerSession extends Emitter<Events> {
   constructor(
     private readonly client: LRemoteClient,
     readonly host: DeviceView,
-    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration },
+    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean },
   ) {
     super();
   }
@@ -162,7 +195,9 @@ export class ViewerSession extends Emitter<Events> {
 
   private async onOffer(sdp: string, n?: number): Promise<void> {
     if (!this.pc) {
-      const { iceServers } = await this.client.ice();
+      const { iceServers, relayLeft } = await this.client.ice();
+      this.relaySpent = relayLeft === 0;
+      this.relayOffered = hasRelay(iceServers) || hasRelay(this.opts.rtc?.iceServers);
       const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.opts.rtc }));
       this.set('connecting');
       pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
@@ -185,6 +220,7 @@ export class ViewerSession extends Emitter<Events> {
       clearTimeout(this.failTimer);
       clearInterval(this.rerouteTimer);
       this.failTimer = this.rerouteTimer = undefined;
+      this.worked = true;
       this.set('connected');
       this.statsTimer ??= setInterval(() => void this.stats(), 1000);
     } else if ((s === 'disconnected' || s === 'failed') && this.state !== 'ended') {
@@ -212,18 +248,42 @@ export class ViewerSession extends Emitter<Events> {
       ch.onmessage = (e) => {
         const m = parseObject(e.data) as HostControl | null;
         if (m?.t === 'info') {
+          if (!this.info) this.sendView();
           this.info = m;
           this.emit('info', m);
         } else if (m?.t === 'stats') this.hostStats = m;
+        else if (m?.t === 'cursor') this.onCursor(m);
         else if (m?.t === 'clip' && typeof m.text === 'string' && m.text.length <= MAX_CLIPBOARD) this.emit('clipboard', m.text);
       };
     }
   }
 
-  private set(state: ViewerState, reason?: string): void {
+  /** Pictures per second of the display this session is shown on. The other machine sends no more than it can use. */
+  setRefreshRate(hz: number): void {
+    if (this.hz === hz) return;
+    this.hz = hz;
+    if (this.info) this.sendView();
+  }
+  private sendView(): void {
+    if (this.control?.readyState !== 'open' || (this.hz === null && !this.opts.drawCursor)) return;
+    this.control.send(JSON.stringify({ t: 'view', ...(this.hz === null ? {} : { hz: this.hz }), ...(this.opts.drawCursor ? { cursor: true } : {}) } satisfies ViewerControl));
+  }
+
+  private onCursor(m: Extract<HostControl, { t: 'cursor' }>): void {
+    if (typeof m.id !== 'string') return this.emit('cursor', null);
+    if (typeof m.png === 'string' && m.png.length < 400_000 && /^[A-Za-z0-9+/=]+$/.test(m.png)) {
+      const n = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? v : or);
+      if (this.shapes.size > 200) this.shapes.clear();
+      this.shapes.set(m.id, { url: `data:image/png;base64,${m.png}`, x: Math.max(0, n(m.x, 0)), y: Math.max(0, n(m.y, 0)), scale: Math.max(0.5, Math.min(8, n(m.scale, 1))) });
+    }
+    const shape = this.shapes.get(m.id);
+    if (shape) this.emit('cursor', shape);
+  }
+
+  private set(state: ViewerState, reason?: string, cause?: string): void {
     if (this.state === state || this.state === 'ended') return;
     this.state = state;
-    this.emit('state', { state, ...(reason ? { reason } : {}) });
+    this.emit('state', { state, ...(reason ? { reason } : {}), ...(cause ? { cause } : {}) });
   }
 
   // --- Control. x and y are within 0..1 of the display being viewed. ---
@@ -235,8 +295,8 @@ export class ViewerSession extends Emitter<Events> {
   move(x: number, y: number): void {
     this.lastMove = { x: clamp(x), y: clamp(y) };
     if (this.moveTimer) return;
-    // The first one goes out at once; bursts after that are merged to about 125 per second.
-    const wait = this.movedAt + 8 - performance.now();
+    // The first one goes out at once; bursts after that are merged to about 250 per second, or 125 over the internet.
+    const wait = this.movedAt + (this.fast ? 4 : 8) - performance.now();
     if (wait <= 0) return this.flushMove();
     this.moveTimer = setTimeout(() => {
       this.moveTimer = null;
@@ -247,20 +307,28 @@ export class ViewerSession extends Emitter<Events> {
     const p = this.lastMove;
     this.lastMove = null;
     this.movedAt = performance.now();
-    if (p && (this.moves?.bufferedAmount ?? 0) < 32_768) this.event(this.moves, { t: 'm', n: ++this.n, ...p });
+    if (!p) return;
+    if ((this.moves?.bufferedAmount ?? 0) < 32_768) this.event(this.moves, { t: 'm', n: ++this.n, ...p });
+    // Moves may get lost. Repeat the last one once the pointer rests, or it would rest in the wrong place over there.
+    clearTimeout(this.settle);
+    this.settle = setTimeout(() => this.event(this.moves, { t: 'm', n: ++this.n, ...p }), 60);
   }
-  button(b: 0 | 1 | 2, down: boolean, x: number, y: number): void {
+  button(b: MouseButton, down: boolean, x: number, y: number): void {
     this.lastMove = null;
+    clearTimeout(this.settle);
     this.event(this.input, { t: 'b', n: ++this.n, b, d: down, x: clamp(x), y: clamp(y) });
   }
-  click(x: number, y: number, b: 0 | 1 | 2 = 0): void {
+  click(x: number, y: number, b: MouseButton = 0): void {
     this.button(b, true, x, y);
     this.button(b, false, x, y);
   }
-  /** In pixels; positive scrolls down or right, like WheelEvent. */
-  wheel(dx: number, dy: number): void {
-    const c = (v: number) => Math.max(-10_000, Math.min(10_000, v));
-    if (dx || dy) this.event(this.input, { t: 'w', n: ++this.n, dx: c(dx), dy: c(dy) });
+  /** In pixels; positive scrolls down or right, like WheelEvent. `steps`: a wheel that turns in steps of 100. */
+  wheel(dx: number, dy: number, steps = false): void {
+    if (dx || dy) this.event(this.input, { t: 'w', n: ++this.n, dx: wide(dx), dy: wide(dy), ...(steps ? { s: true } : {}) });
+  }
+  /** Pinching on a trackpad; negative zooms in. */
+  pinch(d: number): void {
+    if (d) this.event(this.input, { t: 'z', n: ++this.n, d: wide(d) });
   }
   /** `code` is KeyboardEvent.code. */
   key(code: string, down: boolean): void {
@@ -298,7 +366,7 @@ export class ViewerSession extends Emitter<Events> {
     const h = this.hostStats;
     const out: LinkStats = {
       rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null,
-      receiveMs: null, encodeMs: h?.encodeMs ?? null, hardware: h?.hardware ?? null, limitedBy: h?.limitedBy ?? null, latencyMs: null, loss: null,
+      receiveMs: null, encodeMs: h?.encodeMs ?? null, hardware: h?.hardware ?? null, limitedBy: h?.limitedBy ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: h?.encoder ?? null,
     };
     const report = await this.pc.getStats();
     const all = new Map<string, any>();
@@ -315,6 +383,10 @@ export class ViewerSession extends Emitter<Events> {
           const frames = s.framesDecoded - l.framesDecoded;
           // From the frame's first packet to the end of decoding, including time in the buffer.
           if (frames > 0) out.receiveMs = round(((s.totalProcessingDelay - l.totalProcessingDelay) / frames) * 1000);
+          const bytes = s.bytesReceived - l.bytesReceived;
+          if (frames > 0) out.kbPerPicture = round(bytes / 1000 / frames);
+          out.keyFrames = (s.keyFramesDecoded ?? 0) - (l.keyFramesDecoded ?? 0);
+          if (bytes > 0) out.resent = ((s.retransmittedBytesReceived ?? 0) - (l.retransmittedBytesReceived ?? 0)) / bytes;
           const lost = Math.max(0, s.packetsLost - l.packetsLost);
           const got = s.packetsReceived - l.packetsReceived;
           if (got + lost > 0) out.loss = lost / (got + lost);
@@ -332,6 +404,7 @@ export class ViewerSession extends Emitter<Events> {
       }
     }
     if (out.rttMs != null && out.receiveMs != null && out.encodeMs != null) out.latencyMs = round(out.encodeMs + out.rttMs / 2 + out.receiveMs);
+    this.fast = out.network === 'lan';
     this.emit('stats', out);
   }
 
@@ -344,6 +417,10 @@ export class ViewerSession extends Emitter<Events> {
 
   private finish(reason: string): void {
     if (this.state === 'ended') return;
+    // Say which side of the link broke: the way to the server, the way to the other machine, or a way that never existed.
+    let cause: string | undefined;
+    if (this.worked && (reason === 'disconnected' || reason === 'link-failed')) cause = this.client.link === 'online' ? 'lost' : 'offline';
+    else if (reason === 'link-failed' && !this.relayOffered) cause = this.relaySpent ? 'relay-limit' : 'no-relay';
     this.off();
     this.offNet();
     this.client.keep(this.id, false);
@@ -352,14 +429,17 @@ export class ViewerSession extends Emitter<Events> {
     clearInterval(this.heartTimer);
     clearTimeout(this.failTimer);
     if (this.moveTimer) clearTimeout(this.moveTimer);
-    this.set('ended', reason);
+    clearTimeout(this.settle);
+    this.set('ended', reason, cause);
     // Give the channel time to send the final key releases.
     const pc = this.pc;
     setTimeout(() => pc?.close(), 100);
   }
 }
 
+const hasRelay = (servers: RTCIceServer[] | undefined) => !!servers?.some((s) => [s.urls].flat().some((u) => /^turns?:/.test(u)));
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
+const wide = (v: number) => Math.max(-10_000, Math.min(10_000, v));
 const round = (v: number) => Math.round(v * 10) / 10;
 
 /** Private network address, including local IPv6 and the .local names browsers use to hide IPs. */

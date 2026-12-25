@@ -1,6 +1,7 @@
 import { ApiError, MemoryStore, LRemoteClient, approvalMessage, generateDeviceKey, loginMessage, sign, tokenMessage, type ServerMessage } from '@lremote/core';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
@@ -319,35 +320,178 @@ test('fallback address: used when the main one is unreachable, and a different s
   assert.equal((await a.devices()).length, 2, 'a strange server must not erase the key');
 });
 
-test('Cloudflare TURN: credentials through the API, cached, and an API failure does not block sessions', async () => {
+/** Cloudflare's API as far as we use it. */
+async function fakeCloudflare() {
   const { createServer } = await import('node:http');
-  let calls = 0;
-  let broken = false;
+  const state = { calls: 0, broken: false, url: '' };
   const api = createServer((q, r) => {
-    calls++;
+    state.calls++;
     let body = '';
     q.on('data', (d) => (body += d)).on('end', () => {
-      const ok = !broken && q.url === '/v1/turn/keys/keykeykey/credentials/generate-ice-servers' && q.headers.authorization === 'Bearer bi-mat' && JSON.parse(body).ttl === 43200;
+      const ok = !state.broken && q.url === '/v1/turn/keys/keykeykey/credentials/generate-ice-servers' && q.headers.authorization === 'Bearer bi-mat' && JSON.parse(body).ttl === 43200;
       r.writeHead(ok ? 201 : 500, { 'content-type': 'application/json' });
       r.end(JSON.stringify(ok ? { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'javascript:x'], username: 'u', credential: 'c' }] } : {}));
     });
-  }).listen(0);
-  const base = { ...loadConfig({ PORT: '0', CF_TURN_KEY_ID: 'keykeykey', CF_TURN_API_TOKEN: 'bi-mat' }), dataDir: ':memory:', cloudflareUrl: `http://127.0.0.1:${(api.address() as any).port}` };
+  });
+  await new Promise<void>((done) => api.listen(0, '127.0.0.1', done));
+  state.url = `http://127.0.0.1:${(api.address() as any).port}`;
+  return Object.assign(state, { close: () => api.close() });
+}
+const CF = { CF_TURN_KEY_ID: 'keykeykey', CF_TURN_API_TOKEN: 'bi-mat' };
+
+/** Two approved devices on their own server, linked, with a session open between them. */
+async function session(url: string, name: string) {
+  const host = make('host');
+  await host.register({ ...p(mail(name)), serverUrl: url });
+  const viewer = make();
+  await viewer.login({ ...p(mail(name), { name: 'v', platform: 'web' }), serverUrl: url });
+  await host.approve((await host.devices()).find((d) => d.status === 'pending')!);
+  const [toHost, toViewer]: [ServerMessage[], ServerMessage[]] = [[], []];
+  host.on('message', (m) => toHost.push(m));
+  viewer.on('message', (m) => toViewer.push(m));
+  host.connect();
+  viewer.connect();
+  await until(() => host.link === 'online' && viewer.link === 'online', 'online');
+  const open = async () => {
+    const id = randomUUID();
+    host.keep(id, true);
+    viewer.keep(id, true);
+    viewer.send({ t: 'session.open', sessionId: id, hostId: host.identity!.deviceId });
+    await until(() => toHost.some((m) => m.t === 'session.incoming' && m.sessionId === id), 'session open');
+    return id;
+  };
+  const signal = async (from: 'host' | 'viewer', sessionId: string, body: string) => {
+    (from === 'host' ? host : viewer).send({ t: 'signal', sessionId, body, sig: 's' });
+    await until(() => (from === 'host' ? toViewer : toHost).some((m) => m.t === 'signal' && m.body === body), `signal ${body}`);
+  };
+  const ended = (m: ServerMessage[], id: string) => m.flatMap((x) => (x.t === 'session.ended' && x.sessionId === id ? [x.reason] : []));
+  return { host, viewer, toHost, toViewer, open, signal, ended };
+}
+
+test('Cloudflare TURN: only for sessions that count their traffic, cached, and an API failure does not block sessions', async () => {
+  const api = await fakeCloudflare();
+  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me' };
   const s1 = await start(base);
-  const a = make();
-  await a.register({ ...p(mail('cf')), serverUrl: s1.url });
+  const { host, viewer, open } = await session(s1.url, 'cf');
+  assert.deepEqual((await viewer.ice()).iceServers, [], 'no session, nothing to count');
+  await open();
   const want = [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'c' }];
-  assert.deepEqual((await a.ice()).iceServers, want);
-  assert.deepEqual((await a.ice()).iceServers, want);
-  assert.equal(calls, 1);
+  assert.deepEqual(await viewer.ice(), { iceServers: want, relayLeft: 900e9 });
+  assert.deepEqual((await host.ice()).iceServers, want);
+  assert.equal(api.calls, 1);
   await s1.close();
-  broken = true;
+  api.broken = true;
   const s2 = await start(base);
-  const b = make();
-  await b.register({ ...p(mail('cf')), serverUrl: s2.url });
-  assert.deepEqual((await b.ice()).iceServers, []);
+  const other = await session(s2.url, 'cf');
+  await other.open();
+  assert.deepEqual((await other.viewer.ice()).iceServers, []);
   await s2.close();
   api.close();
+});
+
+test('a host that does not count its traffic gets no Cloudflare TURN', async () => {
+  const api = await fakeCloudflare();
+  const s = await start({ ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me' });
+  const x = await session(s.url, 'old-host');
+  x.host.disconnect();
+  // An older app signs in to the message link without saying that it counts.
+  const { token } = (x.host as unknown as { token: { value: string } }).token ? { token: (x.host as unknown as { token: { value: string } }).token.value } : { token: '' };
+  const ws = new WebSocket(`${s.url.replace('http', 'ws')}/ws`);
+  let incoming = false;
+  ws.onmessage = (e) => (incoming ||= String(e.data).includes('session.incoming'));
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token, role: 'host', v: 1 }));
+  await until(async () => (await x.viewer.devices()).some((d) => d.hosting), 'old host online');
+  x.viewer.send({ t: 'session.open', sessionId: randomUUID(), hostId: x.host.identity!.deviceId });
+  await until(() => incoming, 'session open');
+  assert.deepEqual((await x.viewer.ice()).iceServers, []);
+  assert.equal(api.calls, 0);
+  ws.close();
+  await s.close();
+  api.close();
+});
+
+test('traffic through Cloudflare stops at the limit, also after a restart, and direct sessions go on', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dataDir = mkdtempSync(join(tmpdir(), 'relay-'));
+  const api = await fakeCloudflare();
+  const base = { ...loadConfig({ PORT: '0', ...CF, RELAY_LIMIT_GB: '0,001' }), dataDir, cloudflareUrl: api.url };
+  assert.equal(base.relayLimit, 1e6);
+  let s = await start(base);
+  const x = await session(s.url, 'cap').catch(async (e) => { await s.close(); throw e; });
+  const relayed = await x.open();
+  const direct = await x.open();
+  x.host.send({ t: 'relay', sessionId: relayed, bytes: 600_000 });
+  await until(() => x.toHost.some((m) => m.t === 'relay.left' && m.bytes === 400_000), 'what is left');
+  assert.deepEqual(await x.viewer.relayUsage(), { used: 600_000, limit: 1e6, days: 31 });
+  // Only the controlled machine counts; anyone else, and nonsense, changes nothing.
+  x.viewer.send({ t: 'relay', sessionId: relayed, bytes: 1e6 });
+  for (const bytes of [-5, 1.5, 'x']) x.host.send({ t: 'relay', sessionId: relayed, bytes: bytes as number });
+  await x.signal('host', relayed, 'after nonsense');
+  await x.signal('viewer', relayed, 'after nonsense too');
+  assert.equal((await x.viewer.relayUsage())!.used, 600_000);
+
+  const port = s.port;
+  await s.close();
+  s = await start({ ...base, port });
+  await until(() => x.host.link === 'online' && x.viewer.link === 'online', 'online after the restart');
+  assert.equal((await x.viewer.relayUsage())!.used, 600_000, 'the count survives a restart');
+  await x.signal('viewer', relayed, 'still there');
+  x.host.send({ t: 'relay', sessionId: relayed, bytes: 500_000 });
+  await until(() => x.ended(x.toViewer, relayed).includes('relay-limit') && x.ended(x.toHost, relayed).includes('relay-limit'), 'both are told');
+  await x.signal('viewer', direct, 'direct goes on');
+  assert.deepEqual(x.ended(x.toViewer, direct), []);
+  assert.deepEqual(await x.viewer.ice(), { iceServers: [], relayLeft: 0 });
+  await s.close();
+  api.close();
+  rmSync(dataDir, { recursive: true });
+  assert.throws(() => loadConfig({ RELAY_LIMIT_GB: 'many' }), /RELAY_LIMIT_GB/);
+});
+
+test('a session outlives a long loss of the message link and a restart of the server, but not a revoked device', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dataDir = mkdtempSync(join(tmpdir(), 'grace-'));
+  const base = { ...loadConfig({ PORT: '0' }), dataDir, sessionGraceMs: 100 };
+  let s = await start(base);
+  const x = await session(s.url, 'grace');
+  for (const side of ['viewer', 'host'] as const) {
+    const id = await x.open();
+    x[side].disconnect();
+    const other = side === 'viewer' ? x.toHost : x.toViewer;
+    await until(() => x.ended(other, id).includes('disconnected'), `${side} counted as gone`);
+    x[side].connect();
+    await until(() => x[side].link === 'online', 'back');
+    await x.signal(side, id, `${side} is back`);
+    await x.signal(side === 'viewer' ? 'host' : 'viewer', id, `answer to ${side}`);
+    // Someone hangs up: that is final, whoever asks for the session later.
+    x.viewer.send({ t: 'session.end', sessionId: id, reason: 'viewer-ended' });
+    await until(() => x.ended(x.toHost, id).includes('viewer-ended'), 'hung up');
+    x.host.send({ t: 'session.resume', sessionId: id });
+    await until(() => x.ended(x.toHost, id).at(-1) === 'disconnected' && x.ended(x.toHost, id).length >= 2, 'not taken up again');
+    x.host.keep(id, false);
+    x.viewer.keep(id, false);
+  }
+  const id = await x.open();
+  const port = s.port;
+  await s.close();
+  s = await start({ ...base, port });
+  await until(() => x.host.link === 'online' && x.viewer.link === 'online', 'online after the restart');
+  await x.signal('viewer', id, 'after the restart');
+  await x.signal('host', id, 'after the restart too');
+
+  // Revoked while off the message link: the other side hears it at once, and the session cannot come back.
+  x.viewer.disconnect();
+  await until(async () => !(await x.host.devices()).find((d) => d.id === x.viewer.identity!.deviceId)!.online, 'viewer off the link');
+  await x.host.revoke(x.viewer.identity!.deviceId);
+  await until(() => x.ended(x.toHost, id).includes('revoked') || x.ended(x.toHost, id).includes('disconnected'), 'host told');
+  x.host.send({ t: 'session.resume', sessionId: id });
+  const before = x.ended(x.toHost, id).length;
+  await until(() => x.ended(x.toHost, id).length > before, 'stays ended');
+  await s.close();
+  rmSync(dataDir, { recursive: true });
 });
 
 test('a pending retry must not disturb a link that was reopened by hand', async () => {
@@ -532,10 +676,18 @@ test('a home server reached through a tunnel', async (t) => {
   const pc = fresh();
   await pc.register(reg(home.url));
 
-  // Same answer whether the password is right, wrong, or the account does not exist, however often it is tried.
-  for (let i = 0; i < 15; i++) await assert.rejects(fresh().login(reg(outside, { password: `guess number ${i}` })), code('pairing_closed'));
-  await assert.rejects(fresh().login(reg(outside)), code('pairing_closed'));
-  await assert.rejects(fresh().login(reg(outside, { email: mail('nobody') })), code('pairing_closed'));
+  // The right password brings a new device as far as the waiting list, from anywhere and at any time. Nothing more without approval.
+  const phone = fresh();
+  assert.equal((await phone.login(reg(outside, { name: 'Phone', platform: 'ios' }))).device.status, 'pending');
+  await assert.rejects(phone.devices(), code('device_pending'));
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!);
+  assert.equal((await phone.reloadMe()).device.status, 'approved');
+
+  // A stranger gets the same answers for an account that does not exist, and is stopped after ten tries.
+  for (const email of [mail('home'), mail('nobody')]) {
+    for (let i = 0; i < 10; i++) await assert.rejects(fresh().login(reg(outside, { email, password: `guess number ${i}` })), code('bad_credentials'));
+    await assert.rejects(fresh().login(reg(outside, { email })), code('rate_limited'));
+  }
   // The guesses above did not lock out the local network.
   const tablet = fresh();
   await tablet.login(reg(home.url, { name: 'Tablet', platform: 'ios' }));
@@ -547,11 +699,25 @@ test('a home server reached through a tunnel', async (t) => {
   tablet.connect();
   await until(() => tablet.link === 'online', 'online through the tunnel');
 
-  // Opening the door lets in exactly one new device, which still waits for approval.
+  // Many addresses together: the account closes to strangers for the day, whether it exists or not.
+  let address = 0;
+  const from = (ip: string) => { const c = new LRemoteClient({ store: new MemoryStore(), fetch: (u, o) => fetch(u, { ...o, headers: { ...(o?.headers as Record<string, string>), 'x-forwarded-for': ip } }) }); made.push(c); return c; };
+  for (const email of [mail('home'), mail('nobody')]) {
+    await until(async () => {
+      const tries = await Promise.allSettled(Array.from({ length: 9 }, () => from(`203.0.113.${++address % 250}`)).flatMap((c) => [c.login(reg(outside, { email, password: 'a wrong one' }))]));
+      return tries.some((t) => t.status === 'rejected' && code('pairing_closed')(t.reason));
+    }, 'closed to strangers');
+    await assert.rejects(from('198.51.100.7').login(reg(outside, { email })), code('pairing_closed'), 'even with the right password');
+  }
+  // Nobody the owner knows is locked out: the local network, and a known device away from home, still sign in.
+  assert.equal((await fresh().login(reg(home.url, { name: 'Laptop' }))).device.status, 'pending');
+  // An approved device can let one new device in.
   assert.ok((await tablet.allowNewDevice()).getTime() > Date.now() + 9 * 60_000);
-  await assert.rejects(fresh().login(reg(outside, { password: 'still a wrong one' })), code('bad_credentials'));
-  assert.equal((await fresh().login(reg(outside, { name: 'Phone', platform: 'ios' }))).device.status, 'pending');
-  await assert.rejects(fresh().login(reg(outside, { name: 'Another', platform: 'ios' })), code('pairing_closed'));
+  assert.equal((await from('198.51.100.8').login(reg(outside, { name: 'Watch', platform: 'ios' }))).device.status, 'pending');
+  await assert.rejects(from('198.51.100.9').login(reg(outside, { name: 'Another', platform: 'ios' })), code('pairing_closed'));
+  // Changing the password throws out whoever is still waiting.
+  await pc.changePassword(PASS, 'another long password 2026');
+  assert.equal((await pc.devices()).filter((d) => d.status === 'pending').length, 0);
   assert.ok((await pc.history()).some((h) => h.kind === 'pairing.opened'));
 });
 
@@ -583,4 +749,30 @@ test('texts signed under the new name are accepted as well as the old one', asyn
   assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged }, a.body!['token'])).status, 400);
   const good = await sign(first.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
   assert.equal((await post(`/devices/${me.id}/approve`, { signature: good }, a.body!['token'])).status, 204);
+});
+
+test('a stranger cannot stop the server with a broken address, or fill its memory before signing in', async () => {
+  // Such a request once raised an error that nobody caught, which ended the whole server (up to 0.1.9).
+  const faults: unknown[] = [];
+  const caught = (e: unknown) => faults.push(e);
+  process.prependListener('uncaughtException', caught);
+  const ask = (path: string) => new Promise<string>((ok, no) => {
+    const c = connect(server.port, '127.0.0.1', () => c.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+    c.once('data', (d) => (c.destroy(), ok(String(d).split('\r\n')[0]!)));
+    c.once('error', no);
+    c.setTimeout(3000, () => (c.destroy(), no(new Error(`no answer to ${path}`))));
+  });
+  for (const path of ['//', 'http://[', '/\\\\', '//ws', '/ws/../..']) assert.match(await ask(path), /403/, path);
+  assert.match(await ask('/ws?x=%'), /101/);
+  const code = (send: (ws: WebSocket) => void) => new Promise<number>((ok) => {
+    const ws = new WebSocket(`${server.url.replace('http', 'ws')}/ws`);
+    ws.onopen = () => send(ws);
+    ws.onclose = (e) => ok(e.code);
+  });
+  const t = Date.now();
+  await code((ws) => ws.send(JSON.stringify({ t: 'auth', token: 'x'.repeat(100_000) })));
+  await code((ws) => { for (let i = 0; i < 300; i++) ws.send('{"t":"ping"}'); });
+  assert.ok(Date.now() - t < 5000, 'both are cut off at once');
+  process.off('uncaughtException', caught);
+  assert.deepEqual(faults, []);
 });

@@ -3,7 +3,39 @@
  * level to medium, and the apps it starts inherit that. Windows opened before keep higher rights, as an administrator
  * terminal would on someone's PC.
  */
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import koffi from 'koffi';
+
+// Keeps its rights, so that it can bring Notepad to the front, and put it away, when the test asks for it with a file.
+if (process.argv[2] === 'front') {
+  const { existsSync, rmSync } = await import('node:fs');
+  const user32 = koffi.load('user32.dll');
+  const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
+  const SetForegroundWindow = user32.func('int __stdcall SetForegroundWindow(intptr window)');
+  const keybd_event = user32.func('void __stdcall keybd_event(uint8 key, uint8 scan, uint32 flags, uintptr extra)');
+  const ShowWindow = user32.func('int __stdcall ShowWindow(intptr window, int how)');
+  setInterval(() => {
+    if (existsSync(`${process.argv[3]}-away`)) {
+      ShowWindow(FindWindowW('Notepad', null), 6);
+      rmSync(`${process.argv[3]}-away`);
+    }
+    if (!existsSync(process.argv[3])) return;
+    // Windows lets a program change the front window only after it has seen some input.
+    keybd_event(0x12, 0, 0, 0);
+    keybd_event(0x12, 0, 2, 0);
+    ShowWindow(FindWindowW('Notepad', null), 9);
+    SetForegroundWindow(FindWindowW('Notepad', null));
+    rmSync(process.argv[3]);
+  }, 100);
+  await new Promise(() => undefined);
+}
+const flag = join(mkdtempSync(join(tmpdir(), 'front-')), 'now');
+const helper = spawn(process.execPath, [import.meta.filename, 'front', flag], { stdio: 'inherit' });
+process.on('exit', () => helper.kill());
+process.env.E2E_FRONT = flag;
 
 const kernel32 = koffi.load('kernel32.dll');
 const advapi32 = koffi.load('advapi32.dll');

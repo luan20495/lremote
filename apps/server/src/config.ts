@@ -21,10 +21,16 @@ export interface Config {
   turnSecret: string | null;
   /** Cloudflare TURN: the server gets temporary credentials through the API, with no TURN server to run. */
   cloudflareTurn: { keyId: string; apiToken: string } | null;
+  /** Bytes that may go through Cloudflare TURN in 31 days. Cloudflare charges above 1,000 GB a month and has no cap of its own. */
+  relayLimit: number;
   /** Changed only by tests. */
   cloudflareUrl: string;
   webDir: string | null;
   allowedOrigins: string[];
+  /** Wi-Fi to 4G, sleep and wake: how long a side may be out of reach before it counts as gone. Changed only by tests. */
+  sessionGraceMs: number;
+  /** Password tries a day that one account takes from unknown devices on the internet, all of them together. Changed only by tests. */
+  strangerTries: number;
   /** Multiplier for per-IP limits. Changed only by tests. */
   ipLimitScale: number;
 }
@@ -41,6 +47,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const cfToken = env['CF_TURN_API_TOKEN'] || null;
   if (!cfKey !== !cfToken) throw new Error('CF_TURN_KEY_ID and CF_TURN_API_TOKEN must be set together');
   if (cfKey && !/^[\w-]{8,100}$/.test(cfKey)) throw new Error('invalid CF_TURN_KEY_ID');
+  const relayGb = Number((env['RELAY_LIMIT_GB'] || '900').replace(',', '.'));
+  if (!Number.isFinite(relayGb) || relayGb < 0) throw new Error('RELAY_LIMIT_GB must be a number of GB');
   const tls = env['TLS'] === 'self' ? 'self' : null;
   const trustProxy = env['TRUST_PROXY'] === '1';
   const host = env['HOST'] ?? (tls ? '0.0.0.0' : '127.0.0.1');
@@ -61,10 +69,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     turnUrls,
     turnSecret,
     cloudflareTurn: cfKey && cfToken ? { keyId: cfKey, apiToken: cfToken } : null,
+    relayLimit: relayGb * 1e9,
     cloudflareUrl: 'https://rtc.live.cloudflare.com',
     webDir: env['WEB_DIR'] ? resolve(env['WEB_DIR']) : null,
     // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.
     allowedOrigins: ['app://lremote', 'app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
+    sessionGraceMs: 45_000,
+    strangerTries: 100,
     ipLimitScale: 1,
   };
 }

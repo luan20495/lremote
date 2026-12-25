@@ -1,5 +1,8 @@
 import { parseObject } from './control.js';
 
+/** As in PointerEvent.button: left, middle, right, back, forward. */
+export type MouseButton = 0 | 1 | 2 | 3 | 4;
+
 /**
  * Mouse and keyboard events. `n` increases across both channels: moves travel on the unreliable (fast)
  * channel, clicks and keys on the ordered one, so a late move is dropped instead of dragging the pointer back.
@@ -7,8 +10,11 @@ import { parseObject } from './control.js';
  */
 export type InputEvent =
   | { t: 'm'; n: number; x: number; y: number }
-  | { t: 'b'; n: number; b: 0 | 1 | 2; d: boolean; x: number; y: number }
-  | { t: 'w'; n: number; dx: number; dy: number }
+  | { t: 'b'; n: number; b: MouseButton; d: boolean; x: number; y: number }
+  /** `s`: from a wheel that turns in steps, where 100 is one step. Without it, exact pixels, as from a trackpad. */
+  | { t: 'w'; n: number; dx: number; dy: number; s?: true }
+  /** Pinching on a trackpad; negative zooms in, in the units of a wheel event with ctrlKey. */
+  | { t: 'z'; n: number; d: number }
   | { t: 'k'; n: number; c: string; d: boolean }
   | { t: 'x'; n: number; s: string }
   | { t: 'r'; n: number };
@@ -25,11 +31,13 @@ export function parseInput(raw: unknown): InputEvent | null {
     case 'm':
       return unit(m['x']) && unit(m['y']) ? { t: 'm', n, x: m['x'], y: m['y'] } : null;
     case 'b':
-      return (m['b'] === 0 || m['b'] === 1 || m['b'] === 2) && typeof m['d'] === 'boolean' && unit(m['x']) && unit(m['y'])
-        ? { t: 'b', n, b: m['b'], d: m['d'], x: m['x'], y: m['y'] }
+      return [0, 1, 2, 3, 4].includes(m['b'] as number) && typeof m['d'] === 'boolean' && unit(m['x']) && unit(m['y'])
+        ? { t: 'b', n, b: m['b'] as MouseButton, d: m['d'], x: m['x'], y: m['y'] }
         : null;
     case 'w':
-      return small(m['dx']) && small(m['dy']) ? { t: 'w', n, dx: m['dx'], dy: m['dy'] } : null;
+      return small(m['dx']) && small(m['dy']) ? { t: 'w', n, dx: m['dx'], dy: m['dy'], ...(m['s'] === true ? { s: true } : {}) } : null;
+    case 'z':
+      return small(m['d']) ? { t: 'z', n, d: m['d'] } : null;
     case 'k':
       return typeof m['c'] === 'string' && Object.hasOwn(KEYS, m['c']) && typeof m['d'] === 'boolean'
         ? { t: 'k', n, c: m['c'], d: m['d'] }
@@ -44,9 +52,9 @@ export function parseInput(raw: unknown): InputEvent | null {
 }
 
 interface KeyMap {
-  /** macOS virtual key code (kVK_*). */
+  /** macOS virtual key code (kVK_*); -1 if a Mac has no such key. */
   mac: number;
-  /** Windows Set 1 scan code; plus 0xE000 for extended keys. */
+  /** Windows Set 1 scan code; plus 0xE000 for extended keys. 0xE11D is Pause, which has a sequence of its own. */
   win: number;
   /** X11 evdev keycode + 8 (the Linux build is for testing only). */
   x11: number;
@@ -80,6 +88,11 @@ export const KEYS: Readonly<Record<string, KeyMap>> = {
   F1: k(0x7a, 0x3b, 67), F2: k(0x78, 0x3c, 68), F3: k(0x63, 0x3d, 69), F4: k(0x76, 0x3e, 70),
   F5: k(0x60, 0x3f, 71), F6: k(0x61, 0x40, 72), F7: k(0x62, 0x41, 73), F8: k(0x64, 0x42, 74),
   F9: k(0x65, 0x43, 75), F10: k(0x6d, 0x44, 76), F11: k(0x67, 0x57, 95), F12: k(0x6f, 0x58, 96),
+  F13: k(0x69, 0x64, 191), F14: k(0x6b, 0x65, 192), F15: k(0x71, 0x66, 193), F16: k(0x6a, 0x67, 194),
+  F17: k(0x40, 0x68, 195), F18: k(0x4f, 0x69, 196), F19: k(0x50, 0x6a, 197), F20: k(0x5a, 0x6b, 198),
+  F21: k(-1, 0x6c, 199), F22: k(-1, 0x6d, 200), F23: k(-1, 0x6e, 201), F24: k(-1, 0x76, 202),
+  Pause: k(0x71, 0xe11d, 127), IntlYen: k(0x5d, 0x7d, 132), IntlRo: k(0x5e, 0x73, 97), KanaMode: k(-1, 0x70, 101),
+  Convert: k(-1, 0x79, 100), NonConvert: k(-1, 0x7b, 102), Lang1: k(0x68, 0x72, 130), Lang2: k(0x66, 0x71, 131),
   NumLock: k(0x47, 0xe045, 77), ScrollLock: k(0x6b, 0x46, 78), PrintScreen: k(0x69, 0xe037, 107),
   Numpad0: k(0x52, 0x52, 90), Numpad1: k(0x53, 0x4f, 87), Numpad2: k(0x54, 0x50, 88), Numpad3: k(0x55, 0x51, 89),
   Numpad4: k(0x56, 0x4b, 83), Numpad5: k(0x57, 0x4c, 84), Numpad6: k(0x58, 0x4d, 85), Numpad7: k(0x59, 0x47, 79),

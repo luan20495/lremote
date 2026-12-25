@@ -16,7 +16,7 @@ export function createX11Backend(): Backend {
   const Motion = t.func('int XTestFakeMotionEvent(void *d, int screen, int x, int y, unsigned long delay)');
   const Btn = t.func('int XTestFakeButtonEvent(void *d, unsigned int b, int down, unsigned long delay)');
   const Key = t.func('int XTestFakeKeyEvent(void *d, unsigned int code, int down, unsigned long delay)');
-  const map: Record<Button, number> = { 0: 1, 1: 2, 2: 3 };
+  const map: Record<Button, number> = { 0: 1, 1: 2, 2: 3, 3: 8, 4: 9 };
   // Unused key codes, taken in turn: a busy app looks a key up late, so its code must not be remapped too soon.
   const SPARE = [247, 248, 249, 250, 251, 252, 253, 254];
   let turn = 0;
@@ -44,6 +44,12 @@ export function createX11Backend(): Backend {
       notch(ny, 5, 4);
       notch(nx, 7, 6);
       Flush(dpy);
+    },
+    zoom(d, held) {
+      const ctrl = !held.has('ControlLeft') && !held.has('ControlRight');
+      if (ctrl) this.key('ControlLeft', true);
+      this.wheel(0, d * 10, false);
+      if (ctrl) this.key('ControlLeft', false);
     },
     key(code, down) {
       const k = KEYS[code]?.x11;

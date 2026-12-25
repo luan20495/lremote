@@ -35,6 +35,14 @@ export interface DesktopApi {
   identityChanged(): Promise<void>;
   stopSession(): Promise<void>;
   macFullscreen(on: boolean): Promise<number>;
+  /** Pictures per second of the display that shows this window. */
+  refreshRate(): Promise<number>;
+  /** Keeps this machine and its display awake while a session is shown. */
+  watching(on: boolean): Promise<void>;
+  /** This machine just woke up. */
+  onResume(fn: () => void): void;
+  /** Shortcuts that macOS would keep for itself, in full screen. Returns a function that stops listening. */
+  onKey(fn: (code: string, down: boolean) => void): () => void;
   connect(id: string, name: string): Promise<void>;
   checkCert(origin: string): Promise<{ fingerprint: string; code: string } | null>;
   pinCert(origin: string, fingerprint: string): Promise<boolean>;

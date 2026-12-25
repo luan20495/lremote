@@ -1,5 +1,5 @@
 import { APP_NAME } from '@lremote/core';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, Tray, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, Tray, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
+import type { FromMacKeys } from './mac-keys-process.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
@@ -48,6 +49,7 @@ const host = new HostControl({
   },
   clip: (text) => agent?.webContents.send('host:clip', text),
   info: () => agent?.webContents.send('host:permissions'),
+  cursor: (c) => agent?.webContents.send('host:cursor', c),
 });
 
 const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), autostart: app.getLoginItemSettings().openAtLogin });
@@ -106,7 +108,7 @@ function startAgent(): void {
 
 function openRemote(deviceId: string, name: string): void {
   const win = new BrowserWindow({
-    width: 1280, height: 820, title: name, backgroundColor: '#000000',
+    width: 1280, height: 820, minWidth: 560, minHeight: 320, title: name, backgroundColor: '#000000',
     webPreferences: { preload: preload('ui'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   guard(win);
@@ -114,9 +116,32 @@ function openRemote(deviceId: string, name: string): void {
   win.webContents.setIgnoreMenuShortcuts(true);
   win.setMenuBarVisibility(false);
   remotes.add(win);
+  win.on('focus', updateMacKeys);
+  win.on('blur', updateMacKeys);
   win.on('page-title-updated', (e) => e.preventDefault());
-  win.on('closed', () => remotes.delete(win));
+  const { id } = win.webContents;
+  win.on('closed', () => {
+    remotes.delete(win);
+    setWatching(id, false);
+    updateMacKeys();
+  });
   void win.loadURL(pageUrl('remote', { device: deviceId, name }));
+}
+
+/** Sends the shortcuts that macOS keeps for itself to the other machine, while a remote window is in front in full screen. */
+let macKeys: { process: UtilityProcess; win: BrowserWindow } | null = null;
+function updateMacKeys(): void {
+  if (process.platform !== 'darwin') return;
+  const win = [...remotes].find((w) => !w.isDestroyed() && w.isFocused() && w.isSimpleFullScreen()) ?? null;
+  if (macKeys?.win === win) return;
+  macKeys?.process.kill();
+  macKeys = null;
+  if (!win || !systemPreferences.isTrustedAccessibilityClient(false)) return;
+  const p = utilityProcess.fork(join(DIST, 'mac-keys-process.mjs'), [], { serviceName: `${APP_NAME} Shortcuts`, stdio: 'pipe' });
+  p.stderr?.on('data', (d: Buffer) => console.error('shortcuts:', d.toString().trim()));
+  p.on('message', (m: FromMacKeys) => macKeys?.process === p && win.webContents.send('remote:key', m.code, m.down));
+  p.on('exit', () => macKeys?.process === p && (macKeys = null));
+  macKeys = { process: p, win };
 }
 
 function updateTray(): void {
@@ -144,6 +169,16 @@ function applyAwake(): void {
   else if (!want && awake !== null) {
     powerSaveBlocker.stop(awake);
     awake = null;
+  }
+}
+/** Someone watching another machine may not touch this one for a long time. Sleeping would end the session. */
+const watching = new Map<number, number>();
+function setWatching(id: number, on: boolean): void {
+  const blocker = watching.get(id);
+  if (on && blocker === undefined) watching.set(id, powerSaveBlocker.start('prevent-display-sleep'));
+  else if (!on && blocker !== undefined) {
+    powerSaveBlocker.stop(blocker);
+    watching.delete(id);
   }
 }
 let locked = false;
@@ -254,7 +289,16 @@ ipcMain.handle('app:mac-fullscreen', (e, on: unknown) => {
   const d = screen.getDisplayMatching(win.getBounds());
   const menu = Math.max(24, d.workArea.y - d.bounds.y);
   win.setSimpleFullScreen(on === true);
+  updateMacKeys();
   return menu;
+});
+/** Pictures per second of the display that shows this window. */
+ipcMain.handle('app:refresh-rate', (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  return (fromUi(e.sender) && win && Math.round(screen.getDisplayMatching(win.getBounds()).displayFrequency)) || 60;
+});
+ipcMain.handle('app:watching', (e, on: unknown) => {
+  if ([...remotes].some((r) => r.webContents === e.sender)) setWatching(e.sender.id, on === true);
 });
 handle(fromUi, 'app:permission', async (kind: unknown) => {
   const url = await requestPermission(kind);
@@ -288,6 +332,7 @@ listen(fromAgent, 'host:pending', (name: unknown) => {
   n.on('click', showUi);
   n.show();
 });
+listen(fromAgent, 'host:watch-cursor', (on: unknown) => host.watchCursor(on === true));
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
 listen(fromAgent, 'host:state', (s: typeof agentState) => {
   agentState = s;
@@ -318,7 +363,10 @@ else {
       });
     }
     // Awake after sleep: the old link is dead, so reopen it at once instead of waiting.
-    powerMonitor.on('resume', () => agent?.webContents.send('host:resume'));
+    powerMonitor.on('resume', () => {
+      agent?.webContents.send('host:resume');
+      for (const w of [ui, ...remotes]) w?.webContents.send('app:resume');
+    });
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
       const file = u.pathname.slice(1);
