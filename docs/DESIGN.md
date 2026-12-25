@@ -83,7 +83,7 @@ Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (rea
 | At rest: nobody has touched it for 5 or 10 minutes | 0.04 still, 0.2 to 0.7 with movement |
 | Window hidden | 0.005 |
 
-The owner uses it about 10 hours a day (2026-12-25). In 31 days the 900 GB then allow 2.9 GB an hour on average, 6.4 Mb/s without a pause.
+At 10 hours a day for 31 days, the 900 GB allow 2.9 GB an hour on average, 6.4 Mb/s without a pause.
 
 What it cannot see: other uses of the same Cloudflare account, up to 10 seconds of traffic when a machine crashes, and traffic counted while the server was away if the machine then crashes. The 100 GB margin is for these.
 
@@ -134,11 +134,11 @@ What was wrong and what changed:
 
 Still true: an upload that fills the queue of the same router delays the session too, about 160 to 190 ms here. Only the router can put one before the other.
 
-**The 276 ms of 2026-12-25.** The owner's session showed 20 fps, 276 ms and 3.4 Mb/s at 09:47, and 42 fps and 73 ms eleven minutes later on the same route, with pings of 19 and 28 to 41 ms to Cloudflare from the two sides. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
+**Why a real session showed 276 ms.** One session on 2026-12-25 went from 20 fps and 276 ms to 42 fps and 73 ms within minutes on the same route, while both sides were less than 45 ms from Cloudflare. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
 
-**Why the owner's two machines use the relay** is not known yet. `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. Asking the router to open a port (UPnP) could help in some of these cases, but it changes the owner's router, so it is their decision, and it does nothing behind a provider's shared address.
+**Why two machines use the relay.** `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. Asking the router to open a port (UPnP) could help in some of these cases, but it changes someone's router, so it is their decision, and it does nothing behind a provider's shared address.
 
-**The 135 ms of 2026-12-25, 11:19**: 0.1.14 on both sides, 42 fps, 9.9 Mb/s, through the relay. 9.9 is more than the 8 the picture may take, so it included spare packets, or the relay was not recognised; 0.1.15 closes both gaps. In the simulation a steady session adds about 5 ms of waiting; 30 to 95 ms came for some seconds after the bandwidth dropped. Holding the bitrate 15 % below the last level that had filled a queue was tried for this and showed no gain, so it is not in the code.
+**Why a real session showed 135 ms** with 0.1.14 on both sides: 42 fps, 9.9 Mb/s, through the relay. 9.9 is more than the 8 the picture may take, so it included spare packets, or the relay was not recognised; 0.1.15 closes both gaps. In the simulation a steady session adds about 5 ms of waiting; 30 to 95 ms came for some seconds after the bandwidth dropped. Holding the bitrate 15 % below the last level that had filled a queue was tried for this and showed no gain, so it is not in the code.
 
 **Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
 

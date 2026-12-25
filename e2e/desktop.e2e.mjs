@@ -83,7 +83,7 @@ const step = async (name, fn) => {
     throw e;
   }
 };
-const EMAIL = 'luan@example.test';
+const EMAIL = 'minh@example.test';
 const PASS = 'a rather long password 2026';
 
 try {
@@ -103,14 +103,14 @@ try {
       await ui.getByText('Chưa có tài khoản?').click();
       await ui.getByLabel('Máy chủ').fill(server.url);
     }
-    await ui.getByLabel('Email').fill('luan');
+    await ui.getByLabel('Email').fill('minh');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();
     await ui.getByText('Email cần có dạng').waitFor();
     assert.equal(await ui.getByText('Email cần có dạng').count(), 1);
-    await ui.getByLabel('Email').fill('luan@gamil.com');
+    await ui.getByLabel('Email').fill('test@gamil.com');
     assert.equal(await ui.getByText('Email cần có dạng').count(), 0, 'correcting a field clears the error');
-    await ui.getByRole('button', { name: 'luan@gmail.com' }).click();
-    assert.equal(await ui.getByLabel('Email').inputValue(), 'luan@gmail.com');
+    await ui.getByRole('button', { name: 'test@gmail.com' }).click();
+    assert.equal(await ui.getByLabel('Email').inputValue(), 'test@gmail.com');
     await ui.getByLabel('Email').fill(EMAIL);
     await ui.getByLabel('Mật khẩu').fill('ab12x');
     await ui.getByRole('button', { name: 'Tạo tài khoản' }).click();

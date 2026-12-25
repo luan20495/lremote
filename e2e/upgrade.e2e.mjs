@@ -17,7 +17,7 @@ assert.ok(process.env.OLD && existsSync(join(OLD, 'apps/desktop/dist/main.mjs'))
 const BASE = Number(process.env.E2E_DISPLAY ?? 85);
 const PORT = String(20000 + (process.pid % 20000));
 const TUNNEL = String(Number(PORT) + 20000);
-const EMAIL = 'luan@example.test';
+const EMAIL = 'minh@example.test';
 const PASS = 'a rather long password 2026';
 const tmp = mkdtempSync(join(tmpdir(), 'lremote-upgrade-'));
 const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];

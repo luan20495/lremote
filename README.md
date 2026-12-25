@@ -25,9 +25,9 @@ As of 2026-12-25, desktop version 0.1.15. The packages were built from commit `f
 | Controlling a Windows PC from an iPhone browser on the same Wi-Fi | Works, direct route | |
 | Windows service that runs the server at boot | Nothing yet | Installing, restarting after a crash, updating, rolling back and removing, in Wine and on GitHub's Windows Server 2025, which also confirmed the permissions and the firewall rules. Setup.exe there too: updating from 0.1.7, turning the service on and off with the app's buttons, uninstalling and installing again. Not yet: the administrator prompt, a real restart, Windows 10 and 11 |
 | Administrator windows, administrator prompts and the lock screen of a Windows PC | Nothing yet | On GitHub's Windows Server 2025 with the real service: clicking and typing with an administrator window in front, unlocking by typing the password, answering a prompt, and refusing every other program. Not yet: Windows 10 and 11, PCs with several displays |
-| Mac app | Opens on a Mac mini, signs in, controls a PC (0.1.9). Being controlled: not yet | Packaging. The system shortcuts of 0.1.10 have never run on a Mac |
+| Mac app | Opens on a Mac, signs in, controls a PC (0.1.9). Being controlled: not yet | Packaging. The system shortcuts of 0.1.10 have never run on a Mac |
 | Desktop to desktop control | Mac to Windows 11 through TURN with 0.1.9: works with hardware encoding, but 1 to 2 fps and about 400 ms on a still screen, and no input while an administrator's window was in front. 0.1.10 addresses both; not yet confirmed there | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
-| Web app | Controls the owner's PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) has run on an emulated iPhone and iPad only |
+| Web app | Controls a PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) has run on an emulated iPhone and iPad only |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
@@ -136,13 +136,14 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Everything in code and Git is in English |
 | 2026-12-24 | The rules above for branches, commits, pull requests and licences |
 | 2026-12-24 | The app is called LRemote. The logo is the teal symbol with two linked points, without any word |
-| 2026-12-24 | The internet route uses the owner's domain, toolsmcp.uk, managed at Cloudflare, with their always-on Windows PC as the server. Open since 2026-12-24 |
+| 2026-12-24 | The internet route is a Cloudflare Tunnel to the machine that runs the server, under a domain of one's own ([guide](docs/vi/INTERNET.md)) |
 | 2026-12-24 | Cloudflare must never cost money: relayed traffic stops at 900 GB in 31 days, and direct routes go on |
 | 2026-12-24 | The right password always gets a new device as far as the waiting list, from the internet too. One approval, with the codes compared, lasts for good |
 | 2026-12-24 | Remote control works on every window, administrator ones included, through the Windows service. Then administrator prompts and the lock screen. All behind one switch that someone at the PC turns on (0.1.12) |
 | 2026-12-25 | A session stays smooth on a weak network: sharpness gives way first and comes back by itself, and no change may cost money ([measurements](docs/DESIGN.md#measurements), 0.1.14) |
 | 2026-12-25 | A session rests when nobody uses it: after 5 or 10 minutes, or never ("Vĩnh viễn"), as each person chooses on each device. Resting means a few pictures a second, and none while the window is hidden. "Never" holds for a hidden window too. The first input brings everything back (0.1.15) |
 | 2026-12-25 | The code is cleaned up and everything up to 0.1.13 is on `main`: shared touch code, shorter files, a linter |
+| 2026-12-25 | The repository is public. Nothing about anyone's machines, addresses, networks or accounts goes into code, documents, test data, commits or workflow logs; examples use `example.com` and the addresses reserved for documentation. It has no licence, so nobody may reuse the code; adding one is the product owner's decision |
 | 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
 ## Running the server

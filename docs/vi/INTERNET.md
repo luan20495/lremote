@@ -62,7 +62,7 @@ Giữ hai mã trên PC, đừng gửi cho ai và đừng dán vào khung chat.
 
 ## 4. Tạo đường hầm
 
-Làm trên PC, trong **Windows PowerShell**. Đổi `remote.toolsmcp.uk` thành tên bạn chọn. Trước đó vào **DNS** > **Records** của tên miền, chắc rằng chưa có bản ghi nào trùng tên.
+Làm trên PC, trong **Windows PowerShell**. `remote.example.com` ở đây và bên dưới chỉ là ví dụ, hãy thay bằng tên của bạn. Trước đó vào **DNS** > **Records** của tên miền, chắc rằng chưa có bản ghi nào trùng tên.
 
 1. Cài công cụ của Cloudflare, rồi đóng và mở lại PowerShell:
 
@@ -80,7 +80,7 @@ cloudflared tunnel login
 
 ```
 cloudflared tunnel create lremote
-cloudflared tunnel route dns lremote remote.toolsmcp.uk
+cloudflared tunnel route dns lremote remote.example.com
 ```
 
 4. Tạo thư mục `C:\LRemoteTunnel` với tệp `config.yml`. Mã đường hầm và tệp `.json` là hai thứ mà lệnh `create` vừa in ra:
@@ -89,7 +89,7 @@ cloudflared tunnel route dns lremote remote.toolsmcp.uk
 tunnel: mã đường hầm
 credentials-file: đường dẫn tới tệp .json
 ingress:
-  - hostname: remote.toolsmcp.uk
+  - hostname: remote.example.com
     service: http://127.0.0.1:8788
   - service: http_status:404
 ```
@@ -110,14 +110,14 @@ Số cổng phải khớp dòng **Địa chỉ cho Cloudflare Tunnel** trong Cà
 
 Trên từng máy đã đăng nhập (trừ PC làm máy chủ), vào **Cài đặt** > **Máy chủ**:
 
-- **Địa chỉ chính:** `https://remote.toolsmcp.uk`
+- **Địa chỉ chính:** `https://remote.example.com`
 - **Địa chỉ dự phòng:** địa chỉ nội bộ đang dùng, dạng `https://192.168...:8787`
 
 Cùng mạng thì hình vẫn đi thẳng giữa hai máy. Mất internet thì app chuyển sang địa chỉ dự phòng.
 
 ## 6. Thêm thiết bị mới từ internet
 
-1. Trên thiết bị mới, mở app hoặc `https://remote.toolsmcp.uk` rồi đăng nhập. Đúng mật khẩu thì thiết bị vào hàng chờ.
+1. Trên thiết bị mới, mở app hoặc `https://remote.example.com` rồi đăng nhập. Đúng mật khẩu thì thiết bị vào hàng chờ.
 2. Trên một máy đã duyệt, mở **Thiết bị**, so mã trên hai máy, giống hệt thì bấm **Duyệt**. Duyệt một lần là dùng mãi.
 
 Ai được duyệt sẽ điều khiển được PC, nên đừng duyệt thiết bị lạ, kể cả khi tên trông quen. Thấy thiết bị lạ trong hàng chờ nghĩa là có người biết mật khẩu: bấm từ chối rồi đổi mật khẩu.
@@ -126,7 +126,7 @@ Trang đăng nhập luôn mở ra internet, nên hãy đặt mật khẩu dài v
 
 ## 7. Kiểm tra
 
-- [ ] Điện thoại tắt Wi-Fi, dùng 4G, mở `https://remote.toolsmcp.uk`: thấy trang đăng nhập, không có cảnh báo chứng chỉ.
+- [ ] Điện thoại tắt Wi-Fi, dùng 4G, mở `https://remote.example.com`: thấy trang đăng nhập, không có cảnh báo chứng chỉ.
 - [ ] Đăng nhập, so mã, duyệt: điều khiển được PC. Dòng ở góc ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
 - [ ] Khởi động lại PC, đợi vài phút: nối lại được mà không phải làm gì, nếu đã chọn tự đăng nhập.
 
