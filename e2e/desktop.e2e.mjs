@@ -298,6 +298,13 @@ try {
     return JSON.stringify(text);
   });
 
+  await step('the picture shrinks when the network is weak and grows back by itself', async () => {
+    const lines = () => remote.evaluate(() => document.querySelector('video').videoHeight);
+    const full = await lines();
+    await (await A.win('agent')).evaluate(() => { const v = agent.current.video; v.sharpness.factor = 2; void v.apply(); });
+    await until('half the lines', async () => (await lines()) === full / 2);
+    await until('all lines again', async () => (await lines()) === full, 20_000);
+  });
   await step('the pointer on B takes the shape of the one on A, and side buttons, pinching and input methods work', async () => {
     const pointer = () => remote.evaluate(() => getComputedStyle(document.querySelector('.stage')).cursor);
     await remote.mouse.move(...(await at(300, 560)));

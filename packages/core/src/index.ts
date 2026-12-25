@@ -9,6 +9,7 @@ export * from './network.js';
 export * from './reasons.js';
 export * from './relay-count.js';
 export * from './resting-screen.js';
+export * from './sharpness.js';
 export * from './steady.js';
 export * from './store.js';
 export * from './video-plan.js';

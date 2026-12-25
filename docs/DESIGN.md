@@ -101,6 +101,28 @@ Of the 65 ms, about 23 are the virtual machine's screen capture, 12 the test pag
 
 **First real machines**, a Mac controlling a Windows 11 PC through Cloudflare TURN with 0.1.9 on 2026-12-24: hardware H.264 on the PC, network 57 to 81 ms, but 1 to 2 fps and about 400 ms on a nearly still screen, at 2.7 to 14.3 Mb/s. That is 340 to 900 KB a picture. Windows captures only changes, and the hardware encoder gives each picture its share of the bits per second: with 2 pictures a second, half a second's worth each, which then takes 300 ms to arrive. `steady.ts` keeps the rate at 30 a second: on GitHub's Windows a screen with one new line a second went from 1 picture a second to 30, with the software encoder. That this cures the hardware encoder too is inferred, not yet seen on that PC. The tooltip on the numbers in the toolbar shows KB per picture, key frames, data sent again and the encoder.
 
+**0.1.14 compared with 0.1.13 on weak networks** (`npm run bench:weak`): scrolling text at 1920×1080 through TURN, 55 ms round trip, a router that queues up to a second. Two or three runs each, on the same virtual machine. "Late" is the share of pictures more than 300 ms old on arrival.
+
+| The way from the host to the relay | 0.1.13 | 0.1.14 |
+|---|---|---|
+| 50 Mb/s | 60 fps, 720 to 1080 lines | 59 fps, 1080 lines |
+| Drops to 2.5 Mb/s, first 5 s | 22 to 29 fps, 95% within 980 to 1010 ms | 32 to 47 fps, 95% within 440 to 570 ms |
+| Back to 50 Mb/s, 10 s later | 43 to 52 fps, 540 to 720 lines | 59 to 60 fps, 1080 lines |
+| 3% of the packets lost | 32 to 34 fps | 55 to 57 fps |
+| Gone for 0.3 s every 2 s | 28 to 32 fps, 13 to 26% late | 42 to 46 fps, 4 to 6% late |
+| 10 Mb/s shared with an upload | 20 to 50 fps, 270 lines | 50 to 52 fps, 1080 lines |
+
+What was wrong and what changed:
+
+- **WebRTC's own shrinking made text dearer.** It starts with two thirds of the size, and text that scrolls by whole pixels then moves by fractions: 7 Mb/s at 720 lines against 4 at 1080. The picture stayed blurred at the full bitrate. `sharpness.ts` keeps the full size as long as it can and then halves it.
+- **After a drop WebRTC adds a few per cent a second.** 14 seconds after the network was back, it still used a tenth of it. `RoomTest` makes it test for more every 2 to 8 seconds, which costs a burst of 15 ms.
+- **Lost packets counted as a full network**, so a few short dropouts, or an upload beside the session, left a tenth of the bandwidth. That estimator is off now; the one that watches the delay decides (`field-trials.ts`).
+- **A lost packet froze the picture for a round trip.** Spare packets (FlexFEC) now rebuild it. Both sides need 0.1.14; browsers and older apps go without.
+
+Still true: an upload that fills the queue of the same router delays the session too, about 160 to 190 ms here. Only the router can put one before the other.
+
+**The 276 ms of 2026-12-25.** The owner's session showed 20 fps, 276 ms and 3.4 Mb/s at 09:47, and 42 fps and 73 ms eleven minutes later on the same route, with pings of 19 and 28 to 41 ms to Cloudflare from the two sides. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
+
 **Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
 
 ## 5. Unattended access

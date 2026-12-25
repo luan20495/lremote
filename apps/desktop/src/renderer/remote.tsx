@@ -206,6 +206,8 @@ function Remote() {
     stats.loss != null && `mất gói ${(stats.loss * 100).toFixed(1)}%`,
     stats.encodeMs != null && `mã hoá ${stats.encodeMs} ms`,
     stats.receiveMs != null && `nhận ${stats.receiveMs} ms`,
+    stats.limitedBy === 'bandwidth' && 'mạng yếu nên đang giảm nét',
+    stats.relayProtocol && `tới trạm chuyển tiếp bằng ${stats.relayProtocol.toUpperCase()}`,
     stats.encoder,
   ].filter(Boolean).join(' · ') : '';
 

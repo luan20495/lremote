@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./field-trials": { "types": "./dist/field-trials.d.ts", "default": "./dist/field-trials.js" },
     "./touch": { "types": "./dist/touch/index.d.ts", "default": "./dist/touch/index.js" }
   },
   "scripts": { "build": "tsc -p tsconfig.json", "test": "node --test 'test/*.test.*'" },

@@ -13,6 +13,8 @@ export interface LinkStats {
   route: 'direct' | 'relay' | null;
   /** lan: same network. internet: direct over the internet. relay: through TURN. */
   network: 'lan' | 'internet' | 'relay' | null;
+  /** How this machine reaches its own relay, if it uses one. Anything but UDP adds delay when packets get lost. */
+  relayProtocol: 'udp' | 'tcp' | 'tls' | null;
   /** Time a frame spends being assembled and decoded on this machine. */
   receiveMs: number | null;
   /** Time to encode a frame on the other machine, and whether hardware does it. */
@@ -40,7 +42,7 @@ export class LinkStatsReader {
 
   read(report: RTCStatsReport, host: Extract<HostControl, { t: 'stats' }> | null): LinkStats {
     const out: LinkStats = {
-      rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null,
+      rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null, relayProtocol: null,
       receiveMs: null, encodeMs: host?.encodeMs ?? null, hardware: host?.hardware ?? null, limitedBy: host?.limitedBy ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: host?.encoder ?? null,
     };
     const all = new Map<string, StatsEntry>();
@@ -73,6 +75,7 @@ export class LinkStatsReader {
         if (pair.currentRoundTripTime != null) out.rttMs = round(pair.currentRoundTripTime * 1000);
         const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
         const relay = mine?.candidateType === 'relay' || theirs?.candidateType === 'relay';
+        out.relayProtocol = mine?.candidateType === 'relay' ? (mine.relayProtocol ?? null) : null;
         out.route = relay ? 'relay' : 'direct';
         out.network = relay ? 'relay' : isPrivate(theirs?.address) || sameSubnet(mine?.address, theirs?.address) ? 'lan' : 'internet';
       }
