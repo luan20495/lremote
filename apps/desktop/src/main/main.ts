@@ -196,15 +196,15 @@ function setHosting(on: boolean): void {
 
 const fromUi = (w: WebContents) => w === ui?.webContents || [...remotes].some((r) => r.webContents === w);
 const fromAgent = (w: WebContents) => w === agent?.webContents;
-function handle(who: (w: WebContents) => boolean, channel: string, fn: (...args: any[]) => unknown): void {
+function handle<A extends unknown[]>(who: (w: WebContents) => boolean, channel: string, fn: (...args: A) => unknown): void {
   ipcMain.handle(channel, (e, ...args) => {
     if (!who(e.sender) || !e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('not allowed');
-    return fn(...args);
+    return fn(...(args as A));
   });
 }
-function listen(who: (w: WebContents) => boolean, channel: string, fn: (...args: any[]) => void): void {
+function listen<A extends unknown[]>(who: (w: WebContents) => boolean, channel: string, fn: (...args: A) => void): void {
   ipcMain.on(channel, (e, ...args) => {
-    if (who(e.sender) && e.senderFrame?.url.startsWith(`${ORIGIN}/`)) fn(...args);
+    if (who(e.sender) && e.senderFrame?.url.startsWith(`${ORIGIN}/`)) fn(...(args as A));
   });
 }
 
@@ -335,8 +335,8 @@ handle(fromUi, 'clip:read', () => clipboard.readText());
 handle(fromUi, 'clip:write', (t: unknown) => typeof t === 'string' && clipboard.writeText(t));
 
 handle(fromAgent, 'host:displays', () => host.displays());
-handle(fromAgent, 'host:consent', (p) => host.consent(p));
-handle(fromAgent, 'host:begin', (p) => agent?.webContents.postMessage('host:input-port', null, [host.begin(p)]));
+handle(fromAgent, 'host:consent', (p: Parameters<typeof host.consent>[0]) => host.consent(p));
+handle(fromAgent, 'host:begin', (p: Parameters<typeof host.begin>[0]) => agent?.webContents.postMessage('host:input-port', null, [host.begin(p)]));
 handle(fromAgent, 'host:display', (id: string) => host.setDisplay(id));
 handle(fromAgent, 'host:end', () => host.end());
 handle(fromAgent, 'host:can-input', () => permissions().input);

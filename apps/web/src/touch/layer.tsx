@@ -121,6 +121,8 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
       pointer.center();
       session.move(pointer.cursor.x, pointer.cursor.y);
     },
+    // `show` is new on every render but reads everything through refs, so the first one stays right.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [session, pointer, tapKeys]);
 
   const single = (k: SingleKey) => <button key={k.code} aria-label={k.name ?? k.label} onClick={() => tapKeys([k.code])}>{k.label}</button>;

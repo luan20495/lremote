@@ -120,12 +120,12 @@ try {
     });
     const at = (x, y) => [box.x + box.w * x, box.y + box.h * y];
     await viewer.mouse.click(...at(0.25, 0.75));
-    let st = await until('click', async () => { const v = await simState(); return v.clicks === 1 && v; });
+    const st = await until('click', async () => { const v = await simState(); return v.clicks === 1 && v; });
     assert.ok(Math.abs(st.cursor.x - 0.25) < 0.01 && Math.abs(st.cursor.y - 0.75) < 0.01, JSON.stringify(st.cursor));
     await viewer.mouse.move(...at(0.3, 0.3));
     await viewer.mouse.down();
     await viewer.mouse.move(...at(0.8, 0.6), { steps: 8 });
-    st = await until('drag', async () => { const v = await simState(); return v.buttons.includes(0) && Math.abs(v.cursor.x - 0.8) < 0.01 && v; });
+    await until('drag', async () => { const v = await simState(); return v.buttons.includes(0) && Math.abs(v.cursor.x - 0.8) < 0.01 && v; });
     await viewer.mouse.up();
     await until('drop', async () => (await simState()).buttons.length === 0);
     await viewer.mouse.wheel(0, 240);

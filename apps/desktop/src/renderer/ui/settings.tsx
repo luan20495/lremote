@@ -65,7 +65,7 @@ function AdminWindows({ s: { admin, controlledBy }, me }: { s: Status; me: Me })
     }, () => undefined);
     load();
     return client.on('devices', load);
-  }, []);
+  }, [me.device.id]);
   const mine = known ?? [];
   const host = client.identity?.publicKey ?? '';
   const isIn = (d: DeviceView) => admin.devices.includes(d.publicKey);

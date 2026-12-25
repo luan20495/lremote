@@ -34,7 +34,10 @@ contextBridge.exposeInMainWorld('host', {
   locked: call('host:locked'),
   refused: call('host:refused'),
   input: (events: unknown[]) => {
-    for (const e of events) port ? port.postMessage(e) : early.length < 200 && early.push(e);
+    for (const e of events) {
+      if (port) port.postMessage(e);
+      else if (early.length < 200) early.push(e);
+    }
   },
   onGuard: (fn: (m: unknown) => void) => void (onGuard = fn),
   /** Something for the helper that reaches administrator windows. */

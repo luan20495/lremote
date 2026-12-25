@@ -78,6 +78,8 @@ function Remote() {
     const off = client.on('network', again);
     const timer = setTimeout(again, RETRY_S[tries]! * 1000);
     return () => { off(); clearTimeout(timer); };
+    // Not `tries`: again() changes it, and this must not start a second wait before the new session has begun.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrying, connect]);
   useEffect(() => {
     // Short gaps happen all the time and need no word.

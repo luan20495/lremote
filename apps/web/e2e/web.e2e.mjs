@@ -718,7 +718,7 @@ try {
 
   await step('mouse: left click, right click, drag, scroll', async () => {
     await page.mouse.click(...(await at(0.25, 0.75)));
-    let st = await until('click', async () => { const v = await sim.state(); return v.clicks === 1 && v; });
+    const st = await until('click', async () => { const v = await sim.state(); return v.clicks === 1 && v; });
     assert.ok(Math.abs(st.cursor.x - 0.25) < 0.01 && Math.abs(st.cursor.y - 0.75) < 0.01, JSON.stringify(st.cursor));
     await page.mouse.move(...(await at(0.5, 0.5)));
     await page.mouse.down({ button: 'right' });
