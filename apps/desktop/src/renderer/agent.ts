@@ -1,36 +1,39 @@
 import { SecureScreen, type Picture } from './secure-screen.js';
-import { HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type InputEvent } from '@lremote/core';
+import { HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
 
-type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostBridge['watchCursor']>>[0], null>>[0];
+type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostSeat['watchCursor']>>[0], null>>[0];
 /** See cursor-process.ts. */
 type NativeCursor = { id: null } | { id: string; x: number; y: number; scale: number; png: string } | { id: string; x: number; y: number; scale: number; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
 
 interface Bridge {
   displays(): Promise<(DisplayInfo & { sourceId: string })[]>;
   consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
-  begin(p: { name: string; displayId: string }): Promise<void>;
-  setDisplay(id: string): Promise<void>;
-  end(): Promise<void>;
+  /** The id of the session comes first wherever only one controlling device is meant. */
+  begin(id: string, p: { name: string; displayId: string }, onGuard: (m: GuardNews | { picture: Picture }) => void): Promise<void>;
+  setDisplay(id: string, displayId: string): Promise<void>;
+  end(id: string): Promise<void>;
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
   locked(): Promise<boolean>;
-  refused(): Promise<boolean>;
-  input(e: InputEvent[]): void;
-  onGuard(fn: (m: GuardNews | { picture: Picture }) => void): void;
-  guard(m: { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true }): void;
+  refused(id: string): Promise<boolean>;
+  input(id: string, e: InputEvent[]): void;
+  guard(id: string, m: { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true }): void;
   writeClipboard(t: string): void;
   watchCursor(on: boolean): void;
   onCursor(fn: (c: NativeCursor) => void): void;
   state(s: { signedIn: boolean; link: string }): void;
   pending(name: string): void;
-  onStop(fn: () => void): void;
+  onStop(fn: (id?: string) => void): void;
   onClip(fn: (t: string) => void): void;
   onPermissions(fn: () => void): void;
   onResume(fn: () => void): void;
 }
 const native = (window as unknown as { host: Bridge }).host;
 
-let reportCursor: ((c: CursorReport) => void) | null = null;
+/** By session. */
+const cursorReports = new Map<string, (c: CursorReport) => void>();
+/** The shape right now, for whoever comes next. */
+let lastCursor: CursorReport | null = null;
 /** One at a time, so a small picture that encodes faster cannot overtake the one before it. */
 let drawing: Promise<void> = Promise.resolve();
 /** Browsers refuse larger pointers. */
@@ -45,80 +48,106 @@ async function drawCursor(c: NativeCursor): Promise<CursorReport> {
   return { id, x, y, scale: Math.max(c.scale, width / MAX_POINTER, height / MAX_POINTER), png: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')) };
 }
 native.onCursor((c) => {
-  drawing = drawing.then(async () => reportCursor?.(await drawCursor(c))).catch((e: unknown) => console.warn('pointer:', e));
+  drawing = drawing.then(async () => {
+    lastCursor = await drawCursor(c);
+    for (const report of cursorReports.values()) report(lastCursor);
+  }).catch((e: unknown) => console.warn('pointer:', e));
 });
 
-const secureScreen = new SecureScreen();
-/** Windows shows its lock screen or an administrator prompt, and the helper is sending pictures of it. */
-let secure = false;
+const screens = new SharedCapture(async (displayId, fps) => {
+  const d = (await native.displays()).find((x) => x.id === displayId);
+  if (!d) throw new Error('cannot capture the display');
+  return navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: d.sourceId, maxFrameRate: fps, maxWidth: 7680, maxHeight: 4320 } } as MediaTrackConstraints,
+  });
+});
 
-const bridge: HostBridge = {
-  async displays() {
-    return (await native.displays()).map(({ sourceId: _s, ...d }) => d);
-  },
-  async capture(displayId, fps) {
-    const d = (await native.displays()).find((x) => x.id === displayId);
-    if (!d) throw new Error('cannot capture the display');
+/** What one controlling device sees and does. */
+class Seat implements HostSeat {
+  private readonly secureScreen = new SecureScreen();
+  /** Windows shows its lock screen or an administrator prompt, and the helper is sending pictures of it. */
+  private secure = false;
+  private onNews: ((m: GuardNews) => void) | null = null;
+
+  constructor(private readonly id: string, private readonly name: string) {}
+
+  async capture(displayId: string, fps: number): Promise<MediaStream> {
     // The ordinary desktop may need a moment after the secure one.
     for (let left = 5; ; left--) {
-      if (secure) return secureScreen.stream();
+      if (this.secure) return this.secureScreen.stream();
       try {
-        return await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: d.sourceId, maxFrameRate: fps, maxWidth: 7680, maxHeight: 4320 } } as MediaTrackConstraints,
-        });
+        return await screens.get(displayId, fps);
       } catch (e) {
         if (!left) {
           // Black until the helper takes over, or until someone unlocks the machine.
-          if (await native.locked()) return secureScreen.stream();
+          if (await native.locked()) return this.secureScreen.stream();
           throw e;
         }
         if (!/Win/.test(navigator.platform)) throw e;
         await new Promise((ok) => setTimeout(ok, 300));
       }
     }
+  }
+  begin(displayId: string): Promise<void> {
+    return native.begin(this.id, { name: this.name, displayId }, (m) => {
+      if ('picture' in m) {
+        if (this.secure) this.secureScreen.add(m.picture);
+        return native.guard(this.id, { want: true });
+      }
+      if ('secure' in m) {
+        this.secure = m.secure;
+        this.secureScreen.clear();
+      }
+      this.onNews?.(m);
+    });
+  }
+  setDisplay(displayId: string): Promise<void> {
+    return native.setDisplay(this.id, displayId);
+  }
+  end(): Promise<void> {
+    this.watchCursor(null);
+    return native.end(this.id);
+  }
+  input(events: InputEvent[]): void {
+    native.input(this.id, events);
+  }
+  refused(): Promise<boolean> {
+    return native.refused(this.id);
+  }
+  readonly guard: NonNullable<HostSeat['guard']> = {
+    listen: (fn) => {
+      this.onNews = fn;
+    },
+    grant: (deviceKey, grant) => native.guard(this.id, { grant, deviceKey }),
+    pass: (event) => native.guard(this.id, { event }),
+  };
+  watchCursor(report: ((c: CursorReport) => void) | null): void {
+    if (report) cursorReports.set(this.id, report);
+    else cursorReports.delete(this.id);
+    if (!cursorReports.size) lastCursor = null;
+    if (report && lastCursor) report(lastCursor);
+    native.watchCursor(cursorReports.size > 0);
+  }
+}
+
+const bridge: HostBridge = {
+  async displays() {
+    return (await native.displays()).map(({ sourceId: _s, ...d }) => d);
   },
   consent: (p) => native.consent(p),
-  begin: (p) => native.begin(p),
-  setDisplay: (id) => native.setDisplay(id),
-  end: () => native.end(),
-  input: (e) => native.input(e),
+  seat: ({ id, name }) => new Seat(id, name),
   canInput: () => native.canInput(),
   locked: () => native.locked(),
-  refused: () => native.refused(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
-  guard: {
-    listen(fn) {
-      // A session starts and ends on the ordinary desktop until the helper says otherwise, and leaves no picture behind.
-      secure = false;
-      secureScreen.clear();
-      native.onGuard((m) => {
-        if ('picture' in m) {
-          if (secure) secureScreen.add(m.picture);
-          return native.guard({ want: true });
-        }
-        if ('secure' in m) {
-          secure = m.secure;
-          secureScreen.clear();
-        }
-        fn?.(m);
-      });
-    },
-    grant: (deviceKey, grant) => native.guard({ grant, deviceKey }),
-    pass: (event) => native.guard({ event }),
-  },
-  watchCursor(report) {
-    reportCursor = report;
-    native.watchCursor(report !== null);
-  },
 };
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
 // For the tests.
 (window as unknown as { agent: HostAgent }).agent = agent;
-native.onStop(() => agent.stop());
+native.onStop((id) => agent.stop('host-stopped', id));
 native.onClip((t) => agent.pushClipboard(t));
 native.onPermissions(() => void agent.refreshInfo());
 native.onResume(() => client.probe());

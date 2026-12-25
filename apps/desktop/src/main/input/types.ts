@@ -28,7 +28,51 @@ export interface Rect {
   height: number;
 }
 
-/** Remembers held keys and buttons, so a broken session never leaves one stuck. */
+/** Keys that change what other input means. */
+const MODIFIERS = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight']);
+/** Someone who holds a button and does nothing for this long no longer keeps the pointer from the others. */
+const DRAG_MS = 3000;
+
+/**
+ * Several devices share the one pointer and the one keyboard. The pointer goes where the last one put it, with two
+ * rules: nobody disturbs a drag of someone else, and Shift, Control, Alt and Command count only for the device that
+ * holds them. The same rules are in apps/desktop/service/press.c.
+ */
+export class Crew {
+  private turn: Injector | null = null;
+  private readonly all = new Set<Injector>();
+
+  add(i: Injector): void {
+    this.all.add(i);
+  }
+  remove(i: Injector): void {
+    this.all.delete(i);
+    if (this.turn === i) this.turn = null;
+  }
+
+  /** Whether `who` may do this now. Takes the modifiers of the others off the keyboard and puts its own on. */
+  take(who: Injector, e: InputEvent): boolean {
+    if (e.t === 'r') return true;
+    if (e.t !== 'k' && e.t !== 'x') {
+      for (const i of this.all) {
+        if (i === who || !i.dragging) continue;
+        if (performance.now() - i.lastUse < DRAG_MS) return false;
+        i.releaseButtons();
+      }
+    }
+    if (e.t !== 'm' && this.turn !== who) {
+      this.turn?.putAside();
+      this.turn = who;
+      who.pickUp(e.t === 'k' && !e.d ? e.c : null);
+    }
+    return true;
+  }
+}
+
+/**
+ * The input of one device. Remembers held keys and buttons, so a broken session never leaves one stuck, and lets go of
+ * no more than this device holds.
+ */
 export class Injector {
   private readonly keys = new Set<string>();
   private readonly buttons = new Set<Button>();
@@ -43,7 +87,29 @@ export class Injector {
   private missed = 0;
 
   /** `onRefused` reports when input starts or stops landing on a window that ignores it. */
-  constructor(private readonly backend: Backend, private readonly onRefused?: (refused: boolean) => void) {}
+  constructor(private readonly backend: Backend, private readonly onRefused?: (refused: boolean) => void, private readonly crew = new Crew()) {
+    crew.add(this);
+  }
+
+  /** Modifiers in `keys` that are up for now, because another device is typing. */
+  private aside = new Set<string>();
+  /** When this device last did something. */
+  lastUse = 0;
+  get dragging(): boolean {
+    return this.buttons.size > 0;
+  }
+  putAside(): void {
+    for (const c of this.keys) if (MODIFIERS.has(c)) {
+      this.aside.add(c);
+      this.backend.key(c, false);
+    }
+  }
+  /** `letGo`: a key that is about to go up, so do not press it again. */
+  pickUp(letGo: string | null): void {
+    if (letGo && this.aside.delete(letGo)) this.keys.delete(letGo);
+    for (const c of this.aside) this.backend.key(c, true);
+    this.aside.clear();
+  }
 
   private check(at: { x: number; y: number } | null): void {
     if (!this.onRefused || !this.backend.refuses) return;
@@ -81,6 +147,8 @@ export class Injector {
   }
 
   apply(e: InputEvent): void {
+    if (!this.crew.take(this, e)) return;
+    this.lastUse = performance.now();
     switch (e.t) {
       case 'm': {
         const p = this.at(e.x, e.y);
@@ -119,9 +187,18 @@ export class Injector {
   }
 
   releaseAll(): void {
-    for (const c of this.keys) this.backend.key(c, false);
+    for (const c of this.keys) if (!this.aside.has(c)) this.backend.key(c, false);
     this.keys.clear();
+    this.aside.clear();
+    this.releaseButtons();
+  }
+  releaseButtons(): void {
     for (const b of this.buttons) this.backend.button(b, false, this.pos.x, this.pos.y);
     this.buttons.clear();
+  }
+  /** The device has left. */
+  leave(): void {
+    this.releaseAll();
+    this.crew.remove(this);
   }
 }

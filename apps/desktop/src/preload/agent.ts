@@ -2,52 +2,54 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const call = (ch: string) => (...a: unknown[]) => ipcRenderer.invoke(ch, ...a);
 const send = (ch: string) => (...a: unknown[]) => ipcRenderer.send(ch, ...a);
-/** Input goes straight to the process that presses the keys, so a busy main process never delays it. */
-let port: MessagePort | null = null;
-let early: unknown[] = [];
-let onGuard: (m: unknown) => void = () => {};
-const closePort = () => {
-  port?.close();
-  port = null;
-  early = [];
+/** Input goes straight to the process that presses the keys, so a busy main process never delays it. One way for each controlling device. */
+interface Way { port: MessagePort | null; early: unknown[]; onGuard: (m: unknown) => void }
+const ways = new Map<string, Way>();
+const closeWay = (id: string) => {
+  ways.get(id)?.port?.close();
+  ways.delete(id);
 };
-ipcRenderer.on('host:input-port', (e) => {
-  port?.close();
-  port = e.ports[0]!;
-  port.onmessage = (m) => onGuard(m.data);
-  for (const x of early.splice(0)) port.postMessage(x);
+ipcRenderer.on('host:input-port', (e, id: string) => {
+  const [way, port] = [ways.get(id), e.ports[0]!];
+  // The session has ended already.
+  if (!way) return port.close();
+  way.port?.close();
+  way.port = port;
+  port.onmessage = (m) => way.onGuard(m.data);
+  for (const x of way.early.splice(0)) port.postMessage(x);
 });
 contextBridge.exposeInMainWorld('host', {
   displays: call('host:displays'),
   consent: call('host:consent'),
-  begin: (p: unknown) => {
-    closePort();
-    return ipcRenderer.invoke('host:begin', p);
+  begin: (id: string, p: unknown, onGuard: (m: unknown) => void) => {
+    closeWay(id);
+    ways.set(id, { port: null, early: [], onGuard });
+    return ipcRenderer.invoke('host:begin', id, p);
   },
   setDisplay: call('host:display'),
-  end: () => {
-    closePort();
-    return ipcRenderer.invoke('host:end');
+  end: (id: string) => {
+    closeWay(id);
+    return ipcRenderer.invoke('host:end', id);
   },
   canInput: call('host:can-input'),
   clipboardEnabled: call('host:clipboard-enabled'),
   locked: call('host:locked'),
   refused: call('host:refused'),
-  input: (events: unknown[]) => {
+  input: (id: string, events: unknown[]) => {
+    const way = ways.get(id);
     for (const e of events) {
-      if (port) port.postMessage(e);
-      else if (early.length < 200) early.push(e);
+      if (way?.port) way.port.postMessage(e);
+      else if (way && way.early.length < 200) way.early.push(e);
     }
   },
-  onGuard: (fn: (m: unknown) => void) => void (onGuard = fn),
   /** Something for the helper that reaches administrator windows. */
-  guard: (m: unknown) => port?.postMessage(m),
+  guard: (id: string, m: unknown) => ways.get(id)?.port?.postMessage(m),
   watchCursor: send('host:watch-cursor'),
   onCursor: (fn: (c: unknown) => void) => void ipcRenderer.on('host:cursor', (_e, c) => fn(c)),
   writeClipboard: send('host:clip-write'),
   state: send('host:state'),
   pending: send('host:pending'),
-  onStop: (fn: () => void) => void ipcRenderer.on('host:stop', () => fn()),
+  onStop: (fn: (id?: string) => void) => void ipcRenderer.on('host:stop', (_e, id?: string) => fn(id)),
   onClip: (fn: (t: string) => void) => void ipcRenderer.on('host:clip', (_e, t: string) => fn(t)),
   onResume: (fn: () => void) => void ipcRenderer.on('host:resume', () => fn()),
   onPermissions: (fn: () => void) => void ipcRenderer.on('host:permissions', () => fn()),

@@ -28,7 +28,7 @@ try {
   await until('moved to TURN', () => view(`s.state === 'connected' && window.last?.network === 'relay'`), 45_000);
   await sleep(4000);
 
-  const bytes = () => host(`sim.agent.current.pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); return t.bytesSent + t.bytesReceived + 60 * (t.packetsSent + t.packetsReceived); })`);
+  const bytes = () => host(`sim.agent.sessions[0].pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); return t.bytesSent + t.bytesReceived + 60 * (t.packetsSent + t.packetsReceived); })`);
   const measure = async (name, ms) => {
     const [a, t, n] = [await bytes(), Date.now(), await view('seen.length')];
     await sleep(ms);

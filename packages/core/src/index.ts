@@ -11,6 +11,7 @@ export * from './relay-count.js';
 export * from './rest.js';
 export * from './route.js';
 export * from './resting-screen.js';
+export * from './shared-capture.js';
 export * from './sharpness.js';
 export * from './steady.js';
 export * from './store.js';

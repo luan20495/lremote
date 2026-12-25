@@ -176,7 +176,88 @@ try {
     });
   }
 
-  await step('another device is told busy, the same device takes its place back', async () => {
+  let second;
+  await step('a second device comes in beside the first, on a screen that stands still', async () => {
+    await viewer.evaluate(() => s.setDisplay('sim-1'));
+    await until('display 1 again', () => viewer.evaluate(() => s.info.active === 'sim-1'));
+    const captures = await sim.evaluate(() => {
+      const own = HTMLCanvasElement.prototype.captureStream;
+      window.captures = 0;
+      HTMLCanvasElement.prototype.captureStream = function (...a) { window.captures++; return own.apply(this, a); };
+      sim.freeze(true);
+      return sim.agent.sessions.length;
+    });
+    assert.equal(captures, 1);
+    second = await launch('viewer2', ['--viewer']);
+    await until('second viewer', () => second.evaluate(() => !!window.nd));
+    await second.evaluate(async (serverUrl) => {
+      const c = (window.c = new nd.LRemoteClient({ store: new nd.IndexedDbStore('viewer') }));
+      await c.login({ serverUrl, email: 'sim@lremote.local', password: 'lremote-sim-2026', name: 'Phone', platform: 'web', canHost: false });
+      c.connect();
+    }, server.url);
+    await until('approved', () => second.evaluate(async () => (await c.reloadMe()).device.status === 'approved'));
+    const t = Date.now();
+    await second.evaluate(async () => {
+      const s = (window.s = new nd.ViewerSession(c, (await c.devices()).find((d) => d.hosting), { viewerIsMac: false }));
+      s.on('state', (e) => { if (e.state === 'ended') window.ended = e.reason; });
+      s.on('clipboard', (t) => (window.clip = t));
+      s.on('stream', (st) => { document.getElementById('video').srcObject = st; });
+      await s.start();
+    });
+    await until('a picture', () => second.evaluate(() => document.getElementById('video').videoWidth > 0));
+    await sim.evaluate(() => sim.freeze(false));
+    assert.equal((await simState()).controlled, 'Test web + Phone');
+    assert.equal(await viewer.evaluate(() => s.state), 'connected');
+    assert.equal(await sim.evaluate(() => window.captures), 0, 'one capture serves both');
+    return `picture after ${Date.now() - t} ms`;
+  });
+
+  await step('two devices: keys, clipboard and leaving stay apart', async () => {
+    await viewer.evaluate(() => s.key('ShiftLeft', true));
+    await second.evaluate(() => { s.key('ControlLeft', true); s.key('KeyC', true); });
+    await until('both hold keys', async () => (await simState()).keys.sort().join() === 'ControlLeft,KeyC,ShiftLeft');
+    await second.evaluate(() => s.sendClipboard('from the phone'));
+    await until('clipboard of the machine and of the other device', async () => (await simState()).clip === 'from the phone' && await viewer.evaluate(() => window.clip === 'from the phone'));
+    assert.equal(await second.evaluate(() => window.clip), undefined, 'not back to where it came from');
+    await sim.evaluate(() => sim.agent.pushClipboard('copied here'));
+    await until('both hear of a copy', async () => (await Promise.all([viewer, second].map((v) => v.evaluate(() => window.clip === 'copied here')))).every(Boolean));
+    await second.evaluate(() => s.end());
+    await until('only the first is left', async () => (await simState()).controlled === 'Test web');
+    assert.deepEqual((await simState()).keys, ['ShiftLeft'], 'only what the second one held goes up');
+    await viewer.evaluate(() => s.key('ShiftLeft', false));
+    await until('all up', async () => (await simState()).keys.length === 0);
+    assert.equal(await viewer.evaluate(() => s.state), 'connected');
+  });
+
+  await step('the relay limits hold for all sessions together', async () => {
+    const shares = await sim.evaluate(() => {
+      const { agent } = sim;
+      const v = agent.sessions[0].video;
+      const real = agent.sessions;
+      const other = { relayWeight: 1, setRelayShare(left, share) { this.share = share; } };
+      const was = v.plan;
+      v.plan = { ...was, relayed: true, bitrate: 8e6 };
+      agent.relay.left = 900e9;
+      agent.sessions = [real[0], { video: other }];
+      agent.shareRelay();
+      const both = [v.limit, other.share];
+      other.relayWeight = 1 / 8;
+      agent.shareRelay();
+      const resting = [Math.round(v.limit), other.share];
+      agent.relay.left = 100e9;
+      other.relayWeight = 1;
+      agent.shareRelay();
+      const low = v.limit;
+      agent.sessions = real;
+      v.plan = was;
+      agent.relay.left = Infinity;
+      agent.shareRelay();
+      return { both, resting, low };
+    });
+    assert.deepEqual(shares, { both: [4e6, 0.5], resting: [7111111, 1 / 9], low: 1.75e6 });
+  });
+
+  await step('a full host says so, the same device takes its place back', async () => {
     const again = () => viewer.evaluate(async () => {
       const host = (await c.devices()).find((d) => d.hosting);
       const s2 = new nd.ViewerSession(c, host, { viewerIsMac: false });
@@ -186,9 +267,17 @@ try {
       if (r === 'connected') window.s = s2;
       return r;
     });
-    await sim.evaluate(() => { sim.agent.current.realPeer = sim.agent.current.peerId; sim.agent.current.peerId = 'someone-else'; });
+    await sim.evaluate(() => {
+      const [mine] = (sim.real = sim.agent.sessions);
+      mine.realPeer = mine.peerId;
+      mine.peerId = 'someone-else';
+      sim.agent.sessions = Array(8).fill(mine);
+    });
     assert.equal(await again(), 'busy');
-    await sim.evaluate(() => { sim.agent.current.peerId = sim.agent.current.realPeer; });
+    await sim.evaluate(() => {
+      sim.agent.sessions = sim.real;
+      sim.real[0].peerId = sim.real[0].realPeer;
+    });
     await viewer.evaluate(() => { window.first = null; s.on('state', (e) => { if (e.state === 'ended') window.first = e.reason; }); });
     assert.equal(await again(), 'connected');
     assert.equal(await until('the first one is told', () => viewer.evaluate(() => window.first)), 'replaced');

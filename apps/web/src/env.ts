@@ -1,11 +1,9 @@
 import { ApiError } from '@lremote/core';
+import { deviceName } from './device-name.js';
 
 const ua = navigator.userAgent;
 export const viewerIsMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
-// On iPhone, Chrome, Edge and Firefox identify as CriOS, EdgiOS and FxiOS.
-const browser = /Edg(iOS)?\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /(Firefox|FxiOS)\//.test(ua) ? 'Firefox' : /(Chrome|CriOS)\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Trình duyệt';
-const system = /Windows/.test(ua) ? 'Windows' : /iPad/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'máy này';
 /** A finger is the primary input: phones and tablets. */
 export const touchFirst = matchMedia('(pointer: coarse)').matches;
 export const isTablet = Math.min(screen.width, screen.height) >= 600;
@@ -13,7 +11,7 @@ export const isTablet = Math.min(screen.width, screen.height) >= 600;
 const ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as { standalone?: boolean }).standalone === true;
 export const needsHomeScreen = ios && !standalone && !document.fullscreenEnabled;
-export const defaultDeviceName = `${browser} trên ${system}`;
+export const defaultDeviceName = deviceName(ua, navigator.maxTouchPoints, Math.min(screen.width, screen.height));
 
 /** Why this browser cannot be used, or null. */
 export const unsupported: string | null = !window.isSecureContext || !crypto.subtle

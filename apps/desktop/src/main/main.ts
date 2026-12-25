@@ -37,10 +37,11 @@ const remotes = new Set<BrowserWindow>();
 /** Certificates just rejected, waiting for the person to compare fingerprints. */
 const rejected = new Map<string, string>();
 
-const stopSession = () => {
+/** Without an id, everyone who controls this machine. */
+const stopSession = (id?: string) => {
   // Cut mouse and keyboard right here, without waiting for the agent window to answer.
-  host.end();
-  agent?.webContents.send('host:stop');
+  host.end(id);
+  agent?.webContents.send('host:stop', id);
 };
 const host = new HostControl({
   stop: stopSession,
@@ -155,7 +156,7 @@ function updateTray(): void {
   tray.setImage(img);
   tray.setToolTip(by ? `${APP_NAME}: ${by} đang điều khiển máy này` : APP_NAME);
   tray.setContextMenu(Menu.buildFromTemplate([
-    ...(by ? [{ label: `${by} đang điều khiển máy này`, enabled: false }, { label: 'Ngắt điều khiển', click: stopSession }, { type: 'separator' as const }] : []),
+    ...(by ? [{ label: `${by} đang điều khiển máy này`, enabled: false }, { label: 'Ngắt điều khiển', click: () => stopSession() }, { type: 'separator' as const }] : []),
     { label: `Mở ${APP_NAME}`, click: showUi },
     { label: 'Cho phép điều khiển máy này', type: 'checkbox', checked: settings().hosting, click: (i) => setHosting(i.checked) },
     { type: 'separator' },
@@ -322,7 +323,7 @@ handle(fromUi, 'app:permission', async (kind: unknown) => {
   if (url) await shell.openExternal(url);
 });
 handle(fromUi, 'app:identity-changed', () => startAgent());
-handle(fromUi, 'app:stop-session', stopSession);
+handle(fromUi, 'app:stop-session', () => stopSession());
 handle(fromUi, 'app:connect', (id: unknown, name: unknown) => {
   if (typeof id === 'string' && typeof name === 'string') openRemote(id, name.slice(0, 80));
 });
@@ -337,12 +338,12 @@ handle(fromUi, 'clip:write', (t: unknown) => typeof t === 'string' && clipboard.
 
 handle(fromAgent, 'host:displays', () => host.displays());
 handle(fromAgent, 'host:consent', (p: Parameters<typeof host.consent>[0]) => host.consent(p));
-handle(fromAgent, 'host:begin', (p: Parameters<typeof host.begin>[0]) => agent?.webContents.postMessage('host:input-port', null, [host.begin(p)]));
-handle(fromAgent, 'host:display', (id: string) => host.setDisplay(id));
-handle(fromAgent, 'host:end', () => host.end());
+handle(fromAgent, 'host:begin', (id: string, p: Parameters<typeof host.begin>[1]) => agent?.webContents.postMessage('host:input-port', id, [host.begin(id, p)]));
+handle(fromAgent, 'host:display', (id: string, displayId: string) => host.setDisplay(id, displayId));
+handle(fromAgent, 'host:end', (id: string) => host.end(id));
 handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
-handle(fromAgent, 'host:refused', () => host.refused);
+handle(fromAgent, 'host:refused', (id: string) => host.refused(id));
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
 listen(fromAgent, 'host:pending', (name: unknown) => {
   const n = new Notification({ title: 'Thiết bị mới xin vào', body: `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.` });
@@ -355,7 +356,7 @@ listen(fromAgent, 'host:state', (s: typeof agentState) => {
   agentState = s;
   broadcast();
 });
-listen((w) => host.ownsBanner(w), 'prompt:stop', stopSession);
+listen((w) => host.ownsSign(w), 'prompt:stop', () => stopSession());
 
 // --- Start-up ---
 

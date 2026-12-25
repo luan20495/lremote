@@ -802,7 +802,7 @@ try {
   });
 
   await step('rests after 5 or 10 minutes without a touch, or never, and is back with the first movement', async () => {
-    const pace = () => sim.page.evaluate(() => sim.agent.current.video.pace);
+    const pace = () => sim.page.evaluate(() => sim.agent.sessions[0].video.pace);
     // The clock of the page runs ahead instead of the test waiting.
     const idle = (minutes) => page.evaluate((m) => { const now = performance.now.bind(performance); performance.now = () => now() + m * 60_000; }, minutes);
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -890,7 +890,7 @@ try {
     await until('asked', () => sim.page.evaluate(() => sim.asked === 1));
     await shot('12-waiting');
     await button('Huỷ').click();
-    await until('host drops the request', () => sim.page.evaluate(() => !sim.agent.current));
+    await until('host drops the request', () => sim.page.evaluate(() => !sim.agent.sessions[0]));
     await button('Điều khiển Host A').click();
     await until('asked again', () => sim.page.evaluate(() => sim.asked === 2));
     const count = await page.evaluate(() => { sockets.at(-1).close(); return sockets.length; });
@@ -966,11 +966,11 @@ try {
     });
   }
 
-  await step('a busy host reports busy', async () => {
-    await sim.page.evaluate(() => { sim.agent.realCurrent = sim.agent.current; sim.agent.current = { id: 'khac', push() {}, end() {} }; });
+  await step('a host with as many devices as it takes says so', async () => {
+    await sim.page.evaluate(() => { sim.agent.sessions = Array.from({ length: 8 }, (_, i) => ({ id: `other-${i}`, peerId: `other-${i}`, push() {}, end() {}, sendInfo: async () => {}, video: { relayWeight: 0, setRelayShare() {} } })); });
     await button('Điều khiển Host A').click();
-    await see('đang được một thiết bị khác điều khiển', { exact: false });
-    await sim.page.evaluate(() => { sim.agent.current = null; });
+    await see('có quá nhiều thiết bị cùng vào', { exact: false });
+    await sim.page.evaluate(() => { sim.agent.sessions = []; });
     await button('Về danh sách').click();
   });
 

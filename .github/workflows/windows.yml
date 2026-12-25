@@ -71,7 +71,7 @@ jobs:
         working-directory: app
         env: { E2E_SHOTS: shots, E2E_ONLY: '${{ inputs.only }}' }
         run: |
-          Copy-Item ../tests/e2e/windows*.mjs e2e/
+          Copy-Item ../tests/e2e/windows*.mjs, ../tests/e2e/viewer.mjs e2e/
           # The runner is an administrator, people are not. Notepad keeps those rights, the apps give them up.
           Start-Process notepad; Start-Sleep 4
           node e2e/windows-as-user.mjs

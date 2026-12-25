@@ -14,7 +14,7 @@ later() {
   { echo "LIBRARY $1.dll"; echo EXPORTS; tr ' ' '\n' <<< "$2"; } > "$T/$1.def"
   "$DLLTOOL" -d "$T/$1.def" -D "$1.dll" --output-delaylib "$T/lib$1-later.a" --temp-prefix "$T/$1"
 }
-later user32 "BeginPaint CharUpperW CloseDesktop CreateWindowExW DefWindowProcW DispatchMessageW DrawIconEx DrawTextW EndPaint GetClientRect GetCursorInfo GetDC GetDpiForSystem GetIconInfo GetMessageW GetMonitorInfoW GetSystemMetrics GetThreadDesktop GetUserObjectInformationW GetWindow IsWindowVisible LoadCursorW MonitorFromRect OpenInputDesktop PostMessageW PostQuitMessage RegisterClassW ReleaseDC SendInput SetProcessDpiAwarenessContext SetThreadDesktop SetWindowPos ShowWindow UpdateWindow"
+later user32 "BeginPaint CharUpperW CloseDesktop CreateWindowExW DefWindowProcW DispatchMessageW DrawIconEx DrawTextW EndPaint GetClientRect GetCursorInfo GetDC GetDpiForSystem GetIconInfo GetMessageW GetMonitorInfoW GetSystemMetrics GetThreadDesktop GetUserObjectInformationW GetWindow InvalidateRect IsWindowVisible LoadCursorW MonitorFromRect OpenInputDesktop PostMessageW PostQuitMessage RegisterClassW ReleaseDC SendInput SetProcessDpiAwarenessContext SetThreadDesktop SetWindowPos ShowWindow UpdateWindow"
 later gdi32 "BitBlt CreateCompatibleDC CreateDIBSection CreateFontW CreateSolidBrush DeleteDC DeleteObject GdiFlush GetDeviceCaps SelectObject SetBkMode SetTextColor"
 later shell32 "SHGetKnownFolderPath ShellExecuteExW"
 later ole32 CoInitializeEx

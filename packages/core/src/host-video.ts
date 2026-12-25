@@ -1,5 +1,4 @@
 import type { DisplayInfo, HostControl, Pace, QualityMode } from '@lremote/protocol';
-import type { HostBridge } from './host.js';
 import { isPrivate, sameSubnet } from './network.js';
 import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
 import { isRelayed } from './route.js';
@@ -11,14 +10,14 @@ import { relayAllowance, videoPlan, type VideoPlan } from './video-plan.js';
 /** While nobody uses the session: enough to see that something happens over there, and for text to become sharp. */
 const SLOW_FPS = 3;
 const SLOW_BITRATE = 1_500_000;
+/** Its part of the relay next to a session in use. */
+const SLOW_WEIGHT = 1 / 8;
 
 /** The picture of one session: what is captured, how it is encoded, and changing both without a gap. */
 export class HostVideo {
   displayId = '';
   /** What the viewer says about the route, null until it has. */
   toldRelayed: boolean | null = null;
-  /** Bytes that may still go through the relay. */
-  relayLeft = Infinity;
   private stream: MediaStream | null = null;
   private feed: Steady | null = null;
   private sender: RTCRtpSender | null = null;
@@ -43,14 +42,35 @@ export class HostVideo {
   private losses = 0;
   private closed = false;
 
-  /** `lost` is called when there is no way to get a picture any more. */
-  constructor(private readonly bridge: HostBridge, private readonly lost: () => void) {}
+  constructor(private readonly on: {
+    capture(displayId: string, fps: number): Promise<MediaStream>;
+    /** There is no way to get a picture any more. */
+    lost(): void;
+    /** Another session that shows the same screen already. */
+    like(): HostVideo | null;
+    /** This session needs more or less of the relay than before. */
+    relayUse(): void;
+  }) {}
+
+  /** What the relay may carry for this session, given what is left and who else uses it; see shareRelay(). */
+  setRelayShare(left: number, share: number): void {
+    const was = this.limit;
+    this.relayLeft = left;
+    this.relayShare = share;
+    if (this.limit !== was) void this.apply();
+  }
+  private relayLeft = Infinity;
+  private relayShare = 1;
+  /** How much of the relay it needs compared with others. */
+  get relayWeight(): number {
+    return this.plan.relayed && !this.closed ? { full: 1, slow: SLOW_WEIGHT, none: 0 }[this.pace] : 0;
+  }
 
   /** Starts capturing. Nothing leaves the machine until send(). */
   async open(d: DisplayInfo): Promise<void> {
     this.displayId = d.id;
     this.hostHz = d.hz;
-    this.stream = await this.bridge.capture(d.id, (this.captureFps = this.plan.fps));
+    this.stream = await this.on.capture(d.id, (this.captureFps = this.plan.fps));
     if (this.closed) stopStream(this.stream);
   }
 
@@ -58,10 +78,14 @@ export class HostVideo {
     const stream = this.stream!;
     const track = stream.getVideoTracks()[0]!;
     this.watch(track);
-    this.feed = steady(track, (height) => this.onPicture(height));
+    this.feed = this.steady(track);
     const tr = pc.addTransceiver(this.feed.track, { direction: 'sendonly', streams: [stream] });
     this.sender = tr.sender;
     preferCodec(tr);
+  }
+
+  private steady(track: MediaStreamTrack): Steady {
+    return steady(track, (height) => this.onPicture(height), () => this.on.like()?.feed ?? null);
   }
 
   /** `before` runs once the new display gives pictures and before the first one is sent. */
@@ -147,7 +171,7 @@ export class HostVideo {
 
   /** Bits a second for everything that is sent. */
   private get limit(): number {
-    return Math.min(this.plan.bitrate, this.plan.relayed ? relayAllowance(this.relayLeft) : Infinity);
+    return this.plan.relayed ? Math.min(this.plan.bitrate, relayAllowance(this.relayLeft)) * this.relayShare : this.plan.bitrate;
   }
 
   /** Sends less while nobody uses the session. The way back is quick: the encoder and the route stay as they are. */
@@ -155,6 +179,7 @@ export class HostVideo {
     if (pace === this.pace) return;
     const [slower, now] = [pace !== 'full', { full: null, slow: SLOW_FPS, none: 0 }[pace]];
     this.pace = pace;
+    this.on.relayUse();
     // The first picture after a pause should find the full bitrate.
     if (slower) this.feed?.pace(now);
     void this.apply();
@@ -170,7 +195,7 @@ export class HostVideo {
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
-    p.encodings[0]!.maxBitrate = this.pace !== 'full' ? SLOW_BITRATE : this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round((this.limit * (1 - this.nudge)) / this.excess);
+    p.encodings[0]!.maxBitrate = Math.round(this.pace !== 'full' ? Math.min(this.limit || SLOW_BITRATE, SLOW_BITRATE) : this.rest.capped ? Math.min(this.limit, RESTING_BITRATE) : (this.limit * (1 - this.nudge)) / this.excess);
     p.encodings[0]!.maxFramerate = q.fps;
     p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * (q.adapts ? this.sharpness.factor : 1);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
@@ -191,7 +216,9 @@ export class HostVideo {
   private async replan(f: { hardware: boolean | null; encodeMs: number | null; encodedHeight: number; lan: boolean; relayed: boolean }): Promise<void> {
     const next = videoPlan(this.quality, { ...f, hostHz: this.hostHz, viewerHz: this.viewerHz }, this.plan);
     if (next.fps === this.plan.fps && next.maxHeight === this.plan.maxHeight && next.bitrate === this.plan.bitrate) return;
+    const moved = next.relayed !== this.plan.relayed;
     this.plan = next;
+    if (moved) this.on.relayUse();
     if (next.fps > this.captureFps) {
       try {
         await this.capture(null, next.fps);
@@ -209,14 +236,14 @@ export class HostVideo {
     return (this.swap = this.swap.catch(() => undefined).then(async () => {
       if (this.closed) return;
       const id = displayId ?? this.displayId;
-      const next = await this.bridge.capture(id, fps);
+      const next = await this.on.capture(id, fps);
       if (this.closed) return stopStream(next);
       let feed: Steady | null = null;
       try {
         const track = next.getVideoTracks()[0]!;
         this.watch(track);
         await before?.();
-        feed = steady(track, (height) => this.onPicture(height));
+        feed = this.steady(track);
         await this.sender!.replaceTrack(feed.track);
       } catch (e) {
         feed?.stop();
@@ -244,9 +271,9 @@ export class HostVideo {
       // Windows may end the capture whenever it switches to a lock screen or a prompt and back, which can be twice in a
       // moment. So try again, but not for ever.
       this.losses = performance.now() - since < 2000 ? this.losses + 1 : 1;
-      if (this.losses > 5) return this.lost();
+      if (this.losses > 5) return this.on.lost();
       setTimeout(() => {
-        if (current()) void this.again().catch(() => this.lost());
+        if (current()) void this.again().catch(() => this.on.lost());
       }, (this.losses - 1) * 300);
     };
   }

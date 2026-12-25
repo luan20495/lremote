@@ -1,4 +1,4 @@
-import { ApiError, deviceCode, HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent, type Platform } from '@lremote/core';
+import { ApiError, deviceCode, HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, type Consent, type DisplayInfo, type HostBridge, type InputEvent, type Platform } from '@lremote/core';
 
 const q = new URLSearchParams(location.search);
 const get = (k: string) => q.get(k) ?? '';
@@ -13,14 +13,15 @@ const COLORS: Record<string, string> = { 'sim-1': '#1d4ed8', 'sim-2': '#15803d' 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const g = canvas.getContext('2d')!;
 let shown = DISPLAYS[0]!;
-let controlled: string | null = null;
+/** Who controls it, by session, and what each of them holds down. */
+const seats = new Map<string, { name: string; keys: Set<string>; buttons: Set<number> }>();
+const controlled = () => [...seats.values()].map((s) => s.name).join(' + ') || null;
+const held = <T>(of: (s: { keys: Set<string>; buttons: Set<number> }) => Set<T>) => [...new Set([...seats.values()].flatMap((s) => [...of(s)]))];
 let text = '';
 let clip = '';
 let cursor = { x: 0.5, y: 0.5 };
 let clicks = 0;
 let scroll = 0;
-const keys = new Set<string>();
-const buttons = new Set<number>();
 
 let film: OffscreenCanvas[] = [];
 function filmPicture(w: number, h: number, t: number): OffscreenCanvas {
@@ -41,7 +42,10 @@ function filmPicture(w: number, h: number, t: number): OffscreenCanvas {
   return c;
 }
 
+/** For tests: a screen on which nothing changes, not even the clock. */
+let frozen = false;
 function draw(): void {
+  if (frozen) return;
   if (canvas.width !== shown.width) [canvas.width, canvas.height] = [shown.width, shown.height];
   const { width: w, height: h } = canvas;
   g.fillStyle = COLORS[shown.id]!;
@@ -51,9 +55,9 @@ function draw(): void {
   g.fillText(`${get('name')} · ${shown.label} · ${w}×${h}`, 40, 60);
   g.font = '22px system-ui';
   const lines = [
-    controlled ? `Controlled by ${controlled}` : 'No session',
+    controlled() ? `Controlled by ${controlled()}` : 'No session',
     `Typed: ${text.slice(-60)}`, `Clicks: ${clicks}   Scroll: ${Math.round(scroll)}`,
-    `Held keys: ${[...keys].join(' ')}   Held buttons: ${[...buttons].join(' ')}`,
+    `Held keys: ${held((s) => s.keys).join(' ')}   Held buttons: ${held((s) => s.buttons).join(' ')}`,
     `Clipboard: ${clip.slice(0, 60)}`, `Clock: ${Math.floor(Date.now() / (get('motion') === 'still' ? 1000 : 1)) % 100_000}`,
   ];
   lines.forEach((l, i) => g.fillText(l, 40, 130 + i * 44));
@@ -99,7 +103,7 @@ function draw(): void {
   }
   g.beginPath();
   g.arc(cursor.x * w, cursor.y * h, 12, 0, 7);
-  g.fillStyle = buttons.size ? '#facc15' : '#ef4444';
+  g.fillStyle = held((s) => s.buttons).length ? '#facc15' : '#ef4444';
   g.fill();
 }
 if (get('motion') !== 'still') setInterval(draw, 1000 / 60);
@@ -107,7 +111,10 @@ else setInterval(() => (draw(), captured?.requestFrame()), 1000);
 let captured: CanvasCaptureMediaStreamTrack | null = null;
 draw();
 
-function apply(e: InputEvent): void {
+function apply(id: string, e: InputEvent): void {
+  const seat = seats.get(id);
+  if (!seat) return;
+  const { keys, buttons } = seat;
   if (e.t === 'm' || e.t === 'b') cursor = { x: e.x, y: e.y };
   if (e.t === 'b') {
     if (e.d) buttons.add(e.b);
@@ -131,37 +138,42 @@ function apply(e: InputEvent): void {
   }
 }
 
+const screens = new SharedCapture(async (_id, fps) => {
+  if (get('motion') !== 'still') return canvas.captureStream(fps);
+  const stream = canvas.captureStream(0);
+  captured = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  draw();
+  captured.requestFrame();
+  return stream;
+});
+
 const bridge: HostBridge = {
   displays: async () => DISPLAYS,
-  async capture(id, fps) {
-    if (get('consent') === 'no-permission') throw new Error('simulated missing permission');
-    shown = DISPLAYS.find((d) => d.id === id)!;
-    draw();
-    if (get('motion') !== 'still') return canvas.captureStream(fps);
-    const stream = canvas.captureStream(0);
-    captured = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
-    draw();
-    captured.requestFrame();
-    return stream;
-  },
   async consent(p): Promise<Consent> {
     log('consent', p);
     const mode = get('consent');
     return mode === 'denied' || mode === 'timeout' ? mode : 'yes';
   },
-  async begin(p) {
-    controlled = p.name;
-    log('begin', p);
-  },
-  async setDisplay(id) {
-    log('display', id);
-  },
-  async end() {
-    controlled = null;
-    apply({ t: 'r', n: 0 });
-    log('end');
-  },
-  input: (events) => events.forEach(apply),
+  seat: ({ id, name }) => ({
+    async capture(displayId, fps) {
+      if (get('consent') === 'no-permission') throw new Error('simulated missing permission');
+      // There is one canvas, so everyone sees the display chosen last.
+      shown = DISPLAYS.find((d) => d.id === displayId)!;
+      draw();
+      return screens.get(displayId, fps);
+    },
+    async begin(displayId) {
+      seats.set(id, { name, keys: new Set(), buttons: new Set() });
+      log('begin', { name, displayId });
+    },
+    async setDisplay(displayId) {
+      log('display', displayId);
+    },
+    async end() {
+      if (seats.delete(id)) log('end', { name });
+    },
+    input: (events) => events.forEach((e) => apply(id, e)),
+  }),
   canInput: async () => true,
   clipboardEnabled: async () => true,
   writeClipboard(t) {
@@ -172,7 +184,7 @@ const bridge: HostBridge = {
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: get('platform') });
-Object.assign(window, { sim: { client, agent, state: () => ({ text, clip, cursor, clicks, scroll, keys: [...keys], buttons: [...buttons], shown: shown.id, controlled }) } });
+Object.assign(window, { sim: { client, agent, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
 
 async function signIn(): Promise<void> {
   try {

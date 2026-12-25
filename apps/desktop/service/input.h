@@ -6,7 +6,7 @@
 #define KEY 87            /* a P-256 public key: 65 bytes in base64url */
 #define SIGNATURE 86      /* 64 bytes in base64url */
 #define DEVICES 40
-#define LINKS 4           /* connections from the app at one time */
+#define LINKS 10          /* connections from the app at one time: one for each of its eight sessions, and two that are on their way out */
 
 /* Exit codes of the two programs, for setup.log. */
 enum { NO_LIST = 31, NO_CIPHERS = 32, NO_PIPE = 33, NO_PARTNER = 34 };

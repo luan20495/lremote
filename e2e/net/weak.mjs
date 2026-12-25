@@ -60,7 +60,7 @@ try {
   };
   procs.push(spawn('ip', ['netns', 'exec', NS[2], process.execPath, '-e', `require('net').createServer((s) => { s.resume(); s.on('error', () => {}); }).listen(9009)`], { stdio: 'ignore' }));
 
-  const sending = `sim.agent.current.pc.getStats().then((r) => {
+  const sending = `sim.agent.sessions[0].pc.getStats().then((r) => {
     const all = [...r.values()], o = all.find((x) => x.type === 'outbound-rtp'), l = window.lastOut ?? o;
     window.lastOut = o;
     const all8 = all.find((x) => x.type === 'transport').bytesSent * 8e-6, wire = all8 - (window.lastWire ?? all8);
@@ -127,7 +127,7 @@ try {
     ['1 Mb/s, 2 % loss', async (n) => { set({ kbit: 1000, loss: 2 }); await sleep(6000); await measure(n, 7000); }],
   ];
   for (const [name, run] of steps) if (only.test(name)) await run(name);
-  if (process.env.BENCH_ROUTES) await sleep(4000), console.log(await host(`sim.agent.current.pc.getStats().then((r) => { const v = sim.agent.current.video, get = (id) => { const c = r.get(id); return c && [c.candidateType, c.address, c.port, c.relayProtocol].join(' '); }; return JSON.stringify([v.plan.bitrate, v.plan.relayed, [...sim.agent.current.relay.seen], ...[...r.values()].filter((x) => x.type === 'candidate-pair').map((p) => [get(p.localCandidateId), get(p.remoteCandidateId), p.state, p.nominated, p.bytesSent].join(', '))], null, 1); })`));
+  if (process.env.BENCH_ROUTES) await sleep(4000), console.log(await host(`sim.agent.sessions[0].pc.getStats().then((r) => { const v = sim.agent.sessions[0].video, get = (id) => { const c = r.get(id); return c && [c.candidateType, c.address, c.port, c.relayProtocol].join(' '); }; return JSON.stringify([v.plan.bitrate, v.plan.relayed, [...sim.agent.sessions[0].relay.seen], ...[...r.values()].filter((x) => x.type === 'candidate-pair').map((p) => [get(p.localCandidateId), get(p.remoteCandidateId), p.state, p.nominated, p.bytesSent].join(', '))], null, 1); })`));
   console.table(rows);
 } finally {
   await lab.close();

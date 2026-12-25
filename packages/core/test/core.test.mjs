@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readWheel } from '../dist/keyboard-mouse.js';
-import { RelayCount } from '../dist/relay-count.js';
+import { RelayBudget, RelayCount } from '../dist/relay-count.js';
 import { RestingScreen } from '../dist/resting-screen.js';
 import { relayAllowance, videoPlan } from '../dist/video-plan.js';
 import { mayReconnect, reasonText } from '../dist/reasons.js';
@@ -39,15 +39,16 @@ test('a plan does not go back and forth around its limit', () => {
 });
 
 test('relayed traffic is counted on every relayed route, both ways, with its headers, and the limit holds without the server', () => {
-  const c = new RelayCount();
+  const all = new RelayBudget();
+  const c = new RelayCount(all);
   const stats = (bytes, packets, type = 'relay') => new Map([
     ['L', { type: 'local-candidate', candidateType: 'host' }], ['R', { type: 'remote-candidate', candidateType: type }],
     ['P', { type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R', bytesSent: bytes, bytesReceived: 100, packetsSent: packets, packetsReceived: 0 }],
   ]);
-  c.left = 0;
+  all.left = 0;
   c.read(stats(5e6, 5000, 'host'), null);
   assert.deepEqual([c.take(true), c.spent], [0, false], 'a direct route costs nothing, even at the limit');
-  c.left = 10_000;
+  all.left = 10_000;
   c.read(stats(1000, 10), null);
   assert.equal(c.take(), 1000 + 100 + 600);
   c.read(stats(2000, 20), null);
@@ -55,7 +56,13 @@ test('relayed traffic is counted on every relayed route, both ways, with its hea
   assert.equal(c.spent, false);
   c.read(stats(9000, 20), null);
   assert.equal(c.spent, true, 'also while the server cannot be reached');
+  const second = new RelayCount(all);
+  assert.equal(second.spent, false, 'a session that uses no relay goes on');
   assert.equal(c.take(true), 8600);
+  all.left = 3000;
+  c.read(stats(10_000, 20), null);
+  second.read(stats(1950, 0), null);
+  assert.deepEqual([c.spent, second.spent], [true, true], 'two sessions share what is left');
 });
 
 test('an address nobody announced counts as relayed until the other machine says it is not', () => {
