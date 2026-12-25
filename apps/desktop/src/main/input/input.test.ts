@@ -3,16 +3,18 @@ import { test } from 'node:test';
 import type { InputEvent } from '@lremote/core';
 import { fromColour, fromMasks, fromPremultiplied } from '../cursor/pixels.js';
 import { COMMAND, CONTROL, SHIFT, Taken } from '../mac-keys.js';
+import { listNames } from '../names.js';
 import { mailHint } from '../../renderer/mail-hint.js';
 import { ClickCounter, naturalFlags, Steps } from './mac.js';
-import { Injector, type Backend } from './types.js';
+import { Crew, Injector, type Backend } from './types.js';
 import { codeInput, mouseInput, textInputs, toAbsolute, WheelUnits } from './win.js';
 
 function fake() {
   const log: unknown[][] = [];
   const rec = (name: string) => (...a: unknown[]) => void log.push([name, ...a]);
   const backend = { move: rec('move'), button: rec('button'), wheel: rec('wheel'), zoom: rec('zoom'), key: rec('key'), text: rec('text'), cursor: () => ({ x: 0, y: 0 }) } as Backend;
-  return { log, inj: new Injector(backend) };
+  const crew = new Crew();
+  return { log, inj: new Injector(backend, undefined, crew), other: new Injector(backend, undefined, crew) };
 }
 
 test('coordinates land inside a secondary display on the left (negative origin)', () => {
@@ -40,6 +42,56 @@ test('ending a session releases exactly what is held', () => {
   inj.apply({ t: 'k', n: 6, c: 'KeyZ', d: false });
   inj.apply({ t: 'b', n: 7, b: 2, d: false, x: 0, y: 0 });
   assert.deepEqual(log, [], 'never releases what was not pressed');
+});
+
+test('two devices: Shift, Control, Alt and Command count only for the one that holds them', () => {
+  const { log, inj, other } = fake();
+  const key = (c: string, d: boolean): InputEvent => ({ t: 'k', n: 1, c, d });
+  const took = () => log.splice(0).map((l) => `${String(l[0])} ${String(l[1])} ${String(l[2])}`);
+  inj.apply(key('ControlLeft', true));
+  other.apply(key('KeyA', true));
+  assert.deepEqual(took(), ['key ControlLeft true', 'key ControlLeft false', 'key KeyA true']);
+  other.apply(key('KeyA', false));
+  other.apply({ t: 'm', n: 1, x: 0, y: 0 });
+  inj.apply(key('KeyC', true));
+  assert.deepEqual(took().slice(2), ['key ControlLeft true', 'key KeyC true'], 'and it is back for its owner');
+  other.apply(key('ShiftLeft', true));
+  inj.apply(key('ControlLeft', false));
+  assert.deepEqual(took(), ['key ControlLeft false', 'key ShiftLeft true', 'key ShiftLeft false'], 'a key put aside is not pressed again just to let go of it');
+  other.leave();
+  assert.deepEqual(took(), [], 'its Shift was up already');
+  inj.leave();
+  assert.deepEqual(took(), ['key KeyC false']);
+});
+
+test('two devices: nobody disturbs a drag, and leaving lets go of no more than its own', () => {
+  const { log, inj, other } = fake();
+  const press = (d: boolean): InputEvent => ({ t: 'b', n: 1, b: 0, d, x: 0, y: 0 });
+  inj.apply(press(true));
+  log.length = 0;
+  other.apply({ t: 'm', n: 1, x: 1, y: 1 });
+  other.apply(press(true));
+  other.apply(press(false));
+  other.apply({ t: 'w', n: 1, dx: 0, dy: 100 });
+  other.leave();
+  assert.deepEqual(log, []);
+  inj.apply(press(false));
+  assert.deepEqual(log, [['button', 0, false, 0, 0]]);
+});
+
+test('two devices: a drag that stands still gives the pointer free', () => {
+  const { log, inj, other } = fake();
+  inj.apply({ t: 'b', n: 1, b: 0, d: true, x: 0, y: 0 });
+  inj.lastUse -= 3001;
+  log.length = 0;
+  other.apply({ t: 'm', n: 1, x: 1, y: 1 });
+  assert.deepEqual(log.map((l) => l[0]), ['button', 'move']);
+  inj.apply({ t: 'b', n: 2, b: 0, d: false, x: 0, y: 0 });
+  assert.equal(log.length, 2, 'not released twice');
+});
+
+test('the sign lists who is there', () => {
+  assert.deepEqual([['A'], ['A', 'B'], ['A', 'B', 'C'], ['A', 'B', 'C', 'D', 'E']].map(listNames), ['A', 'A và B', 'A, B và C', 'A, B và 3 thiết bị khác']);
 });
 
 test('Windows: 64-bit INPUT layout', () => {

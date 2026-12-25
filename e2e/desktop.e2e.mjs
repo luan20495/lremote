@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { generateDeviceKey, GuardTwin, sign } from '../packages/protocol/dist/index.js';
+import { launchViewer } from './viewer.mjs';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
@@ -301,7 +302,7 @@ try {
   await step('the picture shrinks when the network is weak and grows back by itself', async () => {
     const lines = () => remote.evaluate(() => document.querySelector('video').videoHeight);
     const full = await lines();
-    await (await A.win('agent')).evaluate(() => { const v = agent.current.video; v.sharpness.factor = 2; void v.apply(); });
+    await (await A.win('agent')).evaluate(() => { const v = agent.sessions[0].video; v.sharpness.factor = 2; void v.apply(); });
     await until('half the lines', async () => (await lines()) === full / 2);
     await until('all lines again', async () => (await lines()) === full, 20_000);
   });
@@ -312,7 +313,7 @@ try {
     const agent = await A.win('agent');
     /** Pictures the encoder made in a second and a half. */
     const made = async () => {
-      const count = () => agent.evaluate(async () => [...(await agent.current.pc.getStats()).values()].find((x) => x.type === 'outbound-rtp').framesEncoded);
+      const count = () => agent.evaluate(async () => [...(await agent.sessions[0].pc.getStats()).values()].find((x) => x.type === 'outbound-rtp').framesEncoded);
       const n = await count();
       await sleep(1500);
       return (await count()) - n;
@@ -410,6 +411,74 @@ try {
     await until('text', () => readFileSync(typed, 'utf8').length > before, 2000);
     assert.ok(stuck, 'the main process was still stuck');
     await block;
+  });
+
+  let C;
+  /** The picture of C is of the same size as A's display. */
+  const spot = (x, y) => [x / 1279, y / 799];
+  const joinC = async () => {
+    await C.open();
+    const ask = await until('consent window', () => A.app.windows().find((w) => w.url().includes('/consent.html') && !w.isClosed()));
+    await until('button enabled', () => ask.getByRole('button', { name: 'Cho phép' }).isEnabled());
+    await ask.getByRole('button', { name: 'Cho phép' }).click().catch(() => undefined);
+    await until('C controls A too', () => C.connected());
+  };
+  await step('a third device comes in beside B: one sign with both names, and its picture', async () => {
+    C = await launchViewer({ data: join(tmp, 'C'), env: { DISPLAY: DB }, serverUrl: server.url, email: EMAIL, password: PASS, name: 'Điện thoại' });
+    apps.push(C.app);
+    await (await A.win('agent')).evaluate(async (id) => agent.client.approve((await agent.client.devices()).find((d) => d.id === id)), C.id);
+    await joinC();
+    assert.equal(await remote.evaluate(() => session.state), 'connected', 'B is not pushed out');
+    const signs = A.app.windows().filter((w) => w.url().includes('/banner.html') && !w.isClosed());
+    assert.equal(signs.length, 1);
+    await until('both names', async () => (await signs[0].locator('span').textContent()) === 'Laptop ở nhà và Điện thoại đang điều khiển máy này');
+    await until('the sign opens for the newcomer', () => signs[0].getByRole('button', { name: 'Ngắt' }).isVisible());
+    await shot(signs[0], '07e-two-names');
+    const sizes = await (await A.win('agent')).evaluate(() => agent.sessions.map((s) => s.video.stream.getVideoTracks()[0].label));
+    assert.equal(new Set(sizes).size, 1);
+    await until('small again', async () => !(await signs[0].getByRole('button', { name: 'Ngắt' }).isVisible()), 9000);
+  });
+
+  await step('two devices: Shift of one does not reach the letters of the other, a drag is not disturbed, both can click', async () => {
+    const before = readFileSync(typed, 'utf8');
+    await remote.mouse.click(...(await at(300, 560)));
+    await remote.keyboard.down('Shift');
+    await C.tap('KeyQ');
+    await sleep(150);
+    await remote.keyboard.press('KeyW');
+    await sleep(150);
+    await C.keys('+ControlLeft');
+    await sleep(100);
+    await remote.keyboard.press('KeyE');
+    await remote.keyboard.up('Shift');
+    await sleep(100);
+    await C.keys('-ControlLeft');
+    await C.tap('KeyR', 'Enter');
+    const text = await until('text', () => readFileSync(typed, 'utf8').slice(before.length));
+    assert.equal(text, 'qWEr\n');
+    const n = clicks();
+    await C.click(...spot(800, 60));
+    await until('a click of C', () => clicks() === n + 2, 2000);
+    await remote.mouse.move(...(await at(820, 64)));
+    await remote.mouse.down();
+    await until('B presses', () => clicks() === n + 3, 2000);
+    await C.click(...spot(800, 60));
+    await C.move(...spot(100, 100));
+    await sleep(300);
+    assert.equal(clicks(), n + 3, 'C waits while B holds the button');
+    await remote.mouse.up();
+    await until('B lets go', () => clicks() === n + 4, 2000);
+    await C.click(...spot(800, 60));
+    await until('C again', () => clicks() === n + 6, 2000);
+  });
+
+  await step('one of two leaves: its keys go up, the other goes on, and the sign has one name again', async () => {
+    const banner = await A.win('banner');
+    await C.end();
+    await until('one name', async () => (await banner.locator('span').textContent()) === 'Laptop ở nhà đang điều khiển máy này');
+    const n = clicks();
+    await remote.mouse.click(...(await at(800, 60)));
+    await until('B still clicks', () => clicks() === n + 2, 2000);
   });
 
   await step('with the helper for administrator windows, input goes to it encrypted, and only from devices it knows', async () => {
@@ -521,7 +590,8 @@ try {
     assert.ok((await keys()) > 0 && !(await remote.evaluate(() => sent.includes('Enter'))), "the shortcut's Enter does not reach the other machine");
   });
 
-  await step('closing the sign ends the session and leaves no key stuck', async () => {
+  await step('closing the sign ends both sessions and leaves no key stuck', async () => {
+    await joinC();
     await remote.keyboard.down('Shift');
     const banner = await A.win('banner');
     // The first moves after the window has changed size can get lost, so point at it again and again, as a person would.
@@ -533,6 +603,7 @@ try {
     await shot(banner, '07d-sign');
     await banner.getByRole('button', { name: 'Ngắt' }).click().catch(() => undefined);
     await until('B is told', () => remote.getByText('Người ở máy kia đã ngắt phiên.').isVisible());
+    assert.equal(await until('C is told', () => C.ended()), 'host-stopped');
     await remote.keyboard.up('Shift');
     assert.ok(!A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()));
   });

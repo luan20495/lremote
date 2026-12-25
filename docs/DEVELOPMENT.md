@@ -37,6 +37,7 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 | `npm run bench:rest` | What a session through TURN sends in use, at rest and hidden, and how fast it is back. `BENCH_MOTION=still` is a nearly still page | Same |
 | `npm run e2e:routers` | Which pairs of home routers let two machines connect directly, and whether the viewer names the reason when they do not | Same, and iptables |
 | `npm run bench:weak` | How old each picture is on arrival, fps and sharpness while the network turns weak and strong again. `BENCH_ONLY=<pattern>` picks steps, `BENCH_TRACE=1` prints every second, `BENCH_MOTION=video` shows a film instead of text | Same |
+| `npm run bench:viewers` | Processor time and upload of the controlled machine with one to three devices. `E2E_TURN_URLS` and `E2E_TURN_SECRET` send everything through a relay | Linux, Xvfb |
 | `npm run bench:desktop` | fps, latency, pointer and processor use of two real desktop apps. `BENCH_ROOT=<built checkout>` measures another version | Linux with Xvfb and openbox |
 | `npm run selftest -w @lremote/desktop` | Pointer movement on the machine you sit at | A real desktop |
 
@@ -59,9 +60,10 @@ The `Windows service` workflow (`.github/workflows/windows-service.yml`, manual)
 
 1. Raise `version` in `apps/desktop/package.json` and run `npm install` to update the lockfile.
 2. Run every test above on the final code.
-3. Build all three packages and check that each archive opens.
-4. Ship the Windows installer inside a zip, because browsers may rename a bare `.exe`.
-5. Say in the release notes what was tested, on which machine, and what was not.
+3. Commit, and merge into `main` as one squashed commit. Wait for its checks.
+4. Build all three packages from that commit on `main`, never from a branch, and check that each archive opens. Name the commit in the README's Status.
+5. Ship the Windows installer inside a zip, because browsers may rename a bare `.exe`.
+6. Say in the release notes what was tested, on which machine, and what was not.
 
 Installing over an older version keeps the account and the devices. macOS may ask for its permissions again, because the test builds are not signed.
 

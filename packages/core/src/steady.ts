@@ -29,6 +29,8 @@ export interface Steady {
    * as come, and the newest one at once.
    */
   pace(fps: number | null): void;
+  /** A copy of the newest picture, for another session that starts on the same screen. */
+  newest(): Promise<Copy | null>;
   stop(): void;
 }
 /** At a slower pace a picture is repeated this many times, which is enough to make it sharp and to replace lost packets. */
@@ -36,6 +38,7 @@ const SLOW_REPEATS = 15;
 
 interface Copy {
   data: Uint8Array<ArrayBuffer>;
+  timestamp: number;
   init: Omit<VideoFrameBufferInit, 'timestamp'>;
 }
 /** Chromium drops a picture that shares its memory with the one before, so a repeat has to be a real copy: about 0.5 ms for 1920×1080. */
@@ -44,14 +47,20 @@ async function copyOf(frame: VideoFrame, spare: Uint8Array<ArrayBuffer> | null):
   const data = spare?.byteLength === size ? spare : new Uint8Array(size);
   const layout = await frame.copyTo(data);
   const { width, height } = frame.visibleRect!;
-  return { data, init: { format: frame.format!, codedWidth: width, codedHeight: height, layout, colorSpace: frame.colorSpace } };
+  return { data, timestamp: frame.timestamp, init: { format: frame.format!, codedWidth: width, codedHeight: height, layout, colorSpace: frame.colorSpace } };
 }
 
-/** `onPicture` hears about every new picture and its height, not about repeats. */
-export function steady(source: MediaStreamTrack, onPicture: (height: number) => void = () => undefined, fps = STEADY_FPS): Steady {
+/** A capture that others use already gives nothing until the screen changes. After this long, borrow a picture. */
+const BORROW_MS = 150;
+
+/**
+ * `onPicture` hears about every new picture and its height, not about repeats. `like`: one that already runs on the same
+ * screen, asked for its newest picture when `source` gives none.
+ */
+export function steady(source: MediaStreamTrack, onPicture: (height: number) => void = () => undefined, like: () => Steady | null = () => null, fps = STEADY_FPS): Steady {
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = api();
   // Only Chromium has these, and only Chromium captures for us.
-  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, pace: () => undefined, stop: () => undefined };
+  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, pace: () => undefined, newest: () => Promise.resolve(null), stop: () => undefined };
   const reader = new Processor({ track: source, maxBufferSize: 1 }).readable.getReader();
   const out = new Generator({ kind: 'video' });
   const writer = out.writable.getWriter();
@@ -91,6 +100,13 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
     send(new VideoFrame(copy.data, { ...copy.init, timestamp: stamp + Math.round((now - at) * 1000) }), now, 1000 / (slow ?? fps));
   };
   let spare: Uint8Array<ArrayBuffer> | null = null;
+  const borrow = setTimeout(() => void like()?.newest().then((c) => {
+    if (!c || pictures || stopped) return;
+    copy = c;
+    onPicture(c.init.codedHeight);
+    if (slow === null) send(new VideoFrame(c.data, { ...c.init, timestamp: c.timestamp }), performance.now(), FIRST_REPEAT_MS);
+    else if (slow) void again();
+  }).catch((e: unknown) => console.warn('borrow:', e)), BORROW_MS);
   void (async () => {
     for (;;) {
       const { done, value: frame } = await reader.read();
@@ -127,9 +143,20 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
       clearTimeout(repeat);
       if (slow !== 0) void again().catch((e: unknown) => console.warn('pace:', e));
     },
+    async newest() {
+      if (copy) return { ...copy, data: copy.data.slice() };
+      const frame = last?.clone();
+      if (!frame) return null;
+      try {
+        return await copyOf(frame, null);
+      } finally {
+        frame.close();
+      }
+    },
     stop() {
       if (stopped) return;
       stopped = true;
+      clearTimeout(borrow);
       clearTimeout(repeat);
       last?.close();
       last = null;

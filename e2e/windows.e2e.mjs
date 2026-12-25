@@ -11,6 +11,7 @@ import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
+import { launchViewer } from './viewer.mjs';
 
 const root = join(import.meta.dirname, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'lremote-win-'));
@@ -252,7 +253,7 @@ const probe = {
       const d = screen.getPrimaryDisplay().workArea;
       const w = (globalThis.probe = new BrowserWindow({ x: d.x + 20, y: d.y + d.height - 320, width: 420, height: 300 }));
       await w.loadURL('data:text/html,<body style="margin:0;height:100vh;cursor:text">');
-      await w.webContents.executeJavaScript('log = []; for (const t of ["mousedown", "mouseup", "wheel", "mousemove"]) addEventListener(t, (e) => { e.preventDefault(); log.push([t, e.button, e.wheelDeltaY ?? 0, e.ctrlKey]); }, { passive: false }); 0');
+      await w.webContents.executeJavaScript('log = []; for (const t of ["mousedown", "mouseup", "wheel", "mousemove", "keydown"]) addEventListener(t, (e) => { e.preventDefault(); log.push([t, e.button, e.wheelDeltaY ?? 0, e.ctrlKey, e.key]); }, { passive: false }); 0');
       w.focus();
     }), 10_000);
     const [b, d] = await soon('A', A.app.evaluate(({ screen }) => [probe.getContentBounds(), screen.getPrimaryDisplay().bounds]));
@@ -279,12 +280,13 @@ const details = async () => {
     await sleep(500);
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
-  // Twenty times, and with patience: a slow runner may take longer than usual, but nothing may get lost.
+  // With patience: a slow runner may take longer than usual, but nothing may get lost. Not two at the same moment, as no
+  // hand can turn a wheel: on a fast runner Chromium then loses some, also when this process sends them itself.
   await probe.clear();
   const wheel = async () => (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
-  for (let i = 0; i < 20; i++) {
-    await remote.evaluate(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
-    await sleep(100);
+  for (let i = 0; i < 40; i++) {
+    await remote.evaluate(() => session.wheel(0, 100, true));
+    await sleep(40);
   }
   await until('forty steps', async () => (await wheel()) === -4800, 5000).catch(() => undefined);
   const steps = await wheel();
@@ -502,18 +504,18 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
 
   /** Both sides, for the log of a failure. */
   const state = async () => {
-    const host = await soon('A', (await A.win('agent')).evaluate(async () => { const c = agent.current; const t = c?.video.stream?.getVideoTracks()[0]; return JSON.stringify(c && { ended: c.ended, secure: c.secure, guarded: c.guarded, key: !!c.guardKey, size: t?.getSettings().height, track: t?.readyState, pictures: c.video.feed?.pictures, locked: await window.host.locked() }); })).catch((e) => e.message);
+    const host = await soon('A', (await A.win('agent')).evaluate(async () => { const c = agent.sessions[0]; const t = c?.video.stream?.getVideoTracks()[0]; return JSON.stringify(c && { ended: c.ended, secure: c.secure, guarded: c.guarded, key: !!c.guardKey, size: t?.getSettings().height, track: t?.readyState, pictures: c.video.feed?.pictures, locked: await window.host.locked() }); })).catch((e) => e.message);
     const viewer = await soon('B', remote.evaluate(() => JSON.stringify([session.state, session.reachesAdministrator, session.info]))).catch((e) => e.message);
     return `ordinary: ${ordinary()}; A: ${host}; B: ${viewer}; setup.log: ${existsSync(`${folder}\\setup.log`) ? readFileSync(`${folder}\\setup.log`, 'utf8').slice(-600) : 'none'}`;
   };
   const password = `Lr-${crypto.randomUUID()}`;
   /** Lifts the lock picture, types, and presses Enter. */
-  const unlock = async (between = async () => {}) => {
-    const enter = (code) => remote.evaluate((c) => { session.key(c, true); session.key(c, false); }, code);
+  const unlock = async (between = async () => {}, who = remote) => {
+    const enter = (code) => who.evaluate((c) => { session.key(c, true); session.key(c, false); }, code);
     await enter('Space');
     await sleep(2500);
     await between('before');
-    await remote.evaluate((p) => session.text(p), password);
+    await who.evaluate((p) => session.text(p), password);
     await sleep(700);
     await between('typed');
     await enter('Enter');
@@ -541,10 +543,11 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    // It comes back only once the program that asks has ended, which is after the prompt.
-    let said = '';
-    const made = asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
-    made.then((r) => { said = `${r.code} ${r.out}`; }, (e) => { said = e.message; });
+    // Started through a program of its own, without the pipes of this one: a console that finds pipes opens no window.
+    const launcher = 'C:\\Users\\Public\\lremote-uac-start.ps1';
+    writeFileSync(launcher, `$ErrorActionPreference = 'Stop'\n$s = ConvertTo-SecureString '${password}' -AsPlainText -Force\nStart-Process conhost.exe -Credential (New-Object PSCredential('lremote-test', $s)) -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'\n`);
+    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${launcher}'`);
+    const said = `${made.code} ${made.out}`;
     const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
@@ -560,7 +563,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8').replaceAll('\0', '')), 10_000);
     await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
     await arrives();
-    await made.catch(() => undefined);
+    rmSync(launcher, { force: true });
     await setting('ConsentPromptBehaviorAdmin', 0);
   });
 
@@ -573,6 +576,55 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await until('connected', async () => await remote.evaluate(() => session.state === 'connected'), 20_000).catch(async (e) => { throw new Error(`${e.message}: ${await remote.evaluate(() => document.body.innerText.replace(/\n+/g, ' | '))}`); });
     await until('B sees the sign again', signShown, 15_000).catch(async (e) => { await picture('late'); throw new Error(`${e.message} ${await state()}`); });
     await unlock();
+  });
+
+  let C;
+  await step('two devices through the helper: Shift of one does not reach the letters of the other, and a drag is not disturbed', async () => {
+    C = await launchViewer({ data: join(tmp, 'C'), serverUrl: server.url, email: 'test@example.test', password: 'a rather long password 2026', name: 'Phone' });
+    apps.push(C.app);
+    await (await A.win('agent')).evaluate(async (id) => agent.client.approve((await agent.client.devices()).find((d) => d.id === id)), C.id);
+    await C.open();
+    await until('C controls A too', () => C.connected(), 30_000);
+    assert.equal((await asAdministrator(service, 'input-on', pc, b, await C.key())).code, 0);
+    await sleep(4000);
+    await until('the helper accepts both', async () => (await reaches()) && (await C.page.evaluate(() => session.reachesAdministrator)), 20_000);
+    await probe.open();
+    await click(...probe.at);
+    await sleep(300);
+    await probe.clear();
+    await remote.evaluate(() => session.key('ShiftLeft', true));
+    await sleep(200);
+    await C.tap('KeyQ');
+    await sleep(200);
+    await remote.evaluate(() => { session.key('KeyW', true); session.key('KeyW', false); session.key('ShiftLeft', false); });
+    await sleep(200);
+    await C.tap('KeyE');
+    await until('three letters', async () => (await probe.log('keydown')).filter((e) => e[4].length === 1).length === 3, 4000).catch(() => undefined);
+    assert.equal((await probe.log('keydown')).filter((e) => e[4].length === 1).map((e) => e[4]).join(''), 'qWe');
+    const downs = async () => (await probe.log('mousedown')).length;
+    await button(true, ...probe.at);
+    await until('B presses', async () => (await downs()) === 1, 3000);
+    await C.click(probe.at[0] + 0.05, probe.at[1]);
+    await sleep(400);
+    assert.equal(await downs(), 1, 'C waits while B holds the button');
+    await button(false, ...probe.at);
+    await sleep(200);
+    await C.click(probe.at[0] + 0.05, probe.at[1]);
+    await until('C clicks', async () => (await downs()) === 2, 3000);
+    await probe.close();
+  });
+
+  await step('secure desktop: two devices see it at once, and either of them can unlock', async () => {
+    assert.ok(user32.func('int __stdcall LockWorkStation()')());
+    const sign = async () => { const [r, g, b] = await C.pixel(0.25, 0.006); return r > 140 && g < 80 && b < 80; };
+    await until('both see the sign', async () => (await signShown()) && (await sign()), 15_000).catch(async (e) => { await picture('two-lock'); throw new Error(`${e.message} ${await state()}`); });
+    await picture('two-names');
+    await unlock(undefined, C.page);
+    await until('C sees the ordinary desktop', async () => !(await sign()), 8000);
+    assert.deepEqual([await remote.evaluate(() => session.state), await C.page.evaluate(() => session.state)], ['connected', 'connected']);
+    await C.end();
+    await sleep(500);
+    await arrives();
   });
 
   await step('turned off: everything is removed, and B goes on the ordinary way', async () => {
@@ -601,7 +653,7 @@ await step('picture rate and encoder', async () => {
     await sleep(3000);
     const seen = await remote.evaluate(() => new Promise((ok) => { const all = []; const off = session.on('stats', (s) => { all.push(s); if (all.length === 5) { off(); ok(all); } }); }));
     const avg = (k) => Math.round((seen.reduce((n, s) => n + (s[k] ?? 0), 0) / seen.length) * 10) / 10;
-    const sent = await (await A.win('agent')).evaluate(async () => { const c = agent.current; const f = async () => { const o = [...(await c.pc.getStats()).values()]; const v = o.find((x) => x.type === 'outbound-rtp'); const m = o.find((x) => x.type === 'media-source'); return [c.video.feed.pictures, c.video.feed.sent, m.frames ?? 0, v.framesEncoded, v.framesSent, v.hugeFramesSent, performance.now()]; }; const a = await f(); await new Promise((r) => setTimeout(r, 3000)); const b = await f(); const s = (b[6] - a[6]) / 1000; globalThis.steadyRate = (b[2] - a[2]) / s; return `a second: ${['captured', 'handed on', 'source', 'encoded', 'sent'].map((n, i) => `${n} ${((b[i] - a[i]) / s).toFixed(1)}`).join(', ')}; ${JSON.stringify(c.video.stream.getVideoTracks()[0].getSettings())}`; });
+    const sent = await (await A.win('agent')).evaluate(async () => { const c = agent.sessions[0]; const f = async () => { const o = [...(await c.pc.getStats()).values()]; const v = o.find((x) => x.type === 'outbound-rtp'); const m = o.find((x) => x.type === 'media-source'); return [c.video.feed.pictures, c.video.feed.sent, m.frames ?? 0, v.framesEncoded, v.framesSent, v.hugeFramesSent, performance.now()]; }; const a = await f(); await new Promise((r) => setTimeout(r, 3000)); const b = await f(); const s = (b[6] - a[6]) / 1000; globalThis.steadyRate = (b[2] - a[2]) / s; return `a second: ${['captured', 'handed on', 'source', 'encoded', 'sent'].map((n, i) => `${n} ${((b[i] - a[i]) / s).toFixed(1)}`).join(', ')}; ${JSON.stringify(c.video.stream.getVideoTracks()[0].getSettings())}`; });
     out.push(`${name}: ${sent}; ${avg('fps')} fps, ${avg('kbps')} kb/s, ${avg('kbPerPicture')} KB a picture, encode ${avg('encodeMs')} ms, receive ${avg('receiveMs')} ms, ${seen.at(-1).encoder} (hardware: ${seen.at(-1).hardware})`);
     const rate = await (await A.win('agent')).evaluate(() => steadyRate);
     assert.ok(rate > 25, `${name}: only ${rate.toFixed(1)} pictures a second reach the encoder`);
@@ -610,7 +662,7 @@ await step('picture rate and encoder', async () => {
   // As on a weak network: half the size, and back by itself.
   const lines = () => remote.evaluate(() => document.querySelector('video').videoHeight);
   const full = await lines();
-  await (await A.win('agent')).evaluate(() => { const v = agent.current.video; v.sharpness.factor = 2; void v.apply(); });
+  await (await A.win('agent')).evaluate(() => { const v = agent.sessions[0].video; v.sharpness.factor = 2; void v.apply(); });
   await until('half the lines', async () => (await lines()) === full / 2);
   await until('all lines again', async () => (await lines()) === full, 30_000);
   return `\n     ${out.join('\n     ')}`;

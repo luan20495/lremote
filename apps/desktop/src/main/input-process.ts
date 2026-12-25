@@ -7,58 +7,71 @@
 import type { Grant, InputEvent } from '@lremote/core';
 import type { MessagePortMain } from 'electron';
 import { GuardPipe, type FromGuard } from './guard-pipe.js';
-import { createBackend, Injector, type Rect } from './input/index.js';
+import { createBackend, Crew, Injector, type Rect } from './input/index.js';
 
-export type ToInput = { do: 'begin'; rect: Rect | null; viewer: string } | { do: 'rect'; rect: Rect } | { do: 'end' };
-/** What the window that receives the network traffic sends here, on its own port. */
+/** `seat`: one controlling device; several may be here at the same time. */
+export type ToInput = { seat: string } & ({ do: 'begin'; rect: Rect | null; viewer: string } | { do: 'rect'; rect: Rect } | { do: 'end' });
+/** What the window that receives the network traffic sends here, on a port for each device. */
 export type ToPort = InputEvent | { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true };
 /** What it hears back there. */
 export type FromPort = Exclude<FromGuard, { stop: true }>;
-export type FromInput = { trusted: boolean } | { refused: boolean } | { stop: true };
+export type FromInput = { trusted: boolean } | { seat: string; refused: boolean } | { stop: true };
 
 const parent = (process as unknown as { parentPort: Electron.ParentPort }).parentPort;
 const say = (m: FromInput) => parent.postMessage(m);
 const backend = createBackend();
-const injector = new Injector(backend, (refused) => say({ refused }));
-let port: MessagePortMain | null = null;
-let guard: GuardPipe | null = null;
+const crew = new Crew();
 
-function end(): void {
-  const p = port;
-  port = null;
-  p?.close();
-  guard?.close();
-  guard = null;
-  injector.releaseAll();
+/** The hands of one device. */
+class Seat {
+  private readonly injector: Injector;
+  private readonly guard: GuardPipe;
+  private open = true;
+
+  constructor(private readonly id: string, private readonly port: MessagePortMain, rect: Rect | null, viewer: string) {
+    this.injector = new Injector(backend, (refused) => say({ seat: id, refused }), crew);
+    port.on('message', ({ data }) => this.hear(data as ToPort));
+    // The window that receives the network traffic is gone: let go of everything.
+    port.on('close', () => this.end());
+    port.start();
+    this.guard = new GuardPipe(rect, viewer, (g) => {
+      if ('stop' in g) return say(g);
+      port.postMessage(g satisfies FromPort);
+      // With the helper, no window is out of reach.
+      if ('on' in g && g.on) say({ seat: id, refused: false });
+    });
+    if (rect) this.injector.setRect(rect);
+  }
+
+  private hear(x: ToPort): void {
+    if (!this.open) return;
+    if ('event' in x) this.guard.pass(x.event);
+    else if ('grant' in x) this.guard.grant(x.deviceKey, x.grant);
+    else if ('want' in x) this.guard.want();
+    else this.injector.apply(x);
+  }
+  /** Another display. A key held on the old one must not stay down. */
+  setRect(rect: Rect): void {
+    this.injector.releaseAll();
+    this.injector.setRect(rect);
+    this.guard.setRect(rect);
+  }
+  end(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.port.close();
+    this.guard.close();
+    this.injector.leave();
+    if (seats.get(this.id) === this) seats.delete(this.id);
+  }
 }
+const seats = new Map<string, Seat>();
 
 parent.on('message', ({ data, ports }) => {
   const m = data as ToInput;
-  if (m.do === 'end') return end();
-  if (m.do === 'begin') {
-    end();
-    const p = (port = ports[0]!);
-    p.on('message', ({ data }) => {
-      if (port !== p) return;
-      const x = data as ToPort;
-      if ('event' in x) guard?.pass(x.event);
-      else if ('grant' in x) guard?.grant(x.deviceKey, x.grant);
-      else if ('want' in x) guard?.want();
-      else injector.apply(x);
-    });
-    // The window that receives the network traffic is gone: let go of everything.
-    p.on('close', () => port === p && end());
-    p.start();
-    guard = new GuardPipe(m.rect, m.viewer, (g) => {
-      if ('stop' in g) return say(g);
-      p.postMessage(g satisfies FromPort);
-      // With the helper, no window is out of reach.
-      if ('on' in g && g.on) say({ refused: false });
-    });
-  }
-  if (m.rect) {
-    injector.setRect(m.rect);
-    if (m.do === 'rect') guard?.setRect(m.rect);
-  }
+  const seat = seats.get(m.seat);
+  if (m.do === 'rect') return seat?.setRect(m.rect);
+  seat?.end();
+  if (m.do === 'begin') seats.set(m.seat, new Seat(m.seat, ports[0]!, m.rect, m.viewer));
 });
 say({ trusted: backend.trusted?.() ?? true });

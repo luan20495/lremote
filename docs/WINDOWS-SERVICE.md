@@ -64,7 +64,7 @@ The app on the PC only carries the messages and has no key to read them. `packag
 
 **Where a click lands.** The app says which display is being viewed. The hands take the nearest whole display and nothing else, so a program that takes over the app cannot bend every click towards one button.
 
-**The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the name of the controlling device; pressing the sign makes them stop at once, whatever the app does, and ends the session. Without the sign on that very desktop they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper.
+**The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the names of all controlling devices; pressing the sign makes them stop at once, whatever the app does, and ends the session. Without the sign on that very desktop they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper.
 
 - **The list is fixed.** `devices.txt` holds the keys of the devices that were approved when an administrator turned this on. A device approved later has to be added in Settings, with the Windows prompt again. The PC's own key does not count, because a program running on the PC could use it.
 - **Other programs of this person** cannot stop these programs, write to their memory, read it or replace the file.
@@ -76,7 +76,7 @@ What gets worse, and what stays:
 
 - A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. At the lock screen it still needs the Windows password. Revoke it, then press **Cập nhật** ("update") on the PC.
 - Pictures of the lock screen and of prompts pass through the app, so a program that takes over the app during a session can see them. Windows shows passwords there as dots.
-- A program of the same person can keep the gatekeeper's four connections busy. Input then goes the ordinary way, as if this were off.
+- A program of the same person can keep the gatekeeper's ten connections busy. Input then goes the ordinary way, as if this were off.
 - The controlling device believes the app about the picture and about which key is the gatekeeper's. A malicious program that already runs as this person and takes over the app could show a false picture, hold events back, or pretend to be the gatekeeper and collect what is typed, a Windows password included. It cannot make up events, but it could lead the controlling person to click on something else. Closing this needs the gatekeeper's key stored on the controlling device; not built.
 - The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
 

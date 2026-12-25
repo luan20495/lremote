@@ -18,7 +18,8 @@ struct link {
   /* Events travel on two channels, and moves may arrive late. Each number counts once. */
   UINT32 last, last_ordered;
   LONG x, y, width, height;
-  BYTE keys[512], buttons[5];
+  BYTE keys[512], buttons[5]; /* a key: 0 up, 1 down, or ASIDE */
+  ULONGLONG used;             /* when the last event came */
   int rest_x, rest_y, rest_zoom;
 };
 static struct link links[LINKS];
@@ -129,13 +130,65 @@ static int place(WORD scan) {
 }
 static WORD scan_at(int place) { return place == 511 ? 0xE11D : place < 256 ? (WORD)place : (WORD)(place - 256 + 0xE000); }
 
+#define ASIDE 2
+static void let_go_buttons(struct link *l) {
+  INPUT i;
+  int k;
+  for (k = 0; k < 5; k++) if (l->buttons[k]) { put_button(&i, k, FALSE); press(1, &i); }
+  memset(l->buttons, 0, sizeof l->buttons);
+}
 static void let_go(struct link *l) {
   INPUT i;
   int k;
-  for (k = 0; k < 512; k++) if (l->keys[k]) { put_key(&i, scan_at(k), FALSE); press(1, &i); }
-  for (k = 0; k < 5; k++) if (l->buttons[k]) { put_button(&i, k, FALSE); press(1, &i); }
+  for (k = 0; k < 512; k++) if (l->keys[k] == 1) { put_key(&i, scan_at(k), FALSE); press(1, &i); }
   memset(l->keys, 0, sizeof l->keys);
-  memset(l->buttons, 0, sizeof l->buttons);
+  let_go_buttons(l);
+}
+
+/* ---- Several devices, one pointer and one keyboard ---- */
+
+/*
+ * The same rules as in the app, see Crew in src/main/input/types.ts: nobody disturbs a drag of someone else, and Shift,
+ * Ctrl, Alt and the Windows key count only for the device that holds them.
+ */
+static struct link *turn;
+#define DRAG_MS 3000
+
+static BOOL dragging(const struct link *l) {
+  int k;
+  for (k = 0; k < 5; k++) if (l->buttons[k]) return TRUE;
+  return FALSE;
+}
+/* Takes the held modifiers of a device off the keyboard, or puts them back. */
+static void modifiers(struct link *l, BYTE from, BYTE to) {
+  static const int all[] = { 0x2A, 0x36, 0x1D, 0x38, 256 + 0x1D, 256 + 0x38, 256 + 0x5B, 256 + 0x5C };
+  INPUT i;
+  int k;
+  for (k = 0; k < 8; k++) if (l->keys[all[k]] == from) {
+    l->keys[all[k]] = to;
+    put_key(&i, scan_at(all[k]), to == 1);
+    press(1, &i);
+  }
+}
+/* Whether this device may do this now. */
+static BOOL take(struct link *l, const BYTE *e, DWORD size) {
+  int k;
+  if (e[0] == 'r') return TRUE;
+  if (e[0] != 'k' && e[0] != 'x') {
+    for (k = 0; k < LINKS; k++) if (&links[k] != l && dragging(&links[k])) {
+      if (GetTickCount64() - links[k].used < DRAG_MS) return FALSE;
+      let_go_buttons(&links[k]);
+    }
+  }
+  l->used = GetTickCount64();
+  if (e[0] != 'm' && turn != l) {
+    if (turn) modifiers(turn, 1, ASIDE);
+    turn = l;
+    /* About to go up anyway, so do not press it again. */
+    if (e[0] == 'k' && size == 4 && !e[3] && (k = place(u16(e + 1))) >= 0 && l->keys[k] == ASIDE) l->keys[k] = 0;
+    modifiers(l, ASIDE, 1);
+  }
+  return TRUE;
 }
 
 static void type_text(const BYTE *text, DWORD count) {
@@ -157,11 +210,12 @@ static void type_text(const BYTE *text, DWORD count) {
 
 static void apply(struct link *l, UINT32 n, const BYTE *e, DWORD size) {
   INPUT i[3];
-  int at, turn;
+  int at, by;
   if (!size) return;
   if (e[0] == 'm') {
     if (size != 5 || n <= l->last) return;
     l->last = n;
+    if (!take(l, e, size)) return;
     put_move(l, &i[0], u16(e + 1), u16(e + 3));
     press(1, i);
     return;
@@ -169,6 +223,7 @@ static void apply(struct link *l, UINT32 n, const BYTE *e, DWORD size) {
   if (n <= l->last_ordered) return;
   l->last_ordered = n;
   l->last = max(l->last, n);
+  if (!take(l, e, size)) return;
   switch (e[0]) {
     case 'b':
       if (size != 7 || e[1] > 4 || e[2] > 1 || l->buttons[e[1]] == e[2]) return;
@@ -180,15 +235,15 @@ static void apply(struct link *l, UINT32 n, const BYTE *e, DWORD size) {
     case 'w':
       if (size != 10) return;
       at = 0;
-      if ((turn = -units(&l->rest_y, (INT32)u32(e + 5), e[9]))) put_mouse(&i[at++], 0, 0, (DWORD)turn, MOUSEEVENTF_WHEEL);
-      if ((turn = units(&l->rest_x, (INT32)u32(e + 1), e[9]))) put_mouse(&i[at++], 0, 0, (DWORD)turn, MOUSEEVENTF_HWHEEL);
+      if ((by = -units(&l->rest_y, (INT32)u32(e + 5), e[9]))) put_mouse(&i[at++], 0, 0, (DWORD)by, MOUSEEVENTF_WHEEL);
+      if ((by = units(&l->rest_x, (INT32)u32(e + 1), e[9]))) put_mouse(&i[at++], 0, 0, (DWORD)by, MOUSEEVENTF_HWHEEL);
       press(at, i);
       return;
     case 'z':
       /* Windows itself turns a pinch on a touchpad into the wheel with Ctrl for programs without touch support. */
-      if (size != 5 || !(turn = -units(&l->rest_zoom, (INT32)u32(e + 1) * 10, FALSE))) return;
+      if (size != 5 || !(by = -units(&l->rest_zoom, (INT32)u32(e + 1) * 10, FALSE))) return;
       put_key(&i[0], 0x1D, TRUE);
-      put_mouse(&i[1], 0, 0, (DWORD)turn, MOUSEEVENTF_WHEEL);
+      put_mouse(&i[1], 0, 0, (DWORD)by, MOUSEEVENTF_WHEEL);
       put_key(&i[2], 0x1D, FALSE);
       if (l->keys[0x1D] || l->keys[256 + 0x1D]) press(1, &i[1]); else press(3, i);
       return;
@@ -212,7 +267,8 @@ static void apply(struct link *l, UINT32 n, const BYTE *e, DWORD size) {
 static HWND sign;
 static WCHAR sign_place[64];
 static HANDLE sign_thread;
-static WCHAR sign_text[160];
+/* Written by the thread that watches, inside `using`. */
+static WCHAR sign_text[400];
 
 static LRESULT CALLBACK on_sign(HWND w, UINT m, WPARAM p, LPARAM l) {
   if (m == WM_LBUTTONUP) {
@@ -234,7 +290,9 @@ static LRESULT CALLBACK on_sign(HWND w, UINT m, WPARAM p, LPARAM l) {
     GetClientRect(w, &r);
     SetTextColor(dc, RGB(255, 255, 255));
     SetBkMode(dc, TRANSPARENT);
+    EnterCriticalSection(&using);
     DrawTextW(dc, sign_text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    LeaveCriticalSection(&using);
     SelectObject(dc, was);
     DeleteObject(f);
     EndPaint(w, &ps);
@@ -255,7 +313,7 @@ static DWORD WINAPI show_sign(void *desktop) {
   c.hbrBackground = red;
   RegisterClassW(&c);
   dpi = (int)GetDpiForSystem();
-  width = min(MulDiv(620, dpi, 96), GetSystemMetrics(SM_CXSCREEN)); height = MulDiv(34, dpi, 96);
+  width = min(MulDiv(760, dpi, 96), GetSystemMetrics(SM_CXSCREEN)); height = MulDiv(34, dpi, 96);
   w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, c.lpszClassName, L"LRemote", WS_POPUP,
                       (GetSystemMetrics(SM_CXSCREEN) - width) / 2, 0, width, height, NULL, NULL, c.hInstance, NULL);
   if (!w) return 1;
@@ -280,6 +338,24 @@ static BOOL signed_there(void) {
   if (!w || !IsWindowVisible(w)) return FALSE;
   if (GetWindow(w, GW_HWNDPREV)) SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
   return TRUE;
+}
+
+/* Everyone who controls this machine, as listNames() in src/main/names.ts words it. TRUE if that changed. */
+static BOOL word_sign(void) {
+  const WCHAR *names[LINKS];
+  WCHAR text[400];
+  int k, n = 0;
+  BOOL changed;
+  EnterCriticalSection(&using);
+  for (k = 0; k < LINKS; k++) if (links[k].open) names[n++] = links[k].viewer[0] ? links[k].viewer : L"LRemote";
+  if (n < 2) swprintf(text, 400, L"%ls", n ? names[0] : L"LRemote");
+  else if (n == 2) swprintf(text, 400, L"%ls và %ls", names[0], names[1]);
+  else if (n == 3) swprintf(text, 400, L"%ls, %ls và %ls", names[0], names[1], names[2]);
+  else swprintf(text, 400, L"%ls, %ls và %d thiết bị khác", names[0], names[1], n - 2);
+  wcscat(text, L" đang điều khiển máy này. Bấm vào đây để ngắt.");
+  if ((changed = lstrcmpW(text, sign_text) != 0)) lstrcpyW(sign_text, text);
+  LeaveCriticalSection(&using);
+  return changed;
 }
 
 /* One picture of the area, with the pointer in it, which the screen leaves out. */
@@ -354,10 +430,10 @@ static DWORD WINAPI watch(void *unused) {
   (void)unused;
   for (;; Sleep(40)) {
     WCHAR name[64] = L"";
-    struct link *some = NULL;
+    BOOL some = FALSE;
     HDESK d;
     BOOL secure;
-    for (k = 0; k < LINKS; k++) if (links[k].open) some = &links[k];
+    for (k = 0; k < LINKS; k++) if (links[k].open) some = TRUE;
     d = some ? in_use(name) : NULL;
     secure = d && is_secure(name);
     /* From one secure desktop to the next as well, such as a screen saver with a password: each needs a sign of its own. */
@@ -379,9 +455,9 @@ static DWORD WINAPI watch(void *unused) {
       SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     }
     if (d) CloseDesktop(d);
+    if (there && word_sign() && sign) InvalidateRect(sign, NULL, TRUE);
     if (there && !signed_there()) {
       hide_sign();
-      swprintf(sign_text, 160, L"%ls đang điều khiển máy này. Bấm vào đây để ngắt.", some->viewer[0] ? some->viewer : L"LRemote");
       sign_thread = CreateThread(NULL, 0, show_sign, there, 0, NULL);
       for (k = 0; k < 50 && !signed_there(); k++) Sleep(20);
     }
@@ -413,11 +489,13 @@ static void look_at(struct link *l, const BYTE *b) {
 static void heard(BYTE kind, struct link *l, const BYTE *b, DWORD size) {
   DWORD k;
   if (kind == OPEN) {
+    if (turn == l) turn = NULL;
     memset(l, 0, sizeof *l);
     for (k = 0; k < size / 2 && k < 80; k++) l->viewer[k] = u16(b + k * 2) < 32 ? L' ' : u16(b + k * 2);
     l->fresh = l->untold = l->open = TRUE;
   } else if (kind == GONE) {
     let_go(l);
+    if (turn == l) turn = NULL;
     l->open = FALSE;
   } else if (kind == AREA && size == 16) look_at(l, b);
   else if (kind == WANT) l->want = TRUE;

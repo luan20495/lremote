@@ -61,7 +61,7 @@ async function main() {
       link(1, 2, { delay: 15, block: 1 });
       await until('moved to TURN', () => view(`s.state === 'connected' && log.at(-1)?.network === 'relay'`), 45_000);
       const card = () => ['rx', 'tx'].reduce((n, d) => n + Number(sh('ip', ['netns', 'exec', NS[0], 'cat', `/sys/class/net/sim0/statistics/${d}_bytes`])), 0);
-      const counted = () => host('sim.agent.current.pc.getStats().then((r) => sim.agent.current.sendStats(r)).then(() => [...sim.agent.current.relay.seen.values()].reduce((a, b) => a + b, 0))');
+      const counted = () => host('sim.agent.sessions[0].pc.getStats().then((r) => sim.agent.sessions[0].sendStats(r)).then(() => [...sim.agent.sessions[0].relay.seen.values()].reduce((a, b) => a + b, 0))');
       const [c0, n0] = [await counted(), card()];
       await sleep(8000);
       const [c1, n1] = [await counted(), card()];
@@ -76,7 +76,7 @@ async function main() {
         const seen = '.then((r) => [...r.values()].filter((x) => /candidate/.test(x.type)).map((x) => x.type === "candidate-pair" ? [r.get(x.localCandidateId)?.address, r.get(x.remoteCandidateId)?.address, x.state].join(" ") : [x.type, x.candidateType, x.address, x.url].join(" ")).join("\\n"))';
         console.log('ping:', String(spawnSync('ip', ['netns', 'exec', NS[0], 'ping', '-6', '-c', '2', '-W', '1', '2001:db8:9:2::2']).stdout));
         console.log('viewer:', await view(`s.pc.getStats()${seen}`));
-        console.log('host:', await host(`sim.agent.current.pc.getStats()${seen}`));
+        console.log('host:', await host(`sim.agent.sessions[0].pc.getStats()${seen}`));
         throw e;
       });
       console.log(`IPv6: ${await view(`s.pc.getStats().then((r) => { const t = [...r.values()].find((x) => x.type === 'transport'); const p = r.get(t.selectedCandidatePairId); return r.get(p.localCandidateId).address + ' to ' + r.get(p.remoteCandidateId).address; })`)}, found by itself after ${Math.round(await view(`performance.now() - ${t6}`))} ms`);

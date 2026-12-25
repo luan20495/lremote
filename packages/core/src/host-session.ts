@@ -2,7 +2,7 @@ import {
   deviceCode, MAX_CLIPBOARD, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
   type DeviceView, type HostControl, type ServerMessage, type SignalPayload,
 } from '@lremote/protocol';
-import type { GuardNews, HostAgent, HostCursor } from './host.js';
+import type { GuardNews, HostAgent, HostCursor, HostSeat } from './host.js';
 import { HostVideo, startFast } from './host-video.js';
 import { RelayCount } from './relay-count.js';
 import { hasRelay } from './route.js';
@@ -14,13 +14,16 @@ export class HostSession {
   private control: RTCDataChannel | null = null;
   private signer!: SignalSigner;
   private verifier!: SignalVerifier;
-  private readonly relay = new RelayCount();
-  private readonly video: HostVideo;
+  private readonly relay: RelayCount;
+  /** @internal */
+  readonly video: HostVideo;
+  private seat: HostSeat | null = null;
   private readonly inbox: ServerMessage[] = [];
   private chain: Promise<void> = Promise.resolve();
   private ready = false;
   private ended = false;
-  private began = false;
+  /** Controls this machine now; its name is on the sign. */
+  active = false;
   private lastN = 0;
   private sentShapes = new Set<string>();
   private pendingIce: RTCIceCandidateInit[] = [];
@@ -33,9 +36,18 @@ export class HostSession {
   private restartTimer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly agent: HostAgent, readonly id: string, readonly peerId: string) {
-    this.video = new HostVideo(agent.bridge, () => this.end('no-permission'));
+    this.relay = new RelayCount(agent.relay);
+    this.video = new HostVideo({
+      capture: (display, fps) => this.seat!.capture(display, fps),
+      lost: () => this.end('no-permission'),
+      like: () => agent.sessions.find((s) => s !== this && s.active && s.video.displayId === this.video.displayId && s.secure === this.secure)?.video ?? null,
+      relayUse: () => agent.shareRelay(),
+    });
   }
 
+  get peerName(): string {
+    return this.peer.name;
+  }
   /** It was connected, and now nothing gets through. */
   get lost(): boolean {
     return !!this.statsTimer && this.pc?.connectionState !== 'connected';
@@ -110,18 +122,20 @@ export class HostSession {
     const displays = await bridge.displays();
     const first = displays.find((d) => d.primary) ?? displays[0];
     if (!first) return this.end('no-permission');
+    const seat = (this.seat = bridge.seat({ id: this.id, name: this.peer.name }));
     await this.video.open(first);
     if (this.ended) return;
     // The sign appears BEFORE any frame leaves the machine.
-    this.began = true;
-    bridge.guard?.listen((m) => this.onGuard(m));
-    await bridge.begin({ name: this.peer.name, displayId: first.id });
-    if (this.ended) return void bridge.end();
-    this.agent.emit('active', { name: this.peer.name, deviceId: this.peer.id });
+    this.active = true;
+    seat.guard?.listen((m) => this.onGuard(m));
+    await seat.begin(first.id);
+    if (this.ended) return void seat.end();
+    this.agent.changed();
 
     const { iceServers, relayLeft } = await client.ice();
     if (this.ended) return;
-    if (relayLeft !== undefined) this.relay.left = relayLeft;
+    if (relayLeft !== undefined) this.agent.relay.left = relayLeft;
+    this.agent.shareRelay();
     if (!hasRelay(iceServers)) this.video.toldRelayed = false;
     const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.agent.opts.rtc }));
     pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
@@ -158,8 +172,8 @@ export class HostSession {
       // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
       this.restartTimer ??= setInterval(() => {
-        // A key that was held when the route died must not stay down for the person at this machine. This lets go of all.
-        void this.agent.bridge.setDisplay(this.video.displayId);
+        // A key that was held when the route died must not stay down for the others. This lets go of all.
+        void this.seat?.setDisplay(this.video.displayId);
         void this.restart();
       }, 5000);
       void this.restart();
@@ -209,7 +223,7 @@ export class HostSession {
       // Only the helper can read these, and it checks everything itself.
       if (this.guarded && !this.ended && raw.byteLength < 4096) {
         this.video.setPace('full');
-        this.agent.bridge.guard!.pass(raw);
+        this.seat!.guard!.pass(raw);
       }
       return;
     }
@@ -219,7 +233,7 @@ export class HostSession {
     this.lastN = Math.max(this.lastN, e.n);
     // Letting go of everything is what a window does when it is left.
     if (e.t !== 'r') this.video.setPace('full');
-    this.agent.bridge.input([e]);
+    this.seat?.input([e]);
   }
 
   private async onControl(raw: unknown): Promise<void> {
@@ -232,21 +246,22 @@ export class HostSession {
       if (!(await bridge.clipboardEnabled())) return;
       this.lastClip = m.text;
       bridge.writeClipboard(m.text);
+      this.agent.pushClipboard(m.text, this);
     } else if (m.t === 'display') {
       const d = (await bridge.displays()).find((x) => x.id === m.id);
       if (!d || d.id === this.video.displayId) return;
-      await this.video.show(d, () => bridge.setDisplay(d.id));
+      await this.video.show(d, () => this.seat!.setDisplay(d.id));
       if (this.ended) return;
       await this.sendInfo();
     } else if (m.t === 'guard') {
-      if (this.guardKey) bridge.guard?.grant(this.peer.publicKey, { key: m.key, sig: m.sig });
+      if (this.guardKey) this.seat?.guard?.grant(this.peer.publicKey, { key: m.key, sig: m.sig });
     } else if (m.t === 'view') {
       this.video.setViewerHz(m.hz);
       this.video.toldRelayed = m.relay ?? this.video.toldRelayed;
       if (m.pace) this.video.setPace(m.pace);
       if (m.cursor !== undefined) {
         this.sentShapes.clear();
-        bridge.watchCursor?.(m.cursor ? (c) => this.sendCursor(c) : null);
+        this.seat?.watchCursor?.(m.cursor ? (c) => this.sendCursor(c) : null);
       }
     }
   }
@@ -267,7 +282,7 @@ export class HostSession {
     const { bridge, client, opts } = this.agent;
     const info: HostControl = {
       t: 'info', name: client.me?.device.name ?? '', platform: opts.platform, displays: await bridge.displays(),
-      active: this.video.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: !this.secure && ((await bridge.locked?.()) ?? false), refused: (await bridge.refused?.()) ?? false,
+      active: this.video.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: !this.secure && ((await bridge.locked?.()) ?? false), refused: (await this.seat?.refused?.()) ?? false,
     };
     this.control.send(JSON.stringify(info));
   }
@@ -283,7 +298,6 @@ export class HostSession {
 
   private async sendStats(all: StatsReport): Promise<void> {
     this.relay.read(all, this.video.toldRelayed);
-    this.video.relayLeft = this.relay.left;
     this.reportRelay(false);
     if (this.relay.spent) return this.end('relay-limit');
     if (this.control?.readyState !== 'open') return;
@@ -297,9 +311,6 @@ export class HostSession {
     this.control.send(JSON.stringify({ t: 'clip', text } satisfies HostControl));
   }
 
-  setRelayLeft(bytes: number): void {
-    this.relay.left = bytes;
-  }
   /** About every 10 seconds, only while the server can hear it. The count waits here otherwise, and the limit still holds. */
   private reportRelay(now: boolean): void {
     const { client } = this.agent;
@@ -324,8 +335,8 @@ export class HostSession {
     clearInterval(this.beat);
     this.video.close();
     this.pc?.close();
-    this.agent.bridge.guard?.listen(null);
-    if (this.began) void this.agent.bridge.end();
+    this.seat?.guard?.listen(null);
+    if (this.active) void this.seat?.end();
     this.agent.closed(this);
   }
 }

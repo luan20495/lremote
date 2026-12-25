@@ -3,7 +3,7 @@ import { APP_NAME } from '@lremote/protocol';
 const REASONS: Record<string, string> = {
   denied: 'Máy kia đã từ chối.',
   timeout: 'Không ai bấm đồng ý trên máy kia.',
-  busy: 'Máy kia đang được một thiết bị khác điều khiển.',
+  busy: 'Máy kia đang có quá nhiều thiết bị cùng vào. Thoát bớt một thiết bị rồi thử lại.',
   replaced: 'Thiết bị khác đã vào máy này.',
   untrusted: 'Máy kia chưa tin thiết bị này. Hãy xác nhận trên chính máy đó.',
   'no-permission': `Máy kia chưa cấp quyền ghi màn hình cho ${APP_NAME}.`,

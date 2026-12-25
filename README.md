@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-25, desktop version 0.1.15. The packages were built from commit `f01dd77` for 0.1.13, `7b64c59` for 0.1.14 and `f159173` for 0.1.15. The last two are on the branch `fix/relay-delay`, which `main` has contained since 2026-12-25 as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.16. Its packages are built from `main`. Earlier ones came from `f01dd77` (0.1.13), and from `7b64c59` (0.1.14) and `f159173` (0.1.15) on the branch `fix/relay-delay`, which `main` contains as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -27,7 +27,8 @@ As of 2026-12-25, desktop version 0.1.15. The packages were built from commit `f
 | Administrator windows, administrator prompts and the lock screen of a Windows PC | Nothing yet | On GitHub's Windows Server 2025 with the real service: clicking and typing with an administrator window in front, unlocking by typing the password, answering a prompt, and refusing every other program. Not yet: Windows 10 and 11, PCs with several displays |
 | Mac app | Opens on a Mac, signs in, controls a PC (0.1.9). Being controlled: not yet | Packaging. The system shortcuts of 0.1.10 have never run on a Mac |
 | Desktop to desktop control | Mac to Windows 11 through TURN with 0.1.9: works with hardware encoding, but 1 to 2 fps and about 400 ms on a still screen, and no input while an administrator's window was in front. 0.1.10 addresses both; not yet confirmed there | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
-| Web app | Controls a PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) has run on an emulated iPhone and iPad only |
+| Web app | Controls a PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) and new interface (0.1.16) have run on an emulated iPhone and iPad only |
+| Several devices controlling one machine (0.1.16) | Nothing yet | Three apps on Linux and on GitHub's Windows Server 2025: typing, dragging, leaving, the sign, administrator windows and unlocking with two devices connected |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
@@ -105,6 +106,8 @@ Packaging, release steps, all test options and what has never been run are in [d
 
 **Code** (the core team's proposal, not yet confirmed by the owner)**.** Strict TypeScript, ES modules, 2 spaces, single quotes; [eslint.config.mjs](eslint.config.mjs) enforces most of it. Give a reason beside every rule you switch off. Keep a file to one job and split it before it passes about 400 lines. What two apps need goes into `packages/core`, never copied. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
 
+**Releases.** Finish and test, commit, merge into `main`, and only then build the installers, from that commit on `main`. The steps are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#releasing-a-test-build).
+
 **Tests before merging.** Run `npm test` and the end-to-end test of whatever you touched. A bug fix comes with a test that failed before it. State measured numbers with the machine they came from, and never describe an untested part as working.
 
 **Protocol.** Changes stay backward compatible: add optional fields, and ignore unknown ones. Raise `PROTOCOL_VERSION` only when old and new apps can no longer talk. Log every change in section 9 of `docs/PROTOCOL.md`.
@@ -143,6 +146,8 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-25 | A session stays smooth on a weak network: sharpness gives way first and comes back by itself, and no change may cost money ([measurements](docs/DESIGN.md#measurements), 0.1.14) |
 | 2026-12-25 | A session rests when nobody uses it: after 5 or 10 minutes, or never ("Vĩnh viễn"), as each person chooses on each device. Resting means a few pictures a second, and none while the window is hidden. "Never" holds for a hidden window too. The first input brings everything back (0.1.15) |
 | 2026-12-25 | The code is cleaned up and everything up to 0.1.13 is on `main`: shared touch code, shorter files, a linter |
+| 2026-12-25 | Several devices control one machine at the same time, freely, without pushing each other out ([rules](docs/DESIGN.md#several-devices-at-once), 0.1.16) |
+| 2026-12-25 | Order of a release: finish and test, commit, merge into `main`, and only then build the installers, from that commit on `main` |
 | 2026-12-25 | The repository is public. Nothing about anyone's machines, addresses, networks or accounts goes into code, documents, test data, commits or workflow logs; examples use `example.com` and the addresses reserved for documentation. It has no licence, so nobody may reuse the code; adding one is the product owner's decision |
 | 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
