@@ -1,5 +1,7 @@
 import { KEYS, toVideoPoint, type ViewerSession } from '@lremote/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Keyboard, useRedraw } from '../keyboard/keyboard.js';
+import { Presses } from '../keyboard/presses.js';
 import { Gestures, type Button, type Mode } from './gestures.js';
 import { charToKey, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, systemFirst, type Mod, type SingleKey } from './keys.js';
 import { PAD, TypeBuffer } from './typing.js';
@@ -52,7 +54,10 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
   on: boolean; session: ViewerSession; mode: Mode; mac: boolean; size: { w: number; h: number };
   stage: RefObject<HTMLDivElement | null>; surface: RefObject<HTMLDivElement | null>; video: RefObject<HTMLVideoElement | null>; arrow: RefObject<HTMLDivElement | null>;
 }): { api: TouchApi; typing: boolean; keyboard: ReactNode } {
-  const [typing, setTyping] = useState(false);
+  /** Our own keyboard, or the phone's with a hidden text field, for dictation, emoji and accents typed on the phone. */
+  const [board, setBoard] = useState<'own' | 'phone' | null>(null);
+  const typing = board !== null;
+  const redraw = useRedraw();
   const [mods, setMods] = useState<ReadonlySet<Mod>>(new Set());
   const field = useRef<HTMLTextAreaElement>(null);
   const [view] = useState(() => new View());
@@ -60,8 +65,8 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
   const [cursor] = useState(() => ({ x: 0.5, y: 0.5 }));
   const [down] = useState(() => new Set<string>());
   // The functions below run from DOM events, so they read current values through live instead of the render snapshot.
-  const live = useRef({ mode, mods, typing, mac });
-  live.current = { mode, mods, typing, mac };
+  const live = useRef({ mode, mods, typing, mac, board });
+  live.current = { mode, mods, typing, mac, board };
 
   const paint = useCallback(() => {
     const v = video.current;
@@ -83,6 +88,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
     fn();
     session.swapModifiers = swap;
   }, [session]);
+  const [presses] = useState(() => new Presses((code, down) => raw(() => session.key(code, down)), redraw));
   const held = () => modOrder(live.current.mac).filter((m) => live.current.mods.has(m)).map((m) => MOD_CODE[m]);
   const dropMods = useCallback(() => {
     if (live.current.mods.size) setMods((live.current.mods = new Set()));
@@ -116,7 +122,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
         paint();
       },
       press(b: Button) {
-        modsDown = held();
+        modsDown = [...held(), ...presses.forClick()];
         raw(() => {
           for (const c of modsDown) session.key(c, true);
           session.button(b, true, cursor.x, cursor.y);
@@ -132,6 +138,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
         // A tap presses and releases at once, so keep the colour long enough to be seen.
         glow = setTimeout(() => arrow.current?.classList.remove('down'), 120);
         dropMods();
+        presses.dropOnce();
       },
       scroll(dx, dy) {
         // Content follows the finger: swiping up scrolls down. The smaller the picture, the further it scrolls.
@@ -148,7 +155,7 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
       },
       held: () => void navigator.vibrate?.(15),
     });
-  }, [session, view, cursor, paint, raw, dropMods, arrow]);
+  }, [session, view, cursor, paint, raw, dropMods, arrow, presses]);
 
   useEffect(() => {
     if (!on) return;
@@ -267,12 +274,29 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
     }
   };
 
+  const show = (next: 'own' | 'phone' | null) => {
+    const was = live.current.board;
+    if (was === next) return;
+    if (!was) wasFit.current = view.zoom < 1.01;
+    live.current.board = next;
+    live.current.typing = next !== null;
+    setBoard(next);
+    if (next) return;
+    // If the picture fitted the stage before the keyboard opened, fit it again after the keyboard closes.
+    if (wasFit.current) view.reset();
+    paint();
+  };
+  const openPhoneKeyboard = () => {
+    refill();
+    // iOS opens the keyboard only when focus() runs inside the user's tap.
+    field.current?.focus({ preventScroll: true });
+  };
+
+  // The other machine lets go of every key when the connection breaks, so nothing here may still look held.
+  useEffect(() => session.on('state', ({ state }) => state !== 'connected' && presses.reset()), [session, presses]);
+
   const api = useMemo<TouchApi>(() => ({
-    openKeyboard() {
-      refill();
-      // iOS opens the keyboard only when focus() runs inside the user's tap.
-      field.current?.focus({ preventScroll: true });
-    },
+    openKeyboard: () => show('own'),
     fit() {
       view.reset();
       paint();
@@ -292,23 +316,22 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
         onInput={(e) => onInput((e.nativeEvent as InputEvent).isComposing)}
         onCompositionEnd={() => setTimeout(() => field.current && buffer.shouldReset(field.current.value) && refill())}
         onKeyDown={onKeyDown} onKeyUp={onKeyUp}
-        onFocus={() => {
-          wasFit.current = view.zoom < 1.01;
-          setTyping((live.current.typing = true));
-        }}
+        onFocus={() => show('phone')}
         onBlur={() => {
-          setTyping((live.current.typing = false));
           down.clear();
           dropMods();
           session.releaseAll();
-          // If the picture fitted the stage before the keyboard opened, fit it again after the keyboard closes.
-          if (wasFit.current) view.reset();
-          paint();
+          if (live.current.board === 'phone') show(null);
         }} />
-      {typing && (
+      {board === 'own' && <Keyboard mac={mac} presses={presses} onPhone={openPhoneKeyboard} onHide={() => show(null)} />}
+      {board === 'phone' && (
         // Block mousedown so that touching the key row does not blur the input.
         <div className="keys" role="toolbar" aria-label="Phím bổ trợ" onMouseDown={(e) => e.preventDefault()}>
           <button className="hide" onClick={() => field.current?.blur()}>Cất</button>
+          <button className="hide" aria-label="Dùng bàn phím máy tính" onClick={() => {
+            show('own');
+            field.current?.blur();
+          }}>Phím {mac ? 'Mac' : 'PC'}</button>
           {/* One row that scrolls sideways: the on-screen keyboard already takes half the height. */}
           <div className="row">
             {modOrder(mac).map((m) => (

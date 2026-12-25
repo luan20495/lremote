@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-24, desktop version 0.1.12. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.13. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -27,7 +27,7 @@ As of 2026-12-24, desktop version 0.1.12. The project is an unsigned internal te
 | Administrator windows, administrator prompts and the lock screen of a Windows PC | Nothing yet | On GitHub's Windows Server 2025 with the real service: clicking and typing with an administrator window in front, unlocking by typing the password, answering a prompt, and refusing every other program. Not yet: Windows 10 and 11, PCs with several displays |
 | Mac app | Opens on a Mac mini, signs in, controls a PC (0.1.9). Being controlled: not yet | Packaging. The system shortcuts of 0.1.10 have never run on a Mac |
 | Desktop to desktop control | Mac to Windows 11 through TURN with 0.1.9: works with hardware encoding, but 1 to 2 fps and about 400 ms on a still screen, and no input while an administrator's window was in front. 0.1.10 addresses both; not yet confirmed there | Full sessions between two Linux builds: picture, mouse, keys, clipboard, full screen, reconnecting, revoking |
-| Web app | Sign-in and viewing on an iPhone | Full sessions in Chromium and Electron |
+| Web app | Controls the owner's PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) has run on an emulated iPhone and iPad only |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
@@ -138,6 +138,7 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Cloudflare must never cost money: relayed traffic stops at 900 GB in 31 days, and direct routes go on |
 | 2026-12-24 | The right password always gets a new device as far as the waiting list, from the internet too. One approval, with the codes compared, lasts for good |
 | 2026-12-24 | Remote control works on every window, administrator ones included, through the Windows service. Then administrator prompts and the lock screen. All behind one switch that someone at the PC turns on (0.1.12) |
+| 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
 ## Running the server
 
