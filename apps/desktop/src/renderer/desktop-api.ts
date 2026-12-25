@@ -1,7 +1,7 @@
 import type { FileCalls } from './files.js';
 
 export interface Status {
-  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; clipboard: boolean; files: boolean; keepAwake: boolean; onboarded: boolean };
+  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; askWho: boolean; answers: string[]; clipboard: boolean; files: boolean; keepAwake: boolean; onboarded: boolean };
   permissions: { needed: boolean; screen: boolean; input: boolean };
   controlledBy: string | null;
   agent: { signedIn: boolean; link: string };
@@ -16,6 +16,8 @@ export interface LocalServer {
   tunnel: number | null;
   code: string;
   addresses: string[];
+  /** Cloudflare's code before the web page, as the running server has it. */
+  access?: { on: false } | { on: true; team: string; wrong?: 'ACCESS_TEAM' | 'ACCESS_AUD' };
   /** The version Windows runs as a service, if it does. */
   service?: string;
 }
@@ -30,6 +32,8 @@ export interface DesktopApi {
   setUnattended(id: string, publicKey: string | null): Promise<Status>;
   startServer(): Promise<LocalServer>;
   serverConfig(): Promise<string>;
+  /** The settings file as it is now. `access`: it names a Cloudflare application. `unread`: lines that do not count. */
+  serverSettings(): Promise<{ access: boolean; unread: { line: number; why: 'hash' | 'unknown' }[] }>;
   /** Windows only. Asks the person, then Windows asks for administrator rights. */
   service(what: 'on' | 'off' | 'update' | 'config'): Promise<void>;
   /**
@@ -52,6 +56,10 @@ export interface DesktopApi {
   watching(on: boolean): Promise<void>;
   /** This machine just woke up. */
   onResume(fn: () => void): void;
+  /** Touch ID, the Mac's password or Windows Hello. */
+  who(name: string): Promise<'yes' | 'no' | 'unavailable'>;
+  /** After an ApiError 'access_needed': Cloudflare's code by email, in a window of its own. null: closed. */
+  pass(serverUrl: string): Promise<string | null>;
   /** Shortcuts that macOS would keep for itself, in full screen. Returns a function that stops listening. */
   onKey(fn: (code: string, down: boolean) => void): () => void;
   connect(id: string, name: string): Promise<void>;

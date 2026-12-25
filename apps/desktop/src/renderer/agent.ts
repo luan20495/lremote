@@ -15,6 +15,7 @@ interface Bridge {
   end(id: string): Promise<void>;
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
+  asksWho(publicKey: string, knows: boolean): Promise<boolean>;
   locked(): Promise<boolean>;
   refused(id: string): Promise<boolean>;
   input(id: string, e: InputEvent[]): void;
@@ -155,6 +156,7 @@ const bridge: HostBridge = {
   canInput: () => native.canInput(),
   locked: () => native.locked(),
   clipboardEnabled: () => native.clipboardEnabled(),
+  asksWho: (publicKey, knows) => native.asksWho(publicKey, knows),
   writeClipboard: (t) => native.writeClipboard(t),
   files: {
     enabled: () => native.filesEnabled(),

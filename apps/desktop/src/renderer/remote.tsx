@@ -1,9 +1,10 @@
-import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, MAX_LONG_TEXT, mayReconnect, reasonText, REST_CHOICES, restMs, restText, savedRest, saveRest, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type Reach, type ViewerState } from '@lremote/core';
+import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, MAX_LONG_TEXT, mayReconnect, reasonText, REST_CHOICES, restMs, restText, savedRest, saveRest, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type Reach, type ViewerState, type WhoAnswer } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
 import { FilesPanel, useFiles } from './files-panel.js';
 import { saveFile } from './files.js';
+import { WhoIsThere } from './who.js';
 
 const deviceId = new URLSearchParams(location.search).get('device')!;
 /** The switch in Settings counts for this machine both ways: when it is controlled and when it controls. */
@@ -58,15 +59,17 @@ function Remote() {
   }, []);
   const [filesOpen, setFilesOpen] = useState(false);
 
+  const [who, setWho] = useState<{ name: string; answer: (a: WhoAnswer | null) => void } | null>(null);
   const connect = useCallback(async () => {
     setInfo(null);
+    setWho(null);
     setState({ state: 'waiting' });
     try {
       if (!client.identity) await client.restore();
       client.connect();
       const host = (await client.devices()).find((d) => d.id === deviceId);
       if (!host) return setState({ state: 'ended', reason: 'host_offline' });
-      const s = new ViewerSession(client, host, { viewerIsMac: isMac, drawCursor: true, takeFile: (name, size) => saveFile(desktop.files, name, size) });
+      const s = new ViewerSession(client, host, { viewerIsMac: isMac, drawCursor: true, takeFile: (name, size) => saveFile(desktop.files, name, size), whoIsThere: () => new Promise((answer) => setWho({ name: host.name, answer: (a) => { setWho(null); answer(a); } })) });
       s.on('state', setState);
       s.on('info', setInfo);
       s.on('stats', setStats);
@@ -272,7 +275,7 @@ function Remote() {
         {files.over && <div className="drop">Thả ra để gửi sang {info?.name ?? 'máy kia'}</div>}
         {live && word && <div className="word" role="status">{word}</div>}
         {state.state !== 'connected' && <div className="over"><div>
-          {state.state === 'waiting' && <Waiting />}
+          {state.state === 'waiting' && (who ? <WhoIsThere name={who.name} answer={who.answer} prove={(password) => client.confirmSession(session!.id, password)} /> : <Waiting />)}
           {state.state === 'connecting' && <p>Đang kết nối…</p>}
           {state.state === 'unstable' && <p>Mạng chập chờn, đang nối lại…</p>}
           {state.state === 'ended' && <><p>{state.reason === 'viewer-ended' ? 'Đã kết thúc.' : reasonText(state.cause ?? state.reason)}</p>{retrying && <p>Đang tự nối lại…</p>}<button className="primary" onClick={() => { setTries(0); void connect(); }}>{retrying ? 'Nối lại ngay' : 'Kết nối lại'}</button></>}

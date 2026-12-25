@@ -210,6 +210,7 @@ const bridge: HostBridge = {
     input: (events) => events.forEach((e) => apply(id, e)),
   }),
   canInput: async () => true,
+  asksWho: async (key, knows) => { if (knows) answers.add(key); return asksWho && (knows || answers.has(key)); },
   clipboardEnabled: async () => true,
   writeClipboard(t) {
     clip = t;
@@ -233,6 +234,8 @@ const bridge: HostBridge = {
     pick: async () => [{ name: 'từ máy kia.bin', size: 300_000, read: async (at, length) => testBytes(300_000).slice(at, at + length) }],
   },
 };
+let asksWho = false;
+const answers = new Set<string>();
 /** For tests of files. */
 let takesFiles = true;
 const received: { name: string; size: number; sum: number }[] = [];
@@ -241,7 +244,7 @@ const sumOf = (b: Uint8Array) => b.reduce((n, x) => (n * 31 + x) >>> 0, 0);
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: get('platform') });
-Object.assign(window, { sim: { client, password: get('password'), agent, received, testBytes, sumOf, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
+Object.assign(window, { sim: { client, password: get('password'), agent, received, testBytes, sumOf, askWho: (on: boolean) => { asksWho = on; answers.clear(); }, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
 
 async function signIn(): Promise<void> {
   try {

@@ -1,6 +1,6 @@
 import {
-  MAX_CLIPBOARD, parseObject, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier,
-  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type Pace, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
+  MAX_CLIPBOARD, parseObject, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier, whoChallenge,
+  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type Pace, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl, type WhoAnswer,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
@@ -52,6 +52,34 @@ export interface CursorShape {
 
 /** How long to go on asking for a machine that is off the link. */
 const COMING_BACK_MS = 15_000;
+
+/**
+ * The machines whose last session the person here ended. Without a network the other machine does not hear of that and would
+ * let this device return without a question, so the next request says so. Kept where a page that is loaded again finds it.
+ */
+const left = {
+  key: 'lremote-left',
+  all(): string[] {
+    try {
+      const v: unknown = JSON.parse(localStorage.getItem(this.key) ?? '[]');
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return this.kept;
+    }
+  },
+  kept: [] as string[],
+  put(ids: string[]): void {
+    this.kept = ids.slice(-100);
+    try {
+      localStorage.setItem(this.key, JSON.stringify(this.kept));
+    } catch {
+      // No such storage here: then for as long as this runs.
+    }
+  },
+  has(id: string): boolean { return this.all().includes(id); },
+  add(id: string): void { if (!this.has(id)) this.put([...this.all(), id]); },
+  delete(id: string): void { if (this.has(id)) this.put(this.all().filter((x) => x !== id)); },
+};
 
 /** One control session, seen from the controlling side. */
 export class ViewerSession extends Emitter<Events> {
@@ -106,7 +134,7 @@ export class ViewerSession extends Emitter<Events> {
   constructor(
     private readonly client: LRemoteClient,
     readonly host: DeviceView,
-    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean; /** Where a file goes that the person chose over there. Without it this app only sends. */ takeFile?(name: string, size: number): Promise<FileSink> },
+    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean; /** Where a file goes that the person chose over there. Without it this app only sends. */ takeFile?(name: string, size: number): Promise<FileSink>; /** The other machine asks who is there, see who.ts in the protocol package. For a password call `client.confirmSession()` first. `challenge` is what a passkey signs. null: the person does not want to. */ whoIsThere?(session: ViewerSession, challenge: string): Promise<WhoAnswer | null> },
   ) {
     super();
   }
@@ -135,7 +163,7 @@ export class ViewerSession extends Emitter<Events> {
   private startedAt = 0;
   private async ask(): Promise<void> {
     this.client.send({ t: 'session.open', sessionId: this.id, hostId: this.host.id });
-    await this.signal({ kind: 'request', name: this.client.me?.device.name ?? '' });
+    await this.signal({ kind: 'request', name: this.client.me?.device.name ?? '', ...(this.opts.whoIsThere ? { who: true as const } : {}), ...(left.has(this.host.id) ? { fresh: true as const } : {}) });
   }
 
   private async signal(p: SignalPayload): Promise<void> {
@@ -158,11 +186,23 @@ export class ViewerSession extends Emitter<Events> {
     if (m.t !== 'signal') return;
     const p = await this.verifier.open(m.body, m.sig);
     if (p.kind === 'offer') await this.onOffer(p.sdp, p.n);
+    else if (p.kind === 'who') void this.answerWho(p.nonce).catch((e: unknown) => {
+      console.warn('who is there:', e);
+      this.end('who-refused');
+    });
     else if (p.kind === 'ice' && p.candidate) {
       this.reach.theirs.add((p.candidate as RTCIceCandidateInit).candidate);
       if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
+  }
+
+  private async answerWho(nonce: string): Promise<void> {
+    const answer = await this.opts.whoIsThere?.(this, await whoChallenge(nonce, this.id, this.hostKey));
+    if (this.state === 'ended') return;
+    if (!answer) return this.end('viewer-ended');
+    // The server tells the other machine about a password.
+    if (answer.by !== 'password') await this.signal({ kind: 'me', nonce, answer });
   }
 
   /** Asks the other machine to find a new route. Picture and keys keep using the old route until then. */
@@ -208,6 +248,7 @@ export class ViewerSession extends Emitter<Events> {
       clearInterval(this.rerouteTimer);
       this.failTimer = this.rerouteTimer = undefined;
       this.worked = true;
+      left.delete(this.host.id);
       this.set('connected');
       this.statsTimer ??= setInterval(() => void this.stats(), 1000);
     } else if ((s === 'disconnected' || s === 'failed') && this.state !== 'ended') {
@@ -437,15 +478,20 @@ export class ViewerSession extends Emitter<Events> {
     this.emit('stats', out);
   }
 
+  /** By the person, unless a reason is given. Also after the session broke off, when they do not want it back. */
   end(reason = 'viewer-ended'): void {
+    if (reason === 'viewer-ended' && !this.replaced) left.add(this.host.id);
     if (this.state === 'ended') return;
     this.releaseAll();
     this.client.send({ t: 'session.end', sessionId: this.id, reason });
     this.finish(reason);
   }
 
+  /** This device has another session there, so closing this one says nothing about that. */
+  private replaced = false;
   private finish(reason: string): void {
     if (this.state === 'ended') return;
+    this.replaced = reason === 'replaced';
     // Say which side of the link broke: the way to the server, the way to the other machine, or a way that never existed.
     let cause: string | undefined;
     if (this.worked && (reason === 'disconnected' || reason === 'link-failed')) cause = this.client.link === 'online' ? 'lost' : 'offline';

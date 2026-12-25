@@ -1,9 +1,12 @@
 /** Data types shared by the server and the apps. */
+import type { Passkey } from './who.js';
 
 export type Platform = 'mac' | 'windows' | 'linux' | 'ios' | 'android' | 'web';
 export type DeviceStatus = 'pending' | 'approved' | 'revoked';
 
 export interface DeviceView {
+  /** For confirming who is there, see who.ts. */
+  passkey?: Passkey | null;
   id: string;
   name: string;
   platform: Platform;
@@ -86,6 +89,8 @@ export type ServerMessage =
   | { t: 'session.incoming'; sessionId: string; from: string }
   | { t: 'signal'; sessionId: string; from: string; body: string; sig: string }
   | { t: 'session.ended'; sessionId: string; reason: string }
+  /** To the host: the viewer of this session has just proved the account's password. */
+  | { t: 'session.confirmed'; sessionId: string }
   /** The other side came back to a session the server had given up on. A device still in it answers with session.resume. */
   | { t: 'session.back'; sessionId: string }
   /** Answers `relay`: bytes that may still go through TURN before the server's limit. */

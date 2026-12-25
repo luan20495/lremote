@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { RelayUsage } from '@lremote/protocol';
-import { CONFIG } from './auth.js';
-import type { Config } from './config.js';
+import { CONFIG, type Config } from './config.js';
 import { Db } from './db.js';
 
 /** Longer than any month, so the limit holds whatever day a bill starts on. */

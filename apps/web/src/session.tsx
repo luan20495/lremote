@@ -11,6 +11,7 @@ import { FilesPanel, takeFile, useFiles } from './session/files.js';
 import { useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
 import { HOME_TEXT, KeysPanel, Stats, TextPanel } from './session/panels.js';
 import { HINTS, LINK_MS, RETRY, WAIT_MS, why } from './session/reasons.js';
+import { WhoIsThere, type Question } from './session/who.js';
 import { useTouch } from './touch/layer.js';
 import { Arrow, FloatingButtons, Guide } from './touch/parts.js';
 import { guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen } from './touch/prefs.js';
@@ -41,7 +42,8 @@ export function SessionScreen({ client, host, onClose }: { client: LRemoteClient
 }
 
 function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
-  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac, takeFile }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
+  const [who, setWho] = useState<Question | null>(null);
+  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac, takeFile, whoIsThere: (s, challenge) => new Promise((answer) => setWho({ session: s, challenge, answer: (a) => { setWho(null); answer(a); } })) }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
   const [state, setState] = useState<ViewerState>('waiting');
   const [ended, setEnded] = useState('');
   const [info, setInfo] = useState<HostInfo | null>(null);
@@ -141,6 +143,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
     ];
     session.start().catch((e: unknown) => {
       if (last === 'ended') return;
+      // It never began. Left open, its clean-up would count as an end by the person.
+      session.end('disconnected');
       setState('ended');
       setEnded(errorText(e));
     });
@@ -224,7 +228,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         <h1>{host.name}</h1>
         <p role="alert">{ended}</p>
         {Object.entries(HINTS).map(([r, t]) => ended === why(r) && <p key={r} className="quiet">{t}</p>)}
-        <div className="stacked"><button className="primary" autoFocus onClick={onRetry}>Kết nối lại</button><button onClick={onClose}>Về danh sách</button></div>
+        <div className="stacked"><button className="primary" autoFocus onClick={onRetry}>Kết nối lại</button><button onClick={() => { session.end(); onClose(); }}>Về danh sách</button></div>
       </main>
     );
   }
@@ -376,7 +380,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
             <div className="arrow" ref={arrow}><Arrow /></div>
           )}
         </div>
-        {!(live && picture) && (
+        {who && state === 'waiting' && <div className="cover"><WhoIsThere client={client} name={host.name} question={who} say={say} /></div>}
+        {!(live && picture) && !(who && state === 'waiting') && (
           <div className="cover" role="status">
             <Spinner />
             <p>{state === 'waiting' ? 'Đang gọi máy kia…' : live ? 'Đã nối, đang đợi hình…' : 'Đang nối hai máy…'}</p>

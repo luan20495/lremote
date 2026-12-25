@@ -6,7 +6,7 @@ const KINDS: Record<string, string> = {
   'account.created': 'Tạo tài khoản', 'login.failed': 'Nhập sai mật khẩu', 'login.refused': 'Chặn vì thử sai mật khẩu quá nhiều', 'login.bad-code': 'Đúng mật khẩu, sai mã xác thực',
   'login.no-code': 'Đúng mật khẩu nhưng không nhập mã xác thực', 'device.requested': 'Thiết bị xin vào', 'device.approved': 'Duyệt thiết bị', 'device.revoked': 'Thu hồi thiết bị', 'device.recovered': 'Vào bằng mã khôi phục',
   'pairing.opened': 'Mở cho thiết bị mới từ internet', 'codes.renewed': 'Tạo lại mã khôi phục', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ', 'password.wrong': 'Nhập sai mật khẩu nhiều lần để đổi cài đặt',
-  'second.on': 'Bật xác thực hai bước', 'second.off': 'Tắt xác thực hai bước', 'web.signed-in': 'Trang web đăng nhập lại', 'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
+  'second.on': 'Bật xác thực hai bước', 'second.off': 'Tắt xác thực hai bước', 'web.signed-in': 'Trang web đăng nhập lại', 'passkey.set': 'Bật quét khuôn mặt, vân tay', 'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
 };
 export const historyTitle = (h: HistoryItem): string => `${KINDS[h.kind] ?? h.kind}${h.count && h.count > 1 ? ` ${h.count} lần` : ''}`;
 

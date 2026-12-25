@@ -108,6 +108,7 @@ try {
   await account(A, 'A', true);
   await A.ui.getByRole('button', { name: 'Đã lưu' }).click();
   await A.ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
+  await A.ui.evaluate(() => desktop.setSettings({ askWho: false }));
   const B = await launch('B', displays[1]);
   await account(B, 'B', false);
   await approveIn(A.ui, 'a rather long password 2026');

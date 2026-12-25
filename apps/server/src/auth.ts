@@ -3,7 +3,8 @@ import { Reflector } from '@nestjs/core';
 import { APP_NAME, loginMessage, PROTOCOL_VERSION, seal, tokenMessage, unseal, verifyNamed, type AuthResult, type DeviceRegistration, type Me, type ProofAnswer } from '@lremote/protocol';
 import type { Request } from 'express';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
-import { SECRET, type Config } from './config.js';
+import { Access, accessNeeded } from './access.js';
+import { CONFIG, SECRET, type Config } from './config.js';
 import { Db, type Query, type Row } from './db.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, Pairing, RateLimiter, TokenStore } from './limits.js';
@@ -12,7 +13,6 @@ import { Passwords, type Turn } from './password.js';
 import { checkCode, lock, newSecret, unlock } from './second.js';
 import { email, newPassword, registration, str, uuid } from './validate.js';
 
-export const CONFIG = Symbol('CONFIG');
 
 /** Where a request came from. */
 interface From {
@@ -21,6 +21,8 @@ interface From {
   outside: boolean;
   /** For the history. */
   place: string;
+  /** It may do what Cloudflare Access is there to guard, see access.ts. */
+  passed: boolean;
 }
 export interface Principal {
   accountId: string;
@@ -106,7 +108,7 @@ export class AuthService {
     if (body['start'] === undefined) return { salt: await this.passwords.salt(mail) };
     if (body['deviceId'] !== undefined) {
       // A browser whose day is over has no token, so it signs for itself.
-      const row = await this.signedDevice(body);
+      const row = await this.signedDevice(body, from.passed);
       if (row['email'] !== mail) throw fail(401, 'revoked', 'Thiết bị này không còn trong tài khoản.');
       return this.proofFor({ accountId: row['account_id'], device: (await this.devices.row(row['account_id'], row['id']))! }, body);
     }
@@ -140,7 +142,8 @@ export class AuthService {
     return device;
   }
 
-  async register(body: Fields, { ip, outside, place }: From): Promise<AuthResult> {
+  async register(body: Fields, { ip, outside, place, passed }: From): Promise<AuthResult> {
+    if (!passed) throw accessNeeded();
     this.limiter.hitForGood(`register:${ip}`, 10 * this.config.ipLimitScale, HOUR);
     // The very first account owns the server, so without an invite code it is created from the local network only.
     if (outside && !this.config.signupCode) throw signupClosed();
@@ -178,7 +181,8 @@ export class AuthService {
    * The first half of a sign-up. Only for an email without an account: answered for an existing one, it would let strangers
    * try passwords without being counted.
    */
-  async enroll(body: Fields, { ip, outside }: From): Promise<{ answer: string }> {
+  async enroll(body: Fields, { ip, outside, passed }: From): Promise<{ answer: string }> {
+    if (!passed) throw accessNeeded();
     this.limiter.hitForGood(`register:${ip}`, 10 * this.config.ipLimitScale, HOUR);
     if (outside && !this.config.signupCode) throw signupClosed();
     this.checkInvite(body);
@@ -198,11 +202,13 @@ export class AuthService {
    * Counts one try, or refuses it. Strangers, the local network and each known device are counted apart, so guessing from the
    * internet locks out nobody else. Unknown emails are counted and answered the same way, so an outsider learns nothing.
    */
-  private async gate(mail: string, publicKey: string, { ip, outside, place }: From): Promise<Gate> {
+  private async gate(mail: string, publicKey: string, { ip, outside, place, passed }: From): Promise<Gate> {
     const accountId = (await this.db.query('select id from accounts where email = $1', [mail]))[0]?.['id'] as string | undefined;
     const open = !!accountId && !!this.pairing.until(accountId);
     // The same questions to the database for an unknown email, so that it takes as long.
     const known = (await this.known(accountId ?? NOBODY, publicKey)) && !!accountId;
+    // By what the server wrote down when the device joined, not by what it calls itself now.
+    if (!passed && (!known || (await this.db.query("select 1 from devices where public_key = $1 and platform = 'web'", [publicKey])).length)) throw accessNeeded();
     const stranger = outside && !known;
     const tries = known ? `login-key:${publicKey}` : stranger ? `login-out:${ip}:${mail}` : `login:${mail}`;
     try {
@@ -388,7 +394,7 @@ export class AuthService {
   }
 
   /** The device that signed this request, by its id. */
-  private async signedDevice(body: Fields): Promise<Row> {
+  private async signedDevice(body: Fields, passed: boolean): Promise<Row> {
     const deviceId = uuid(body['deviceId'], 'deviceId');
     const nonce = str(body['nonce'], 'nonce', 100);
     this.tokens.useNonce(nonce);
@@ -397,12 +403,13 @@ export class AuthService {
     ))[0];
     const ok = row && (await verifyNamed(row['public_key'], (n) => tokenMessage(nonce, deviceId, n), str(body['signature'], 'signature', 200)));
     if (!ok || row['status'] === 'revoked') throw fail(401, 'revoked', 'Thiết bị này không còn trong tài khoản.');
+    if (row['platform'] === 'web' && !passed) throw accessNeeded();
     return row;
   }
 
-  async token(body: Fields, { ip, place }: From): Promise<AuthResult | { sealed: string }> {
+  async token(body: Fields, { ip, place, passed }: From): Promise<AuthResult | { sealed: string }> {
     this.limiter.hit(`token:${ip}`, 300 * this.config.ipLimitScale, QUARTER);
-    const row = await this.signedDevice(body);
+    const row = await this.signedDevice(body, passed);
     const [accountId, deviceId] = [row['account_id'] as string, row['id'] as string];
     // A browser is easier to leave open somewhere than an app, so the password is asked again every day. Key and approval stay.
     let answer = plainly;
@@ -561,7 +568,7 @@ export async function event(q: Query, accountId: string, deviceId: string | null
   await q('insert into events(account_id, device_id, kind, detail, place) values ($1,$2,$3,$4,$5)', [accountId, deviceId, kind, detail, place]);
 }
 
-export function whereFrom(q: Request, config: Config): From {
+export function whereFrom(q: Request, config: Config): Omit<From, 'passed'> {
   const outside = isOutside(q, config.trustProxy);
   return { ip: limitKey(q.ip), outside, place: placeOf(q.ip, q, outside) };
 }
@@ -575,10 +582,11 @@ export class AuthController {
     @Inject(TokenStore) private readonly tokens: TokenStore,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(CONFIG) private readonly config: Config,
+    @Inject(Access) private readonly access: Access,
   ) {}
 
   private from(q: Request): From {
-    return whereFrom(q, this.config);
+    return { ...whereFrom(q, this.config), passed: this.access.allows(q) };
   }
 
   @Get('health')

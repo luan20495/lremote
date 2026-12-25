@@ -1,5 +1,6 @@
 export * from '@lremote/protocol';
 export * from './account-text.js';
+export * from './passkey.js';
 export * from './client.js';
 export * from './emitter.js';
 export * from './file-link.js';

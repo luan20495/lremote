@@ -1,6 +1,6 @@
 import { APP_NAME, ApiError, IndexedDbStore, LRemoteClient, type DeviceView, type LinkState, type Me } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PendingScreen, RecoveryCodes, SignIn, SignInAgain } from './auth.js';
+import { Door, PendingScreen, RecoveryCodes, SignIn, SignInAgain } from './auth.js';
 import { Home } from './home.js';
 import { errorText, unsupported } from './env.js';
 import { SessionScreen } from './session.js';
@@ -8,7 +8,7 @@ import { Spinner } from './ui.js';
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-web', 'noidesk-web') });
 
-type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'again' | 'in';
+type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'again' | 'door' | 'in';
 
 export function App() {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -36,6 +36,7 @@ export function App() {
       // If revoked, the signedOut event has already led to the sign-in screen. On a network error, keep the key and offer a retry.
       if (e instanceof ApiError && e.code === 'revoked') return;
       if (e instanceof ApiError && e.code === 'sign_in_again') return setPhase('again');
+      if (e instanceof ApiError && e.code === 'access_needed') return setPhase('door');
       setNotice(errorText(e));
       setPhase('failed');
     }
@@ -46,6 +47,7 @@ export function App() {
       client.on('link', setLink),
       // A running session has its own connection and goes on; the question waits until it is over.
       client.on('signInAgain', () => setPhase('again')),
+      client.on('accessNeeded', () => setPhase('door')),
       client.on('signedOut', () => {
         setTarget(null);
         setMe(null);
@@ -72,9 +74,14 @@ export function App() {
   if (phase === 'codes') return <RecoveryCodes codes={codes} onDone={() => { setCodes([]); enter(client.me!); }} />;
   const signOut = () => {
     leaving.current = true;
-    return client.signOut();
+    // Neither the server nor the key here could be reached, so this browser is still signed in, and says so.
+    return client.signOut().catch((e: unknown) => {
+      leaving.current = false;
+      alert(errorText(e));
+    });
   };
   if (phase === 'again' && !target) return <SignInAgain client={client} onDone={enter} onSignOut={signOut} />;
+  if (phase === 'door' && !target) return <Door />;
   if (phase === 'out' || !me) {
     return <SignIn client={client} notice={notice} onDone={(m, recovery) => {
       if (recovery.length) {

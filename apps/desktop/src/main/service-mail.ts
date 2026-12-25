@@ -3,12 +3,15 @@
  * service and the person who turned it on can open. That is the same rule as before, "only someone at this machine",
  * and needs no extra door on the network. Requests are encrypted because they can hold a new password.
  */
+import type { AccessState } from '@lremote/server';
 import { constants, createCipheriv, createDecipheriv, generateKeyPairSync, privateDecrypt, publicEncrypt, randomBytes, type KeyObject } from 'node:crypto';
 
 export interface ServiceStatus {
   version: string;
   port: number;
   tunnel: number | null;
+  /** Since 0.1.20. */
+  access?: AccessState;
   fingerprint: string;
   code: string;
   addresses: string[];

@@ -93,6 +93,7 @@ const MIGRATIONS: string[] = [
     value text not null
   );
   `,
+  'alter table devices add column passkey jsonb;',
 ];
 
 async function migrate(db: Db, exec: (sql: string) => Promise<unknown>): Promise<void> {

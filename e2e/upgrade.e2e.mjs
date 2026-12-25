@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
@@ -73,10 +73,14 @@ const desktop = async (name, display, version) => {
 const online = (ui) => until('online', () => ui.getByText('Đã nối máy chủ').isVisible(), 40_000);
 const row = (ui, name) => ui.locator('.device', { hasText: name });
 /** Presses Control next to a machine, waits for the picture and closes the window. */
-const control = async (from, name) => {
+const control = async (from, name, password) => {
   await until(`${name} ready`, () => row(from.ui, name).getByRole('button', { name: 'Điều khiển' }).isEnabled(), 60_000);
   await row(from.ui, name).getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
+  if (password) {
+    await remote.getByLabel('Mật khẩu tài khoản LRemote').fill(password);
+    await remote.getByRole('button', { name: 'Vào', exact: true }).click();
+  }
   await until(`controlling ${name}`, async () => {
     // A browser closed a moment ago holds the machine for about 5 seconds.
     if (await remote.getByText('đang được một thiết bị khác điều khiển').count()) {
@@ -154,10 +158,14 @@ try {
     return { app, page };
   };
   const databases = (page) => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name).sort().join());
-  const webControls = async (page, name) => {
+  const webControls = async (page, name, password) => {
     const it = page.locator('li, .device, .row, article', { hasText: name }).getByRole('button', { name: /Điều khiển/ }).first();
     await until(`web sees ${name}`, () => it.isEnabled(), 40_000);
     await it.click();
+    if (password) {
+      await page.locator('form.who input[type=password]').fill(password);
+      await page.getByRole('button', { name: 'Vào bằng mật khẩu' }).click();
+    }
     await until('web picture', () => page.evaluate(() => document.querySelector('video')?.videoWidth > 0), 30_000);
   };
   let W = await browser();
@@ -186,12 +194,13 @@ try {
   });
   await step('B, still old, controls the updated A and the other way round', async () => {
     await online(B.ui);
+    assert.equal(await A.ui.evaluate(async () => (await desktop.status()).settings.askWho), true);
     await control(B, 'PC A');
     await control(A, 'PC B');
   });
   W = await browser();
-  await step('the browser opens the updated page: still signed in, and it controls A', async () => {
-    await webControls(W.page, 'PC A');
+  await step('the browser opens the updated page: still signed in, and it controls A once its person has shown who they are', async () => {
+    await webControls(W.page, 'PC A', PASS);
     return databases(W.page);
   });
   await quit(W.app);
@@ -206,10 +215,18 @@ try {
   B = await desktop('B', 1, NEW);
   await step('B updated too: still signed in, control works both ways', async () => {
     await online(B.ui);
-    await control(B, 'PC A');
-    await control(A, 'PC B');
+    await control(B, 'PC A', PASS);
+    await control(A, 'PC B', PASS);
   });
-  await step('the apps advise a new password in place of the old one, and stop once it is changed', async () => {
+  await step('A names who still comes in without a question', async () => {
+    await A.ui.getByRole('button', { name: 'Cài đặt' }).click();
+    const said = await A.ui.getByText('nên còn vào được mà không bị hỏi').textContent();
+    assert.ok(said.includes('PC C') && !said.includes('PC B'), said);
+    await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
+  });
+  // Since 0.1.19 the old version never sent the one it had.
+  const sent = Number(JSON.parse(readFileSync(join(OLD, 'apps/desktop/package.json'), 'utf8')).version.split('.')[2]) < 19;
+  if (sent) await step('the apps advise a new password in place of the old one, and stop once it is changed', async () => {
     await A.ui.getByText('Nên đổi mật khẩu một lần').waitFor();
     await A.ui.locator('.card.warn').getByRole('button', { name: 'Đổi mật khẩu' }).click();
     const form = A.ui.locator('form.card', { hasText: 'Đổi mật khẩu' });
@@ -220,13 +237,13 @@ try {
     await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
     await row(A.ui, 'PC A').waitFor();
     assert.equal(await A.ui.getByText('Nên đổi mật khẩu một lần').count(), 0);
-    await control(B, 'PC A');
+    await control(B, 'PC A', NEXT);
   });
   await step('restarting the updated A does not copy again or sign out', async () => {
     await quit(A.app);
     A = await desktop('A', 0, NEW);
     await online(A.ui);
-    await control(B, 'PC A');
+    await control(B, 'PC A', sent ? NEXT : PASS);
   });
 } catch (e) {
   failed = true;

@@ -1,7 +1,12 @@
 import { sign, signalMessage, verifyNamed } from './crypto.js';
+import type { WhoAnswer } from './who.js';
 
 export type SignalPayload =
-  | { kind: 'request'; name: string }
+  /** `who`: this app can answer when the host asks who is there. `fresh`: its person ended the last session, so this is not one that comes back, even if the host never heard of that end. */
+  | { kind: 'request'; name: string; who?: true; fresh?: true }
+  /** From the host: confirm that it is you, see who.ts. Nothing else happens until then. */
+  | { kind: 'who'; nonce: string }
+  | { kind: 'me'; nonce: string; answer: WhoAnswer }
   /** `n` increases with every renegotiation of the route; the answer should send the same number back. */
   | { kind: 'offer'; sdp: string; n?: number }
   | { kind: 'answer'; sdp: string; n?: number }

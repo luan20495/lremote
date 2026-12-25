@@ -15,6 +15,10 @@ export interface Settings {
    * recorded so the server cannot give that id to another device.
    */
   unattended: Record<string, string>;
+  /** Whoever controls this machine shows at the start of each session that it is them: Face ID, a fingerprint or a password. */
+  askWho: boolean;
+  /** Keys of the devices that have come with an app that can answer. The others are let in without a question until they do, so that updating one machine first locks nobody out. */
+  answers: string[];
   clipboard: boolean;
   /** Controlling devices may send files here, and get the ones that a person chooses on this screen. */
   files: boolean;
@@ -30,7 +34,7 @@ export interface Settings {
   service?: boolean;
 }
 
-const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, files: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
+const DEFAULTS: Settings = { hosting: false, unattended: {}, askWho: true, answers: [], clipboard: true, files: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
 const file = () => join(app.getPath('userData'), 'settings.json');
 let cache: Settings | null = null;
 
@@ -59,6 +63,7 @@ export function cleanPatch(v: unknown): Partial<Settings> {
     ...(typeof p['hosting'] === 'boolean' ? { hosting: p['hosting'] } : {}),
     ...(p['access'] === 'direct' || p['access'] === 'ask' ? { access: p['access'] } : {}),
     ...(typeof p['clipboard'] === 'boolean' ? { clipboard: p['clipboard'] } : {}),
+    ...(typeof p['askWho'] === 'boolean' ? { askWho: p['askWho'] } : {}),
     ...(typeof p['files'] === 'boolean' ? { files: p['files'] } : {}),
     ...(typeof p['keepAwake'] === 'boolean' ? { keepAwake: p['keepAwake'] } : {}),
     ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),

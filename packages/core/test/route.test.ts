@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { ReachReader } from '../dist/index.js';
+import { LinkStatsReader } from '../dist/link-stats.js';
 
 const reach = (...lines: string[]) => {
   const r = new ReachReader();
@@ -25,4 +26,16 @@ test('sees a public address and IPv6, but not the ones of the relay or of a prov
   assert.equal(reach('candidate:h 1 udp 1 fd00::1 5000 typ host').ipv6, false);
   assert.equal(reach('candidate:h 1 udp 1 2606:4700::1 5000 typ relay raddr :: rport 0').ipv6, false);
   assert.equal(reach('candidate:h 1 tcp 1 203.0.113.9 9 typ host tcptype active', '', undefined as unknown as string).udp, 'none');
+});
+
+test('says which network only when it knows the other address', () => {
+  const read = (theirs: object) => new LinkStatsReader().read(new Map(Object.entries({
+    t: { type: 'transport', id: 't', selectedCandidatePairId: 'p' }, p: { type: 'candidate-pair', id: 'p', localCandidateId: 'l', remoteCandidateId: 'r', currentRoundTripTime: 0.001 },
+    l: { type: 'local-candidate', id: 'l', candidateType: 'host', address: '192.168.1.5' }, r: { type: 'remote-candidate', id: 'r', ...theirs },
+  })) as unknown as RTCStatsReport, null).network;
+  assert.equal(read({ candidateType: 'host', address: '192.168.1.7' }), 'lan');
+  assert.equal(read({ candidateType: 'srflx', address: '203.0.113.9' }), 'internet');
+  assert.equal(read({ candidateType: 'relay', address: '203.0.113.9' }), 'relay');
+  // Its packets were here before its candidates. Browsers keep such an address to themselves.
+  assert.equal(read({ candidateType: 'prflx', address: '' }), null);
 });

@@ -144,7 +144,9 @@ try {
     await ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
     await until('A ready', () => ui.getByText('Máy này').first().isVisible());
     assert.equal(await ui.evaluate(async () => (await desktop.status()).settings.access), 'direct', 'new install: devices of the account connect directly');
-    // The first part tests asking every time, the later part direct mode.
+    assert.equal(await ui.evaluate(async () => (await desktop.status()).settings.askWho), true, 'and whoever comes shows who they are');
+    // A step of its own tests that. The first part tests asking the person here every time, the later part direct mode.
+    await ui.evaluate(() => desktop.setSettings({ askWho: false }));
     await ui.getByRole('button', { name: 'Cài đặt' }).click();
     await ui.getByLabel('Hỏi mỗi lần').click();
     await until('switched to asking', () => ui.evaluate(async () => (await desktop.status()).settings.access === 'ask'));
@@ -591,6 +593,7 @@ try {
     assert.equal(clicks(), n + 3, 'C waits while B holds the button');
     await remote.mouse.up();
     await until('B lets go', () => clicks() === n + 4, 2000);
+    await sleep(100);
     await C.click(...spot(800, 60));
     await until('C again', () => clicks() === n + 6, 2000).catch(async (e) => { await screenShot(DA, 'c-again'); throw new Error(`${e.message}: ${clicks() - n} of 6`); });
   });
@@ -786,6 +789,38 @@ try {
     await until('B sees A', () => B.ui.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 40_000);
   });
 
+  await step('who is there: a machine without a scanner takes the password, a wrong one gets nowhere, and a session that broke off is not asked again', async () => {
+    await A.ui.evaluate(() => desktop.setSettings({ access: 'direct', askWho: true }));
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    const field = remote.getByLabel('Mật khẩu tài khoản LRemote');
+    await field.fill('not this one 2026');
+    await shot(remote, '09-who-is-there');
+    await remote.getByRole('button', { name: 'Vào', exact: true }).click();
+    await remote.getByText('Mật khẩu không đúng.').waitFor();
+    assert.notEqual(await remote.evaluate(() => session.state), 'connected');
+    assert.equal(await A.ui.evaluate(async () => (await desktop.status()).controlledBy ?? null), null, 'nothing is let in yet');
+    await field.fill(PASS);
+    await remote.getByRole('button', { name: 'Vào', exact: true }).click();
+    await until('connected', () => remote.evaluate(() => session.state === 'connected'));
+    assert.match(await A.ui.evaluate(() => desktop.setSettings({ askWho: false }).then(() => 'allowed', (e) => e.message)), /đang bị điều khiển/);
+    // B loses the session, and nothing of that reaches A, as when a network goes away. A's own view counts, not what B says.
+    await remote.evaluate(() => {
+      const [s, { send }] = [(window.first = session), session.client];
+      s.client.send = () => undefined;
+      s.pc.close = () => undefined;
+      s.end('link-failed');
+      s.client.send = send;
+    });
+    await until('connected again, without a question', () => remote.evaluate(() => session !== window.first && session.state === 'connected'));
+    // Hung up on purpose: asked again, and the person may think better of it.
+    await remote.evaluate(() => session.end());
+    await remote.getByRole('button', { name: 'Kết nối lại' }).click();
+    await field.waitFor();
+    await remote.getByRole('button', { name: 'Thôi', exact: true }).click();
+    await until('ended', () => remote.evaluate(() => session.state === 'ended'));
+    await A.ui.evaluate(() => desktop.setSettings({ access: 'ask', askWho: false }));
+  });
+
   await step('the session goes on without the message link, can change its route afterwards, and comes back by itself when it breaks', async () => {
     await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }));
     await remote.getByRole('button', { name: 'Kết nối lại' }).click();
@@ -869,7 +904,8 @@ try {
     await A.win('banner');
     const denied = await A.ui.evaluate(() => desktop.setUnattended('x', 'y').then(() => 'allowed', (e) => e.message));
     assert.match(denied, /đang bị điều khiển/);
-    const st = await until('stats', () => remote.evaluate(() => /Cùng mạng/.test(document.querySelector('.stats').textContent) && /trễ/.test(document.querySelector('.stats').textContent) && document.querySelector('.stats').textContent));
+    let st;
+    await until('stats', async () => /Cùng mạng.*trễ/.test(st = await remote.locator('.stats').textContent())).catch((e) => { throw new Error(`${e.message}, the last ones: ${st}`); });
     console.log('     ', st);
     // The toolbar stays one line high in a narrow window, with the way out in sight.
     const size = (width) => B.app.evaluate(({ BrowserWindow }, w) => { const r = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/remote.html')); const old = r.getSize(); r.setSize(w, old[1]); return old[0]; }, width);

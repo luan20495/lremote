@@ -29,7 +29,7 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
       if (e instanceof ApiError && e.code === 'bad_code') setCode('');
       if (e instanceof ApiError || !client.identity) throw e;
       // The server accepted the device but the browser could not store its key: remove that device again.
-      await client.signOut();
+      await client.signOut().catch(() => undefined);
       throw new ApiError(0, 'storage', 'Trình duyệt không lưu được khoá thiết bị. Thử tắt chế độ ẩn danh rồi đăng nhập lại.');
     }
   });
@@ -64,6 +64,16 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
 const CODE_NOTE = 'Mở ứng dụng xác thực trên điện thoại, nhập mã 6 số của LRemote. Mất điện thoại thì nhập một mã khôi phục.';
 
 /** The web asks for the password once a day. This browser stays approved, and what it may do is unchanged. */
+/** Cloudflare asks for a code by email before it shows this page, but only when the page is loaded. */
+export const Door = () => (
+  <main className="narrow">
+    <Brand />
+    <h1>Xác nhận qua email</h1>
+    <p className="quiet">Mỗi ngày một lần, Cloudflare gửi mã vào email của bạn trước khi mở trang này. Trình duyệt này vẫn được duyệt.</p>
+    <button className="primary big" onClick={() => location.reload()}>Nhận mã</button>
+  </main>
+);
+
 export function SignInAgain({ client, onDone, onSignOut }: { client: LRemoteClient; onDone: (me: Me) => void; onSignOut: () => Promise<void> }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState<string | null>(null);

@@ -4,8 +4,9 @@ import type { Request, Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { CONFIG, webSignInOver } from './auth.js';
-import type { Config } from './config.js';
+import { Access } from './access.js';
+import { webSignInOver } from './auth.js';
+import { CONFIG, type Config } from './config.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
 import { isOutside, limitKey, networkKey, placeOf, upgradeAddress } from './origin.js';
@@ -69,6 +70,7 @@ export class Gateway {
     @Inject(RelayMeter) private readonly meter: RelayMeter,
     @Inject(CONFIG) private readonly config: Config,
     @Inject(TurnService) private readonly turn: TurnService,
+    @Inject(Access) private readonly access: Access,
   ) {}
 
   /** Serves WebSocket on one more listener. */
@@ -92,7 +94,7 @@ export class Gateway {
         socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return;
       }
-      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws, { keys: [...new Set([key, network])], outside, place: placeOf(address, req, outside) }));
+      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws, { keys: [...new Set([key, network])], outside, place: placeOf(address, req, outside), passUntil: this.access.lasts(req) }));
     });
   }
 
@@ -156,7 +158,7 @@ export class Gateway {
     const refill = setInterval(() => (budget = 400), 10_000);
     const close = () => res.end();
     let silent = setTimeout(close, 45_000);
-    const conn = this.conn(who, 'ui', false, placeOf(req.ip, req, isOutside(req, this.config.trustProxy)), write, (_code, reason) => {
+    const conn = this.conn(who, 'ui', false, placeOf(req.ip, req, isOutside(req, this.config.trustProxy)), this.access.lasts(req), write, (_code, reason) => {
       endReason = reason;
       write({ t: 'closed', reason });
       close();
@@ -202,9 +204,9 @@ export class Gateway {
     return info && device && device.status !== 'revoked' ? { accountId: info.accountId, device } : null;
   }
 
-  private conn(who: Who, asked: unknown, meters: boolean, place: string, send: Conn['send'], close: Conn['close']): Conn {
+  private conn(who: Who, asked: unknown, meters: boolean, place: string, passUntil: number, send: Conn['send'], close: Conn['close']): Conn {
     const wantsHost = asked === 'host' && who.device.can_host;
-    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, meters, approved: who.device.status === 'approved', place, send, close };
+    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, meters, approved: who.device.status === 'approved', place, passUntil, send, close };
   }
 
   private async enter(c: Conn): Promise<void> {
@@ -267,7 +269,7 @@ export class Gateway {
     }
   }
 
-  private accept(ws: WebSocket, from: { keys: string[]; outside: boolean; place: string }): void {
+  private accept(ws: WebSocket, from: { keys: string[]; outside: boolean; place: string; passUntil: number }): void {
     this.wss!.emit('connection', ws);
     let conn: Conn | null = null;
     let busy = Promise.resolve();
@@ -318,7 +320,7 @@ export class Gateway {
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
         met();
-        conn = this.conn(who, m.role, m.meters === true, from.place, send, (code, r) => {
+        conn = this.conn(who, m.role, m.meters === true, from.place, from.passUntil, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
           // Do not wait for a revoked machine to close the connection politely.
@@ -348,6 +350,7 @@ export class Gateway {
         const me = await this.devices.row(c.accountId, c.deviceId);
         if (me?.status !== 'approved') return err('device_pending');
         if (webSignInOver(me, this.config)) return err('sign_in_again');
+        if (me.platform === 'web' && c.passUntil < Date.now()) return err('access_needed');
         const target = await this.devices.row(c.accountId, m.hostId);
         const host = target?.status === 'approved' ? this.presence.host(m.hostId) : undefined;
         if (!host || host.accountId !== c.accountId) return err('host_offline');
@@ -374,11 +377,7 @@ export class Gateway {
         if (!s || typeof m.body !== 'string' || typeof m.sig !== 'string') return;
         const to: Side | null = s.viewer === c.id ? 'host' : s.host === c.id ? 'viewer' : null;
         if (!to) return;
-        const out: ServerMessage = { t: 'signal', sessionId: s.id, from: c.deviceId, body: m.body, sig: m.sig };
-        const id = s[to];
-        if (id !== null) this.presence.get(id)?.send(out);
-        else if (s.waiting[to].length < 100) s.waiting[to].push(out);
-        return;
+        return this.pass(s, to, { t: 'signal', sessionId: s.id, from: c.deviceId, body: m.body, sig: m.sig });
       }
       case 'relay': {
         // The session may be over already; its last bytes still count.
@@ -398,6 +397,20 @@ export class Gateway {
       default:
         return c.send({ t: 'error', code: 'invalid' });
     }
+  }
+
+  /** The viewer of this session has just proved the password. False: no such session, or somebody else's. */
+  confirmed(id: string, viewerDevice: string): boolean {
+    const s = this.sessions.get(id);
+    if (s?.viewerDevice !== viewerDevice) return false;
+    this.pass(s, 'host', { t: 'session.confirmed', sessionId: id });
+    return true;
+  }
+  /** Keeps it while that side is off the link. */
+  private pass(s: Session, to: Side, m: ServerMessage): void {
+    const id = s[to];
+    if (id !== null) this.presence.get(id)?.send(m);
+    else if (s.waiting[to].length < 100) s.waiting[to].push(m);
   }
 
   /** `by`: the side that already knows, or null to tell both. */

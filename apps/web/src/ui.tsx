@@ -93,13 +93,16 @@ export function Field({ label, short, children, below }: { label: string; short:
   );
 }
 
+/** Where the question is who is there, a password that the browser fills in by itself would be no answer. Safari asks for the person before it does, and would offer to make up a new one here. */
+const NOT_FILLED = /Chrome|Firefox/.test(navigator.userAgent) ? 'new-password' : 'off';
+
 /** Password field with a show button and a warning when a Vietnamese input method has added accents. */
-export function PasswordField({ label, short, value, onChange, fresh }: { label: string; short: string; value: string; onChange: (v: string) => void; fresh?: boolean }) {
+export function PasswordField({ label, short, value, onChange, fresh, asked }: { label: string; short: string; value: string; onChange: (v: string) => void; fresh?: boolean; asked?: boolean }) {
   const [shown, setShown] = useState(false);
   return (
     <Field label={label} short={short} below={/[^\x20-\x7e]/.test(value) && <small className="warn-text" role="status">Mật khẩu đang có chữ có dấu. Nếu không cố ý, hãy tắt bộ gõ tiếng Việt rồi gõ lại.</small>}>{(props) => (
       <>
-        <input {...props} type={shown ? 'text' : 'password'} autoComplete={fresh ? 'new-password' : 'current-password'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        <input {...props} type={shown ? 'text' : 'password'} autoComplete={asked ? NOT_FILLED : fresh ? 'new-password' : 'current-password'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
           required maxLength={PASSWORD_MAX} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="round" aria-pressed={shown} aria-label={`${shown ? 'Ẩn' : 'Hiện'} ${label.toLowerCase()}`} onClick={() => setShown(!shown)}>{shown ? <EyeOff size={22} /> : <Eye size={22} />}</button>
       </>

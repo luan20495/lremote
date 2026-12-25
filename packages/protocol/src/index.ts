@@ -9,3 +9,4 @@ export * from './password.js';
 export * from './brand.js';
 export * from './files.js';
 export * from './proof.js';
+export * from './who.js';

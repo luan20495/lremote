@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { approvalMessage, verifyNamed, type DeviceRegistration, type DeviceStatus, type DeviceView, type HistoryItem } from '@lremote/protocol';
+import { approvalMessage, verifyNamed, type DeviceRegistration, type DeviceStatus, type DeviceView, type HistoryItem, type Passkey } from '@lremote/protocol';
 import { Db, type Query } from './db.js';
 import { fail, TokenStore } from './limits.js';
 import { Presence } from './presence.js';
@@ -17,6 +17,7 @@ export interface DeviceRow {
   /** The last time with the password. Counts for browsers only. */
   signed_in_at: Date | string;
   last_seen_at: Date | string | null;
+  passkey: Passkey | null;
 }
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
@@ -56,7 +57,7 @@ export class DeviceService {
     return {
       id: r.id, name: r.name, platform: r.platform, canHost: r.can_host, publicKey: r.public_key, status: r.status,
       approvedBy: r.approved_by, approvalSig: r.approval_sig, createdAt: iso(r.created_at)!, lastSeenAt: iso(r.last_seen_at),
-      online: p.online, hosting: p.hosting,
+      online: p.online, hosting: p.hosting, passkey: r.passkey,
     };
   }
 
@@ -74,6 +75,12 @@ export class DeviceService {
   async insert(q: Query, accountId: string, id: string, d: DeviceRegistration, status: DeviceStatus): Promise<void> {
     await q('insert into devices(id, account_id, name, platform, can_host, public_key, status) values ($1,$2,$3,$4,$5,$6,$7)',
       [id, accountId, d.name, d.platform, d.canHost, d.publicKey, status]);
+  }
+
+  async setPasskey(who: { accountId: string; device: DeviceRow }, k: Passkey, place: string): Promise<void> {
+    await this.db.query('update devices set passkey = $2 where id = $1', [who.device.id, JSON.stringify(k)]);
+    await this.notable(who.accountId, who.device.id, 'passkey.set', who.device.name, place);
+    this.changed(who.accountId);
   }
 
   async approve(accountId: string, approver: DeviceRow, id: string, signature: string, place: string): Promise<void> {

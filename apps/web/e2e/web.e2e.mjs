@@ -1102,6 +1102,67 @@ try {
     await button('Về danh sách').click();
   });
 
+  await step('the host asks who is there: password, then a scan, and no second question after a broken link', async () => {
+    const before = await sim.page.evaluate(() => { sim.askWho(true); return sim.agent.sessions.length; });
+    assert.equal(before, 0);
+    // A phone with a face or finger already known to it. The Electron shell of these tests has no such thing.
+    const cdp = electron || engine !== 'chromium' ? null : await page.context().newCDPSession(page);
+    let authenticator;
+    if (cdp) {
+      await cdp.send('WebAuthn.enable');
+      ({ authenticatorId: authenticator } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }));
+    }
+    const cover = page.locator('form.who');
+    await button('Điều khiển Host A').click();
+    await cover.getByText('Nhập mật khẩu để vào Host A').waitFor();
+    assert.equal(await sim.page.evaluate(() => sim.agent.sessions[0].active), false, 'nothing of the screen before the answer');
+    await cover.getByLabel('Mật khẩu của tài khoản', { exact: true }).fill('not it');
+    await button('Vào bằng mật khẩu').click();
+    await see('Email hoặc mật khẩu không đúng').catch(() => see('Mật khẩu không đúng'));
+    await shot('09a-who');
+    await cover.getByLabel('Mật khẩu của tài khoản', { exact: true }).fill(PASS);
+    if (!cdp) { await button('Vào bằng mật khẩu').click(); await until('picture', async () => (await pixel())?.w > 0); await endSession(3000); await sim.page.evaluate(() => sim.askWho(false)); return 'password only'; }
+    await cover.getByText('Lần sau quét').waitFor({ timeout: 2000 }).catch(() => undefined);
+    await button('Vào bằng mật khẩu').click();
+    await until('picture', async () => (await pixel())?.w > 0);
+    if (!(await cdp.send('WebAuthn.getCredentials', { authenticatorId: authenticator })).credentials.length) throw new Error('no passkey was made');
+    await see('Lần sau chỉ cần quét');
+    await endSession(3000);
+    await button('Điều khiển Host A').click();
+    await until('picture after a scan alone', async () => (await pixel())?.w > 0);
+    // The link breaks: the host gives the session up, and the same device returns without a question.
+    await sim.page.evaluate(() => { const s = sim.agent.sessions[0]; Object.defineProperty(s, 'lost', { get: () => true }); s.end('link-failed'); });
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId: authenticator, isUserVerified: false });
+    await button('Kết nối lại').click({ timeout: 4000 }).catch(() => undefined);
+    await until('back without a question', async () => (await pixel())?.w > 0 && sim.page.evaluate(() => sim.agent.sessions[0]?.active));
+    await endSession(3000);
+    // Somebody else holds the phone.
+    await button('Điều khiển Host A').click();
+    await button('Quét khuôn mặt, vân tay').waitFor();
+    assert.equal(await sim.page.evaluate(() => sim.agent.sessions[0].active), false);
+    await shot('09b-who-again');
+    assert.equal(await cover.getByLabel('Mật khẩu của tài khoản', { exact: true }).getAttribute('autocomplete'), 'new-password', 'the browser does not answer by itself');
+    // A passkey that is gone from the phone is replaced along with the password.
+    await cdp.send('WebAuthn.clearCredentials', { authenticatorId: authenticator });
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId: authenticator, isUserVerified: true });
+    await cover.getByText('Tạo lại phần quét').click();
+    await cover.getByLabel('Mật khẩu của tài khoản', { exact: true }).fill(PASS);
+    await button('Vào bằng mật khẩu').click();
+    await until('picture', async () => (await pixel())?.w > 0);
+    await see('Lần sau chỉ cần quét');
+    await endSession(3000);
+    await button('Điều khiển Host A').click();
+    await until('picture after a scan with the new one', async () => (await pixel())?.w > 0);
+    await endSession(3000);
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId: authenticator, isUserVerified: false });
+    await button('Điều khiển Host A').click();
+    await button('Quét khuôn mặt, vân tay').waitFor();
+    await button('Thôi').click();
+    await until('the host is free', () => sim.page.evaluate(() => sim.agent.sessions.length === 0));
+    await sim.page.evaluate(() => sim.askWho(false));
+    await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: authenticator });
+  });
+
   await step('rename, history, change password', async () => {
     await button('Chi tiết Host A').click();
     assert.ok(await button('Lưu').isDisabled(), 'nothing to save yet');

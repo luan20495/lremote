@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
   setUnattended: call('app:unattended'),
   startServer: call('app:start-server'),
   serverConfig: call('app:server-config'),
+  serverSettings: call('app:server-settings'),
   service: call('app:service'),
   adminInput: call('app:admin-input'),
   serverEmails: call('app:server-emails'),
@@ -30,6 +31,8 @@ contextBridge.exposeInMainWorld('desktop', {
     return () => void ipcRenderer.off('remote:key', on);
   },
   connect: call('app:connect'),
+  who: call('app:who'),
+  pass: call('app:pass'),
   checkCert: call('app:check-cert'),
   pinCert: call('app:pin-cert'),
   readClipboard: call('clip:read'),

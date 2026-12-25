@@ -301,6 +301,86 @@ try {
     await viewer.evaluate(() => s.on('state', (e) => states.push(e)));
   });
 
+  await step('who is there: asked anew after a session that was ended, not after one that broke off; a page cannot speak for the system', async () => {
+    const enter = (answer) => viewer.evaluate(async (answer) => {
+      const host = (await c.devices()).find((d) => d.hosting);
+      const s2 = new nd.ViewerSession(c, host, { viewerIsMac: false, ...(answer === null ? {} : { whoIsThere: async (x) => { if (answer.password) await c.confirmSession(x.id, answer.password); return answer.by && { by: answer.by }; } }) });
+      s2.on('stream', (st) => { document.getElementById('video').srcObject = st; });
+      const done = new Promise((ok) => s2.on('state', (e) => ['ended', 'connected'].includes(e.state) && ok(e.reason ?? e.state)));
+      await s2.start();
+      const r = await done;
+      if (r === 'connected') window.s = s2;
+      return r;
+    }, answer);
+    await sim.evaluate(() => sim.askWho(true));
+    // The viewer of this test signed in as a browser; for a moment the host takes it for an installed app.
+    await sim.evaluate(() => { sim.realDevices = sim.client.devices; sim.client.devices = async () => (await sim.realDevices.call(sim.client)).map((d) => (d.platform === 'web' ? { ...d, platform: 'windows' } : d)); });
+    assert.equal(await enter(null), 'connected', 'it takes the place of its own running session');
+    await viewer.evaluate(() => s.end());
+    await until('free', async () => !(await simState()).controlled);
+    assert.equal(await enter(null), 'connected', 'an app from before, on a device that has never answered');
+    await sim.evaluate(() => { sim.client.devices = sim.realDevices; });
+    await viewer.evaluate(() => s.end());
+    await until('free again', async () => !(await simState()).controlled);
+    assert.equal(await enter(null), 'who-unknown', 'a page only has to be loaded again');
+    assert.equal(await enter({ by: 'system' }), 'who-refused');
+    assert.equal(await enter({}), 'viewer-ended', 'the person does not want to');
+    assert.equal(await enter(null), 'who-unknown', 'an older app does not get around it later');
+    assert.equal(await sim.evaluate(() => sim.agent.sessions.length), 0);
+    assert.equal(await enter({ by: 'password', password: 'lremote-sim-2026' }), 'connected');
+    await sim.evaluate(() => sim.askWho(false));
+    await viewer.evaluate(() => s.on('state', (e) => states.push(e)));
+  });
+
+  await step('who is there: a stop pressed while the link is down brings the question back, a failed try to return does not', async () => {
+    const enter = (rtc = {}, wait = 15_000) => viewer.evaluate(async ([rtc, wait]) => {
+      const host = (await c.devices()).find((d) => d.hosting);
+      let asked = false;
+      const s2 = new nd.ViewerSession(c, host, { viewerIsMac: false, rtc, whoIsThere: async (x) => { asked = true; await c.confirmSession(x.id, 'lremote-sim-2026'); return { by: 'password' }; } });
+      const done = new Promise((ok) => { s2.on('state', (e) => ['ended', 'connected'].includes(e.state) && ok(e.reason ?? e.state)); setTimeout(() => ok('nothing yet'), wait); });
+      await s2.start();
+      const how = await done;
+      window.s = s2;
+      return { how, asked };
+    }, [rtc, wait]);
+    /** What the host sees when nothing comes through any more. */
+    const breakOff = (how) => sim.evaluate(async (how) => {
+      const s = sim.agent.sessions[0];
+      while (!s.statsTimer) await new Promise((r) => setTimeout(r, 20));
+      Object.defineProperty(s, 'lost', { get: () => true });
+      if (how === 'stop') sim.agent.stop();
+      else s.end(how);
+    }, how);
+    await sim.evaluate(() => { sim.agent.stop(); sim.askWho(true); });
+    await until('free', async () => !(await simState()).controlled);
+    assert.deepEqual(await enter(), { how: 'connected', asked: true });
+    await breakOff('link-failed');
+    assert.deepEqual(await enter({ iceTransportPolicy: 'relay' }, 2000), { how: 'nothing yet', asked: false }, 'a try without a way through');
+    assert.deepEqual(await enter(), { how: 'connected', asked: false }, 'and the next one, which takes its place');
+    await breakOff('link-failed');
+    assert.deepEqual(await enter(), { how: 'connected', asked: false });
+    await breakOff('stop');
+    assert.deepEqual(await enter(), { how: 'connected', asked: true }, 'somebody at the machine ended it');
+    // The other person's own goodbye, while the direct way was down.
+    await breakOff('viewer-ended');
+    assert.deepEqual(await enter(), { how: 'connected', asked: true });
+    // A goodbye that never came through, because the whole network was gone.
+    await breakOff('link-failed');
+    await until('ended', () => viewer.evaluate(() => s.state === 'ended'));
+    await viewer.evaluate(() => s.end());
+    assert.deepEqual(await enter(), { how: 'connected', asked: true }, 'the device says that its person had ended it');
+    // Stop at this machine after the session is gone already.
+    await breakOff('link-failed');
+    await sim.evaluate(() => sim.agent.stop());
+    assert.deepEqual(await enter(), { how: 'connected', asked: true });
+    // A made-up replacement on a link that works.
+    await viewer.evaluate(() => { s.client.send({ t: 'session.end', sessionId: s.id, reason: 'replaced' }); s.finish('disconnected'); });
+    await until('free', () => sim.evaluate(() => sim.agent.sessions.length === 0));
+    assert.deepEqual(await enter(), { how: 'connected', asked: true });
+    await sim.evaluate(() => sim.askWho(false));
+    await viewer.evaluate(() => { s.on('stream', (st) => { document.getElementById('video').srcObject = st; }); s.on('state', (e) => states.push(e)); });
+  });
+
   await step('the person at the machine presses stop', async () => {
     await sim.evaluate(() => sim.agent.stop());
     await until('ended', () => viewer.evaluate(() => states.at(-1).state === 'ended' && states.at(-1).reason === 'host-stopped'));

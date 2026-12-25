@@ -11,8 +11,10 @@ const REASONS: Record<string, string> = {
   host_offline: 'Máy kia không trực tuyến.',
   same_device: 'Không thể điều khiển chính máy này.',
   revoked: 'Thiết bị đã bị thu hồi.',
-  // From a later version on the other machine, which this one cannot answer.
-  'who-unknown': `Máy kia cần quét khuôn mặt, vân tay hoặc nhập mật khẩu mỗi lần vào. Cập nhật ${APP_NAME} trên thiết bị này, hoặc tải lại trang.`,
+  access_needed: 'Mã qua email của Cloudflare đã hết hạn. Xác nhận lại rồi vào.',
+  'who-timeout': 'Chưa kịp xác nhận là bạn. Kết nối lại rồi thử lần nữa.',
+  'who-refused': 'Chưa xác nhận được là bạn.',
+  'who-unknown': `Máy kia cần quét khuôn mặt, vân tay hoặc nhập mật khẩu mỗi lần vào. Cập nhật ${APP_NAME} trên thiết bị này. Đang dùng trang web thì cập nhật máy làm máy chủ rồi tải lại trang.`,
   disconnected: 'Máy kia mất kết nối.',
   lost: 'Mất kết nối với máy kia.',
   offline: `Máy này không tới được máy chủ ${APP_NAME}. Kiểm tra mạng của máy này, rồi tới máy chủ.`,

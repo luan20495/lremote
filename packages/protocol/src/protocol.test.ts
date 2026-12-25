@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, isTrickyFile, safeFileName, type DeviceCert, type InputEvent,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, isTrickyFile, safeFileName, checkPasskey, parsePasskey, passkeyMessage, whoChallenge, toBase64Url, type DeviceCert, type InputEvent, type Passkey,
 } from './index.js';
 
 const ACC = 'acc';
@@ -230,4 +230,53 @@ test('guarded input: the layout that input.c reads', () => {
   assert.equal(hex({ t: 'k', n: 1, c: 'ArrowUp', d: false }), '6b48e000');
   assert.equal(hex({ t: 'x', n: 1, s: 'ế' }), '78bf1e');
   assert.equal(hex({ t: 'r', n: 1 }), '72');
+});
+
+test('a passkey answer counts only for this question, from this device, and with the person checked', async () => {
+  const device = await generateDeviceKey();
+  const other = await generateDeviceKey();
+  const b64 = (b: ArrayBuffer | Uint8Array) => toBase64Url(b);
+  const text = (s: string) => new TextEncoder().encode(s);
+  const pairs = {
+    [-7]: { ...(await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'])), how: { name: 'ECDSA', hash: 'SHA-256' } },
+    [-257]: { ...(await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign'])), how: { name: 'RSASSA-PKCS1-v1_5' } },
+  };
+  /** As authenticators write ECDSA signatures. */
+  const der = (raw: Uint8Array) => {
+    const int = (n: Uint8Array) => {
+      while (n.length > 1 && n[0] === 0 && n[1]! < 128) n = n.subarray(1);
+      return n[0]! > 127 ? [2, n.length + 1, 0, ...n] : [2, n.length, ...n];
+    };
+    const both = [...int(raw.subarray(0, 32)), ...int(raw.subarray(32))];
+    return new Uint8Array([0x30, both.length, ...both]);
+  };
+  for (const alg of [-7, -257] as const) {
+    const pair = pairs[alg];
+    const plain = { id: 'cred', rp: 'lremote.example.com', alg, key: b64(await crypto.subtle.exportKey('spki', pair.publicKey)) };
+    const key: Passkey = { ...plain, sig: await sign(device.privateKey, passkeyMessage('phone', plain)) };
+    const answer = async (o: { nonce?: string; type?: string; flags?: number; rp?: string } = {}) => {
+      const client = text(JSON.stringify({ type: o.type ?? 'webauthn.get', challenge: o.nonce ?? 'nonce-1', origin: 'https://lremote.example.com' }));
+      const data = new Uint8Array(37);
+      data.set(new Uint8Array(await crypto.subtle.digest('SHA-256', text(o.rp ?? plain.rp))));
+      data[32] = o.flags ?? 5;
+      const raw = new Uint8Array(await crypto.subtle.sign(pair.how, pair.privateKey, new Uint8Array([...data, ...new Uint8Array(await crypto.subtle.digest('SHA-256', client))])));
+      return { by: 'passkey' as const, data: b64(data), client: b64(client), sig: b64(alg === -7 ? der(raw) : raw) };
+    };
+    const good = await answer();
+    for (let i = 0; i < 20; i++) assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', await answer()), true, String(alg));
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-2', good), false, 'an old answer');
+    assert.equal(await checkPasskey('phone', other.publicKey, key, 'nonce-1', good), false, 'a passkey that the device did not sign');
+    assert.equal(await checkPasskey('tablet', device.publicKey, key, 'nonce-1', good), false);
+    assert.equal(await checkPasskey('phone', device.publicKey, null, 'nonce-1', good), false);
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', await answer({ flags: 1 })), false, 'touched, but nobody was recognised');
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', await answer({ type: 'webauthn.create' })), false);
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', await answer({ rp: 'example.org' })), false);
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', { ...good, sig: `${good.sig.slice(0, -4)}AAAA` }), false);
+    assert.equal(await checkPasskey('phone', device.publicKey, key, 'nonce-1', { ...good, data: 'x', client: '{', sig: '' }), false);
+  }
+  const asked = await whoChallenge('n', 's', 'host');
+  assert.match(asked, /^[\w-]{43}$/);
+  for (const [n, s, host] of [['m', 's', 'host'], ['n', 't', 'host'], ['n', 's', 'another host']]) assert.notEqual(await whoChallenge(n!, s!, host!), asked, 'an answer for one machine is none for another');
+  assert.equal(parsePasskey({ id: 'a', rp: 'b', alg: -8, key: 'c', sig: 'd' }), null);
+  assert.equal(parsePasskey(null), null);
 });

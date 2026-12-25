@@ -1,6 +1,6 @@
 import {
-  deviceCode, MAX_LONG_TEXT, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
-  type DeviceView, type HostControl, type ServerMessage, type SignalPayload,
+  checkPasskey, deviceCode, MAX_LONG_TEXT, newNonce, parseInput, parseViewerControl, SignalSigner, SignalVerifier, whoChallenge,
+  type DeviceView, type HostControl, type ServerMessage, type SignalPayload, type WhoAnswer,
 } from '@lremote/protocol';
 import type { GuardNews, HostAgent, HostCursor, HostSeat } from './host.js';
 import { HostVideo, startFast } from './host-video.js';
@@ -12,6 +12,12 @@ import { fitsOneMessage } from './viewer.js';
 
 /** While files are on their way through the relay, this part of the session's share is theirs, and more when the picture leaves some. */
 const FILE_SHARE = 0.25;
+
+/** Time to find one's glasses and type a password. */
+const WHO_MS = 90_000;
+
+/** Ends that nobody chose. Any other one, such as a press on stop while the link was down, means a new question next time. */
+const BREAKS = new Set(['link-failed', 'disconnected', 'replaced', 'timeout']);
 
 /** One session, seen from the machine being controlled: consent, the encrypted link and what the viewer sends. */
 export class HostSession {
@@ -96,17 +102,24 @@ export class HostSession {
     if (this.ended) return;
     if (m.t === 'session.ended') {
       if (m.reason === 'disconnected' && this.pc?.connectionState === 'connected') return;
-      return this.close();
+      // Only this side knows whether the same device took its own place.
+      return this.close(m.reason === 'replaced' ? 'viewer-ended' : m.reason);
     }
+    if (m.t === 'session.confirmed') return this.onWho?.(true);
     if (m.t !== 'signal') return;
     const p = await this.verifier.open(m.body, m.sig);
     if (p.kind === 'request' && !this.pc) {
+      if (this.asked) return;
+      this.asked = true;
       clearTimeout(this.failTimer);
-      // Wait for consent outside the queue, so a cancel from the other side still gets through.
-      void this.accept().catch((e: unknown) => {
+      if (p.fresh === true) this.agent.askAgain(this.peerId);
+      // Wait for people outside the queue, so a cancel from the other side still gets through.
+      void this.whoIsThere(p.who === true).then((ok) => (ok ? this.accept() : undefined)).catch((e: unknown) => {
         console.error('host:', e);
         this.end('no-permission');
       });
+    } else if (p.kind === 'me') {
+      if (p.nonce === this.nonce) this.onWho?.(await this.believes(p.answer));
     } else if (p.kind === 'restart') {
       await this.restart();
     } else if (p.kind === 'answer' && this.pc) {
@@ -119,6 +132,30 @@ export class HostSession {
       if (this.pc?.remoteDescription && this.pc.signalingState === 'stable') await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
+  }
+
+  private asked = false;
+  private nonce = '';
+  private onWho: ((yes: boolean) => void) | null = null;
+  /** Asks for the person before anything else happens. False: the session has ended. */
+  private async whoIsThere(knows: boolean): Promise<boolean> {
+    if (!(await this.agent.bridge.asksWho?.(this.peer.publicKey, knows || this.peer.platform === 'web')) || this.agent.mayReturn(this.peerId)) return !this.ended;
+    // The device could answer before, so this is not merely an app from before 0.1.20. A page is as new as the last time it was loaded.
+    if (!knows) return this.end('who-unknown'), false;
+    this.nonce = newNonce();
+    const answer = new Promise<boolean>((ok) => (this.onWho = ok));
+    this.failTimer = setTimeout(() => this.end('who-timeout'), WHO_MS);
+    await this.signal({ kind: 'who', nonce: this.nonce });
+    const yes = await answer;
+    clearTimeout(this.failTimer);
+    this.onWho = null;
+    if (!yes) this.end('who-refused');
+    return !this.ended;
+  }
+  private async believes(a: WhoAnswer): Promise<boolean> {
+    if (a.by === 'passkey') return checkPasskey(this.peer.id, this.peer.publicKey, this.peer.passkey, await whoChallenge(this.nonce, this.id, this.agent.client.identity!.publicKey), a);
+    // A page in a browser cannot ask the system, and the server speaks for a password, not the viewer.
+    return a.by === 'system' && ['mac', 'windows'].includes(this.peer.platform);
   }
 
   private async accept(): Promise<void> {
@@ -383,12 +420,14 @@ export class HostSession {
   end(reason: string): void {
     if (this.ended) return;
     this.agent.client.send({ t: 'session.end', sessionId: this.id, reason });
-    this.close();
+    this.close(reason);
   }
 
-  private close(): void {
+  private close(reason: string): void {
     if (this.ended) return;
     this.ended = true;
+    // Replaced: the same device came back before its old session was given up.
+    const how = !BREAKS.has(reason) ? 'chosen' : !this.statsTimer ? 'never-began' : this.lost || reason === 'replaced' ? 'broke-off' : 'chosen';
     this.reportRelay(true);
     clearTimeout(this.failTimer);
     clearInterval(this.statsTimer);
@@ -399,6 +438,6 @@ export class HostSession {
     this.pc?.close();
     this.seat?.guard?.listen(null);
     if (this.active) void this.seat?.end();
-    this.agent.closed(this);
+    this.agent.closed(this, how);
   }
 }

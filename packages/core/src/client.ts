@@ -1,6 +1,6 @@
 import {
-  APP_NAME, approvalMessage, enroller, findRoot, generateDeviceKey, isTrusted, loginMessage, newSalt, passwordProblem, PROTOCOL_VERSION, prover, seal, sign, stretch, toBase64Url, tokenMessage, unseal,
-  type Alert, type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type Proof, type ProofAnswer, type ServerMessage,
+  APP_NAME, approvalMessage, enroller, findRoot, generateDeviceKey, isTrusted, loginMessage, newSalt, passkeyMessage, passwordProblem, PROTOCOL_VERSION, prover, seal, sign, stretch, toBase64Url, tokenMessage, unseal,
+  type Alert, type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type Passkey, type RelayUsage, type Platform, type Proof, type ProofAnswer, type ServerMessage,
 } from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 import { HttpChannel } from './http-channel.js';
@@ -23,6 +23,8 @@ interface Events {
   signedOut: void;
   /** The sign-in ran out, see signInAgain(). A running session goes on. */
   signInAgain: void;
+  /** From the internet, the server wants the code that Cloudflare mails first. Loading the page again asks for it. A running session goes on. */
+  accessNeeded: void;
   /** Something the owner should hear about at once; see alertText(). */
   alert: Alert;
   /** The machine just changed networks or came back online. */
@@ -44,6 +46,8 @@ export class LRemoteClient extends Emitter<Events> {
   link: LinkState = 'offline';
   private token: { value: string; expiresAt: number } | null = null;
   private refreshing: Promise<void> | null = null;
+  /** What `/access` on the server gave a window of this app after Cloudflare's code; for a sign-in from the internet. Browsers have a cookie instead. */
+  pass = '';
   private ws: WebSocket | HttpChannel | null = null;
   /** WebSocket failures in a row before it ever opened; from 2 on, the HTTPS channel is used. */
   private refused = 0;
@@ -114,7 +118,12 @@ export class LRemoteClient extends Emitter<Events> {
     const r = await this.enroll('register', p);
     // Asked for apart from the rest, because only then is there a key to encrypt them with. The account exists by now, and
     // this device is its only one: without codes it can still go on and make new ones, so that must not look like a failed sign-up.
-    const recoveryCodes = await this.renewRecoveryCodes(p.password).catch((e) => (console.warn('no recovery codes yet:', e), []));
+    const recoveryCodes = await this.renewRecoveryCodes(p.password).catch((e) => {
+      // Unless the server has thrown this device out again.
+      if (!this.identity) throw e;
+      console.warn('no recovery codes yet:', e);
+      return [];
+    });
     return { me: r.me, recoveryCodes };
   }
 
@@ -150,7 +159,8 @@ export class LRemoteClient extends Emitter<Events> {
     };
     this.accept(r);
     await this.opts.store.save(this.identity);
-    if (r.me.device.status === 'approved') await this.pinRoot();
+    // Done later with the first list of devices if it fails now. The device is in by this time, and until then nobody is trusted.
+    if (r.me.device.status === 'approved') await this.pinRoot().catch((e: unknown) => console.warn('nothing pinned yet:', e));
     return r;
   }
 
@@ -302,6 +312,16 @@ export class LRemoteClient extends Emitter<Events> {
     return this.reloadMe();
   };
 
+  // --- Who is there, see who.ts in the protocol package ---
+
+  /** Proves the password for one session, whose host has asked. */
+  confirmSession = (sessionId: string, password: string) => this.confirmed(`/sessions/${sessionId}/confirm`, password);
+  /** Face ID or a fingerprint from now on. `k`: what WebAuthn gave. */
+  setPasskey = async (password: string, k: Omit<Passkey, 'sig'>): Promise<void> => {
+    const id = this.need();
+    await this.confirmed('/passkey', password, { ...k, sig: await sign(id.privateKey, passkeyMessage(id.deviceId, k)) });
+  };
+
   // --- Devices ---
 
   /** The desktop app has several windows sharing one key store, so reload before checking or changing pins. */
@@ -440,7 +460,7 @@ export class LRemoteClient extends Emitter<Events> {
     try {
       r = await (this.opts.fetch ?? fetch)(`${serverUrl}/api/v1${path}`, {
         method,
-        headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(this.pass ? { 'x-lremote-access': this.pass } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(15_000),
       });
@@ -455,6 +475,7 @@ export class LRemoteClient extends Emitter<Events> {
       throw new ApiError(r.status, 'bad_response', `Địa chỉ này không phải máy chủ ${APP_NAME}.`);
     }
     if (r.status === 404 && !data?.code) throw new ApiError(404, 'no_such_call', data?.message ?? 'Lỗi 404');
+    if (data?.code === 'access_needed') this.emit('accessNeeded', undefined);
     if (!r.ok) throw new ApiError(r.status, data?.code ?? 'error', data?.message ?? `Lỗi ${r.status}`);
     return data as T;
   }
@@ -531,7 +552,10 @@ export class LRemoteClient extends Emitter<Events> {
         if (this.live.has(m.sessionId)) ws.send(JSON.stringify({ t: 'session.resume', sessionId: m.sessionId } satisfies ClientMessage));
       }
       else if (m.t === 'signed-out') void this.forget();
-      else if (m.t !== 'pong') this.emit('message', m);
+      else if (m.t !== 'pong') {
+        if (m.t === 'error' && m.code === 'access_needed') this.emit('accessNeeded', undefined);
+        this.emit('message', m);
+      }
     };
     ws.onclose = (e: { code: number }) => {
       clearInterval(beat);

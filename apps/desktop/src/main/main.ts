@@ -7,10 +7,12 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { adminInput, changeAdminInput, listedDevices } from './admin-input.js';
-import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer, withService } from './local-server.js';
+import { askServer, changeService, localServer, serverConfigFile, serverSettings, serviceStatus, startLocalServer, stopLocalServer, withService } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
 import { chooseFiles } from './choose-files.js';
 import { FileStore } from './file-store.js';
+import { askForPass } from './pass.js';
+import { askPerson } from './who.js';
 import type { FromMacKeys } from './mac-keys-process.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
@@ -255,7 +257,7 @@ handle(fromUi, 'app:info', () => ({ platform: PLATFORM, name: hostname().replace
 handle(fromUi, 'app:status', status);
 handle(fromUi, 'app:settings', (p: unknown) => {
   const patch = cleanPatch(p);
-  if (patch.access === 'direct' && settings().access !== 'direct' && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
+  if (((patch.access === 'direct' && settings().access !== 'direct') || (patch.askWho === false && settings().askWho)) && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
   const { hosting, ...rest } = patch;
   saveSettings(rest);
   // Devices in control hear at once what they may still do.
@@ -296,6 +298,8 @@ handle(fromUi, 'app:start-server', async () => {
   return s;
 });
 handle(fromUi, 'app:server-config', () => shell.openPath(serverConfigFile()));
+handle(fromUi, 'app:server-settings', () => serverSettings());
+handle(fromUi, 'app:who', (name: unknown) => askPerson(String(name)));
 handle(fromUi, 'app:stop-server', () => stopLocalServer());
 /** Off by default, and only for someone at the PC: Windows shows its administrator prompt where a remote session cannot reach it. */
 handle(fromUi, 'app:service', async (what: unknown) => {
@@ -370,6 +374,7 @@ handle(fromUi, 'app:stop-session', () => stopSession());
 handle(fromUi, 'app:connect', (id: unknown, name: unknown) => {
   if (typeof id === 'string' && typeof name === 'string') openRemote(id, name.slice(0, 80));
 });
+handle(fromUi, 'app:pass', (server: unknown) => askForPass(String(server), ui));
 handle(fromUi, 'app:pin-cert', (origin: unknown, fingerprint: unknown) => {
   const key = new URL(String(origin)).host;
   if (rejected.get(key) !== fingerprint) return false;
@@ -446,6 +451,16 @@ handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
 handle(fromAgent, 'host:refused', (id: string) => host.refused(id));
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
+/** Once a device has come with an app that knows the question, it never gets around it again with an older one. */
+handle(fromAgent, 'host:asks-who', (publicKey: unknown, knows: unknown) => {
+  const { answers, askWho } = settings();
+  const known = answers.includes(String(publicKey));
+  if (knows === true && !known && isKey(publicKey)) {
+    saveSettings({ answers: [...answers, publicKey].slice(-500) });
+    broadcast();
+  }
+  return askWho && (knows === true || known);
+});
 const notify = (title: string, body: string) => {
   const n = new Notification({ title, body });
   n.on('click', showUi);

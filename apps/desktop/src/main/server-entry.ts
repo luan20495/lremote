@@ -4,7 +4,7 @@ type Ask = { id: number } & ({ do: 'stop' } | { do: 'emails' } | { do: 'reset-pa
 const port = (process as unknown as { parentPort: { postMessage(m: unknown): void; on(e: 'message', fn: (e: { data: Ask }) => void): void } }).parentPort;
 try {
   const r = await start(loadConfig());
-  port.postMessage({ ok: true, port: r.port, fingerprint: r.fingerprint, code: shortPrint(r.fingerprint!), tunnel: r.tunnelPort, addresses: lanAddresses().map((ip) => `https://${ip}:${r.port}`) });
+  port.postMessage({ ok: true, port: r.port, fingerprint: r.fingerprint, code: shortPrint(r.fingerprint!), tunnel: r.tunnelPort, access: r.access, addresses: lanAddresses().map((ip) => `https://${ip}:${r.port}`) });
   port.on('message', async ({ data: m }) => {
     if (m.do === 'stop') return void r.close().then(() => process.exit(0));
     try {

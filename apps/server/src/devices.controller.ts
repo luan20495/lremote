@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { letInBy, type IceAnswer } from '@lremote/protocol';
+import { letInBy, parsePasskey, type IceAnswer } from '@lremote/protocol';
 import type { Request, Response } from 'express';
-import { AllowPending, AuthGuard, AuthService, CONFIG, whereFrom, Who, type Principal } from './auth.js';
-import type { Config } from './config.js';
+import { AllowPending, AuthGuard, AuthService, whereFrom, Who, type Principal } from './auth.js';
+import { CONFIG, type Config } from './config.js';
 import { DeviceService } from './devices.js';
 import { Gateway } from './gateway.js';
 import { fail, Pairing } from './limits.js';
@@ -73,6 +73,24 @@ export class DeviceController {
     // Older apps end up here for every device; the answer tells them to update.
     if (!self && (await this.devices.row(who.accountId, target))?.status === 'approved') await this.auth.confirm(who, {}, '');
     await this.devices.revoke(who.accountId, who.device, target, false, this.place(q));
+  }
+  /** Face ID or a fingerprint for this device, in place of the password at the start of a session. */
+  @Post('passkey')
+  @HttpCode(200)
+  async passkey(@Who() who: Principal, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
+    const { body, reply } = await this.auth.confirm(who, b ?? {}, 'POST /passkey');
+    const k = parsePasskey(body);
+    if (!k) throw fail(400, 'invalid', 'passkey không hợp lệ');
+    await this.devices.setPasskey(who, k, this.place(q));
+    return reply({ ok: true });
+  }
+  /** The password in answer to a host that asks who is there. */
+  @Post('sessions/:id/confirm')
+  @HttpCode(200)
+  async confirmSession(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined) {
+    const c = await this.auth.confirm(who, b ?? {}, `POST /sessions/${uuid(id)}/confirm`);
+    if (!this.gateway.confirmed(uuid(id), who.device.id)) throw fail(409, 'session_gone', 'Phiên này đã kết thúc.');
+    return c.reply({ ok: true });
   }
   @Get('history')
   history(@Who() who: Principal) {

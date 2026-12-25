@@ -1,8 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import type { IceAnswer } from '@lremote/protocol';
-import { CONFIG } from './auth.js';
-import type { Config } from './config.js';
+import { CONFIG, type Config } from './config.js';
 import { Db } from './db.js';
 
 type IceServer = IceAnswer['iceServers'][number];

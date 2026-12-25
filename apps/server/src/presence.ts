@@ -14,6 +14,8 @@ export interface Conn {
   approved: boolean;
   /** Where it connects from, for the history. */
   place: string | null;
+  /** Cloudflare's door, see access.ts: until when a browser on this connection may start sessions. */
+  passUntil: number;
   send(m: ServerMessage): void;
   close(code: number, reason: string): void;
 }

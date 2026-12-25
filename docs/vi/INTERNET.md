@@ -140,9 +140,64 @@ Khi có người thử mật khẩu, xin vào hay đổi gì trong tài khoản,
 
 Trang đăng nhập luôn mở ra internet, nên hãy đặt mật khẩu dài và không dùng lại ở nơi khác. Người lạ thử sai quá nhiều thì máy chủ tạm không nhận thiết bị mới từ ngoài trong một ngày. Khi đó, trên một máy đã duyệt mở **Thiết bị** > **Thêm thiết bị** > **Thiết bị mới báo máy chủ tạm không nhận?** và bấm nút ở đó. Máy đã duyệt không bị ảnh hưởng.
 
-## 7. Kiểm tra
+## 7. Mã qua email trước trang web (nên làm, từ bản 0.1.20)
 
-- [ ] Điện thoại tắt Wi-Fi, dùng 4G, mở `https://remote.example.com`: thấy trang đăng nhập, không có cảnh báo chứng chỉ.
+Bật lên thì ai mở trang web từ internet cũng phải nhập mã mà Cloudflare gửi vào email của bạn, mỗi ngày một lần, rồi mới thấy trang đăng nhập. Thiết bị mới cũng vậy, kể cả app: chưa có mã thì không thử được mật khẩu.
+
+App trên các máy đã duyệt vẫn chạy như cũ, không hỏi mã. Trong cùng mạng, mở bằng địa chỉ nội bộ thì cũng không hỏi.
+
+**Chi phí:** gói Free của Zero Trust dùng được tới 50 người. Cloudflare vẫn bắt nhập thẻ khi mở gói này, và ghi rõ là không trừ tiền.
+
+**Làm đúng thứ tự: Cloudflare trước, LRemote sau.**
+
+**Làm khi đang ngồi ở mạng nhà, cạnh PC.** Từ bước A5 tới khi xong bước A6, app ở ngoài mạng không vào được máy chủ. Máy trong mạng nhà dùng địa chỉ nội bộ (dạng `https://192.168.1.10:8787`) không bị ảnh hưởng, nên có sai thì vẫn sửa được ngay tại đó.
+
+**A. Trong Cloudflare**
+
+1. Mở **Zero Trust**. Lần đầu thì đặt tên nhóm (team name) và chọn gói **Free**. Tên này xem lại được ở **Zero Trust** > **Settings**.
+2. Vào **Integrations** > **Identity providers** > **Add new identity provider** > **One-time PIN**.
+3. Vào **Access controls** > **Applications** > **Create new application** > **Self-hosted and private** > **Add public hostname**, chọn `remote.example.com`.
+4. Ở **Access policies**, tạo một policy: Action là **Allow**, Include là **Emails**, điền đúng email của bạn.
+5. Đặt **Session Duration** là **24 hours**, rồi bấm **Create**.
+6. Mở lại ứng dụng đó bằng **Edit** > **Destinations** > **Public path overrides** > **Manage public paths**. Thêm hai mẫu `/api/*` và `/ws`, bấm **Apply** rồi **Save**.
+7. Vẫn trong **Edit**, mở **Additional settings**, chép **Application Audience (AUD) Tag**.
+
+Bước 6 là để app trên máy tính vẫn vào được. **Thiếu bước này hoặc gõ sai mẫu thì mọi app ở ngoài mạng mất kết nối**, kể cả máy đã duyệt. Sửa lại cho đúng, hoặc xoá ứng dụng trong Cloudflare, là app tự nối lại, không phải duyệt lại.
+
+**B. Trên PC làm máy chủ**
+
+1. LRemote > **Cài đặt** > **Cấu hình qua internet**. Tìm hai dòng dưới đây, **bỏ dấu `#` ở đầu dòng**, điền rồi lưu. Tệp tạo từ bản cũ không có sẵn hai dòng này thì thêm vào cuối:
+
+```
+ACCESS_TEAM=tên nhóm
+ACCESS_AUD=chuỗi AUD vừa chép
+```
+
+2. Bấm **Áp dụng cấu hình**, hoặc thoát LRemote ở khay rồi mở lại.
+3. Xem ở **Cài đặt** > **Máy chủ**: phải thấy **Mã qua email trước trang web: đang bật**, kèm đúng tên nhóm.
+
+**Bước 3 là bước quan trọng nhất.** Nếu ở đó ghi **đang tắt** thì điện thoại vẫn bị Cloudflare hỏi mã, nhìn như đã xong, nhưng người lạ vẫn thử được mật khẩu qua đường dành cho app. Dòng nào trong tệp sai thì mục này ghi số dòng.
+
+**C. Thử**
+
+1. Trên điện thoại, mở trang web ở một thẻ riêng tư: Cloudflare hỏi email, gửi mã, nhập xong mới thấy trang đăng nhập.
+2. Trên máy tính khác đã duyệt, app vẫn nối bình thường. Thử từ mạng khác, ví dụ phát 4G từ điện thoại, vì trong mạng nhà app có thể không đi qua Cloudflare.
+
+Nhập đúng mã mà trang báo **máy chủ LRemote chưa công nhận** thì tên nhóm hoặc chuỗi AUD chưa khớp. App trên các máy đã duyệt không bị ảnh hưởng.
+
+Vào bằng VPN như Tailscale thì máy chủ coi là từ ngoài, mà không có chỗ nhập mã, nên trình duyệt và thiết bị mới phải đi qua địa chỉ của Cloudflare.
+
+Bỏ một email khỏi policy thì người đó vẫn mở được trang tới hết ngày, và vẫn cần mật khẩu.
+
+Không thấy email thì xem thư rác, người gửi là `noreply@notify.cloudflare.com`. Nhập sai email thì Cloudflare vẫn báo đã gửi mã, nhưng không gửi.
+
+**Hết một ngày:** phiên đang điều khiển không bị ngắt. Mở phiên mới hoặc tải lại trang thì nhập mã mới. Trình duyệt vẫn được duyệt, không phải so mã lại.
+
+**Muốn bỏ:** xoá hai dòng `ACCESS_` trên PC và áp dụng cấu hình trước, rồi xoá ứng dụng trong Cloudflare. Không vào được bằng web thì vẫn vào PC được bằng app đã duyệt, hoặc trong cùng mạng.
+
+## 8. Kiểm tra
+
+- [ ] Điện thoại tắt Wi-Fi, dùng 4G, mở `https://remote.example.com`: thấy trang đăng nhập (hoặc trang hỏi mã, nếu đã làm mục 7), không có cảnh báo chứng chỉ.
 - [ ] Đăng nhập, so mã, duyệt: điều khiển được PC. Dòng ở góc ghi "Internet, nối thẳng" hoặc "Internet, qua máy chủ".
 - [ ] Khởi động lại PC, đợi vài phút: nối lại được mà không phải làm gì, nếu đã chọn tự đăng nhập.
 

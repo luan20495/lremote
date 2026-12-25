@@ -81,6 +81,8 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `GET /devices` | token | | `DeviceView[]`, including revoked ones |
 | `POST /devices/:id/approve` | token | proof with `{signature}` | sealed `{ok}` |
 | `POST /devices/:id/revoke` | token | proof with `{cascade: true}` or `{keep: [ids]}` | sealed `{ok}`. `also_let_in` (409): the device has let in others that `keep` does not name |
+| `POST /passkey` | token | proof with `{id, rp, alg, key, sig}` | sealed `{ok}`. Face ID or a fingerprint for this device; `sig` is made with the device key |
+| `POST /sessions/:id/confirm` | token of the viewer | proof | sealed `{ok}`; tells the host. `session_gone` (409) |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
 | `DELETE /devices/:id` | token | | 204. Turns away a pending device, or signs oneself out |
 | `GET /history` | token | | `HistoryItem[]`: the latest 200, and the latest 50 lines about sign-ins apart. `count`: failures of one day and address, joined. `place`: address, and country where known |
@@ -90,7 +92,16 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `proof_gone` (too slow; ask for the password again), `old_server`, `bad_response` (somebody between the app and the server answered; the change may not have happened), `server_key` (`server.key` is lost; set a new password on the server machine), `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `proof_gone` (too slow; ask for the password again), `old_server`, `access_needed` (see below), `bad_response` (somebody between the app and the server answered; the change may not have happened), `server_key` (`server.key` is lost; set a new password on the server machine), `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
+
+### Behind Cloudflare Access
+
+Since 0.1.20, where the server's settings name a team and an application (`ACCESS_TEAM`, `ACCESS_AUD`). Cloudflare asks for a code by email before it shows a page. `/api` and `/ws` are left open there, so the server decides about those. What comes from the internet without a **pass** is refused with `access_needed` (403, or as an `error` on the message link) for:
+
+- browsers: `/auth/proof`, `/auth/login`, `/auth/token` and `session.open`
+- any device that the account does not know: signing in and signing up, before a password is tried
+
+Apps that the account knows need no pass, and neither does anyone in the local network. A hosted server (`TRUST_PROXY=1`) takes everybody for an outsider. A browser gets its pass as a cookie with the page, for as long as Cloudflare's own lasts, a day at most, so load the page again. An app opens `/access` on the server in a window, takes the cookie `__Host-lremote-access` from it and sends the value as `X-LRemote-Access`; `client.pass` does that. The event `accessNeeded` tells when. A session that runs goes on.
 
 ### The password is proved, not sent
 
@@ -151,10 +162,25 @@ Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 mes
 
 **Handshake.** `body` is JSON `{sessionId, from, to, seq, payload}`, with `seq` counting up from 1.
 
-1. The viewer sends `session.open`, then `payload {kind:'request', name}`.
-2. The host checks the signature and the trust chain. In direct mode, the default, it sends `{kind:'offer', sdp}` at once. In ask mode it first waits up to 30 seconds for the person there to allow it.
+1. The viewer sends `session.open`, then `payload {kind:'request', name, who: true}`. `who`: it can answer the question below.
+2. The host checks the signature and the trust chain. Then it may ask [who is there](#who-is-there). In direct mode, the default, it sends `{kind:'offer', sdp}` at once. In ask mode it first waits up to 30 seconds for the person there to allow it.
 3. The viewer checks the signature and replies with `{kind:'answer', sdp}`.
 4. Both sides exchange `{kind:'ice', candidate}`.
+
+### Who is there
+
+Since 0.1.20, at the start of a session, where the host's person left that on. Give `ViewerSession` the option `whoIsThere`; core does the rest.
+
+1. The host sends `{kind:'who', nonce}` and waits 90 seconds. It does not ask again for 10 minutes after a session that broke off. An end that somebody chose takes that back, also while the link is down. A viewer whose person ended the last session says `fresh: true` in its next `request`, because without a network the host may not have heard of it; `ViewerSession.end()` sees to that.
+2. The viewer asks its person and sends `{kind:'me', nonce, answer}`, or ends the session.
+
+| `answer` | Meaning | Checked by |
+|---|---|---|
+| `{by:'passkey', data, client, sig}` | WebAuthn with user verification; the challenge is `whoChallenge(nonce, sessionId, host's public key)`, so an answer is good for one session with one host | The host, against the device's `passkey` in `DeviceView`, which that device signed with its device key |
+| `{by:'system'}` | An installed app asked Touch ID, the Mac's password or Windows Hello. Not taken from browsers and phones | Nobody else: it is the word of the app, signed with the device key |
+| password | `client.confirmSession(id, password)` calls `POST /sessions/:id/confirm` with a proof. The server then sends the host `{t:'session.confirmed', sessionId}` | The server |
+
+An app from before does not send `who`. The host lets such a device in without a question until it has once come with an app that does; from then on it is turned away with `who-unknown`. Browsers get no such time: their page only has to be loaded again. Other ends: `who-timeout`, `who-refused`. `canUsePasskey()`, `makePasskey()` and `answerWithPasskey()` in core cover the browser's side; `client.setPasskey()` stores a new one.
 
 **When WebSocket is not available.** Safari often refuses `wss` with a self-signed certificate even after the person accepted the page, and some proxies block WebSocket. After two failures in a row `@lremote/core` switches to HTTPS. `client.link` and all events stay the same.
 
@@ -220,6 +246,8 @@ The receiver never uses a name as a path: `safeFileName()` first, then a new fil
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.20: `access_needed` where the server stands behind Cloudflare Access. ▸ Listen to `accessNeeded` and load the page again; in an app set `client.pass`.
+- v1, desktop 0.1.20: the host asks who is there at the start of a session, see section 6. It is on by default. Apps from before go on working until their device has once come with a newer one; web pages from before do not. Update the server first, because the page comes from there: **a browser with the page of an older server is turned away** by a machine that has 0.1.20 already. ▸ Give `ViewerSession` the option `whoIsThere`.
 - v1, desktop 0.1.19: the password is proved, not sent, see section 4. Update the server first: **an app of 0.1.19 cannot sign in or change the account on an older server** (`old_server`), but goes on working with it otherwise. Older apps work with a new server as before.
   - A viewer that hears `host_offline` within 15 seconds of starting asks again every second, with the same session id: the other machine may only be coming back. `open` and `request` may therefore arrive more than once.
 - v1, desktop 0.1.18: account changes need the password. **Apps before 0.1.18 can no longer approve, revoke or let devices in** (`password_needed`); everything else goes on working for them, sessions included.

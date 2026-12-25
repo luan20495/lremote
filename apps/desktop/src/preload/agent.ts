@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('host', {
   },
   canInput: call('host:can-input'),
   clipboardEnabled: call('host:clipboard-enabled'),
+  asksWho: call('host:asks-who'),
   locked: call('host:locked'),
   refused: call('host:refused'),
   input: (id: string, events: unknown[]) => {

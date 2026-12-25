@@ -15,6 +15,8 @@ export type Consent = 'yes' | 'denied' | 'timeout';
 export interface HostBridge {
   displays(): Promise<DisplayInfo[]>;
   consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
+  /** Whether every session starts with the question who is there. Missing: no. */
+  asksWho?(publicKey: string, knows: boolean): Promise<boolean>;
   /** A place for one more controlling device. Changes nothing that anyone could see before its begin(). */
   seat(p: { id: string; name: string }): HostSeat;
   canInput(): Promise<boolean>;
@@ -66,12 +68,20 @@ interface Events {
  * upload, and graphics cards encode only so many at once.
  */
 export const MAX_SESSIONS = 8;
+/** A connection that breaks off comes back by itself, and nobody should have to scan again for that. */
+const RETURN_MS = 10 * 60_000;
 
 /** The side that receives control, from several devices of the account at the same time. */
 export class HostAgent extends Emitter<Events> {
   sessions: HostSession[] = [];
   /** @internal */
   readonly relay = new RelayBudget();
+  /** Devices whose session broke off, and until when they may come back without being asked again. */
+  private readonly brokeOff = new Map<string, number>();
+  /** @internal */
+  mayReturn = (deviceId: string) => Date.now() < (this.brokeOff.get(deviceId) ?? 0);
+  /** @internal */
+  askAgain = (deviceId: string) => void this.brokeOff.delete(deviceId);
 
   constructor(
     readonly client: LRemoteClient,
@@ -111,6 +121,7 @@ export class HostAgent extends Emitter<Events> {
 
   /** The person at the machine pressed stop. `id`: only this session. */
   stop(reason = 'host-stopped', id?: string): void {
+    if (!id) this.brokeOff.clear();
     for (const s of [...this.sessions]) if (!id || s.id === id) s.end(reason);
   }
   /** Something was copied on this machine, or `from` put it into the clipboard here. */
@@ -133,8 +144,10 @@ export class HostAgent extends Emitter<Events> {
   changed(): void {
     this.emit('active', this.sessions.flatMap((s) => (s.active ? [{ name: s.peerName, deviceId: s.peerId }] : [])));
   }
-  /** @internal */
-  closed(s: HostSession): void {
+  /** @internal A try to come back that failed before it began neither uses up the ten minutes nor makes them longer. */
+  closed(s: HostSession, how: 'broke-off' | 'never-began' | 'chosen'): void {
+    if (how === 'broke-off') this.brokeOff.set(s.peerId, Date.now() + RETURN_MS);
+    else if (how === 'chosen') this.brokeOff.delete(s.peerId);
     this.client.keep(s.id, false);
     if (!this.sessions.includes(s)) return;
     this.sessions = this.sessions.filter((x) => x !== s);

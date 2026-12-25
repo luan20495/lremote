@@ -1,8 +1,9 @@
 import { APP_NAME } from '@lremote/core';
+import type { AccessState } from '@lremote/server';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homeServerEnv } from './server-env.js';
+import { homeServerEnv, readSettings } from './server-env.js';
 import { askService, configureService, installService, readStatus, removeService, serviceSupported, takeBack, updateService } from './service.js';
 import { saveSettings, settings } from './settings.js';
 import { DIST } from './windows.js';
@@ -14,6 +15,8 @@ export interface LocalServer {
   addresses: string[];
   /** Port for a tunnel client on this machine, or null if something else holds it. */
   tunnel: number | null;
+  /** Cloudflare's code before the web page. Missing: the service is from before 0.1.20. */
+  access?: AccessState;
   /** Set when Windows runs the server as a service: the version it runs. */
   service?: string;
 }
@@ -37,11 +40,20 @@ export function serverConfigFile(): string {
 # CF_TURN_API_TOKEN=
 # Cloudflare tính tiền khi quá 1.000 GB mỗi tháng. LRemote tự ngừng dùng TURN ở mức này, tính bằng GB trong 31 ngày gần nhất:
 # RELAY_LIMIT_GB=900
+# Mã qua email của Cloudflare trước khi mở trang web từ internet (Cloudflare Access):
+# ACCESS_TEAM=
+# ACCESS_AUD=
 # Mời người khác tạo tài khoản:
 # SIGNUP_CODE=
 `, { mode: 0o600 });
   }
   return file;
+}
+
+/** What the settings file says now, which the running server may not know yet. */
+export function serverSettings(): { access: boolean; unread: ReturnType<typeof readSettings>['unread'] } {
+  const { values, unread } = readSettings(serverConfigFile());
+  return { access: !!(values['ACCESS_TEAM'] || values['ACCESS_AUD']), unread };
 }
 
 /** Runs the server inside the app, for the local network only. Its data lives in the app's folder. */
@@ -58,7 +70,7 @@ export function startLocalServer(changed: () => void): Promise<LocalServer> {
     p.once('message', (m: { ok: boolean; error?: string } & LocalServer) => {
       if (!m.ok) return reject(new Error(m.error));
       setTimeout(() => proc === p && (failures = 0), 60_000);
-      running = { port: m.port, fingerprint: m.fingerprint, code: m.code, addresses: m.addresses, tunnel: m.tunnel };
+      running = { port: m.port, fingerprint: m.fingerprint, code: m.code, addresses: m.addresses, tunnel: m.tunnel, ...(m.access ? { access: m.access } : {}) };
       // The server belongs to this very app, so pin its certificate straight away.
       saveSettings({ runServer: true, pins: { ...settings().pins, [`localhost:${m.port}`]: m.fingerprint } });
       changed();
@@ -106,7 +118,7 @@ async function followService(changed: () => void): Promise<LocalServer> {
   const look = () => {
     const s = settings().service ? readStatus() : null;
     const before = JSON.stringify(running);
-    running = s && { port: s.port, fingerprint: s.fingerprint, code: s.code, addresses: s.addresses, tunnel: s.tunnel, service: s.version };
+    running = s && { port: s.port, fingerprint: s.fingerprint, code: s.code, addresses: s.addresses, tunnel: s.tunnel, ...(s.access ? { access: s.access } : {}), service: s.version };
     if (JSON.stringify(running) === before) return;
     if (running) saveSettings({ pins: { ...settings().pins, [`localhost:${running.port}`]: running.fingerprint } });
     changed();

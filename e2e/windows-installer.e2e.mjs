@@ -114,6 +114,8 @@ const PASS = 'a rather long password 1';
 const control = async (from, name, administrator = false) => {
   const row = from.ui.locator('.device', { hasText: name });
   await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
+  // This is about getting there at all. Who is there has tests of its own, and the older version does not know the question.
+  await A.ui.evaluate(() => desktop.setSettings({ askWho: false })).catch(() => undefined);
   await row.getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
   const at = Date.now();

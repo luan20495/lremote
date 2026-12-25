@@ -1,9 +1,9 @@
 import { APP_NAME, passwordProblem, qrPath, type Me } from '@lremote/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { desktop, type Status } from '../desktop-api.js';
 import { client, CodeField, Confirm, Dialog, errorText, Password, PASSWORD_HINT } from './common.js';
 import { RightsSetting } from './rights.js';
-import { RelayLine, ResetPassword, ServerAddress } from './server.js';
+import { AccessLine, RelayLine, ResetPassword, ServerAddress } from './server.js';
 
 export function Permissions({ s }: { s: Status }) {
   if (!s.permissions.needed) return null;
@@ -94,6 +94,17 @@ function Service({ s: { service, server } }: { s: Status }) {
   );
 }
 
+/** Devices whose app may be from before 0.1.20. */
+function NotYetAsked({ answers, me }: { answers: string[]; me: Me }) {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    const load = () => void client.devices().then((all) => setNames(all.filter((d) => d.status === 'approved' && d.platform !== 'web' && d.id !== me.device.id && !answers.includes(d.publicKey)).map((d) => d.name)), () => undefined);
+    load();
+    return client.on('devices', load);
+  }, [answers, me.device.id]);
+  return names.length ? <p className="muted small">Chưa vào đây bằng bản mới, nên còn vào được mà không bị hỏi: <b>{names.join(', ')}</b>. Cập nhật {APP_NAME} trên các thiết bị đó rồi vào một lần là xong.</p> : null;
+}
+
 export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; onMe: (me: Me) => void; onSignOut: () => void }) {
   const [pw, setPw] = useState({ current: '', next: '', code: '' });
   const second = me.secondStep === true;
@@ -111,6 +122,8 @@ export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; on
           {mode === 'ask' && <p className="muted small">{Object.keys(s.settings.unattended).length ? `${Object.keys(s.settings.unattended).length} thiết bị vẫn được vào thẳng.` : 'Muốn riêng một thiết bị vào thẳng'}{Object.keys(s.settings.unattended).length ? ' Đổi ở nút ⋯ cạnh từng thiết bị.' : ', bấm nút ⋯ cạnh thiết bị đó.'}</p>}
           {mode === 'direct' && !(s.autostart && s.settings.keepAwake) && <p className="muted small">Muốn vào được cả khi vắng mặt, bật thêm hai mục mở {APP_NAME} và không cho máy ngủ bên dưới.</p>}
         </fieldset>
+        {mode !== 'off' && <label className="check"><input type="checkbox" checked={s.settings.askWho} onChange={(e) => { setAccessError(''); desktop.setSettings({ askWho: e.target.checked }).catch((x) => setAccessError(errorText(x))); }} /><span>Mỗi lần vào phải quét khuôn mặt, vân tay hoặc nhập mật khẩu<br /><span className="muted small">Người đang cầm thiết bị điều khiển tự xác nhận trên thiết bị đó, ở máy này không ai phải bấm gì. Rớt mạng rồi nối lại trong 10 phút thì không hỏi lại.</span></span></label>}
+        {mode !== 'off' && s.settings.askWho && <NotYetAsked answers={s.settings.answers} me={me} />}
         <label className="check"><input type="checkbox" checked={s.settings.clipboard} onChange={(e) => void desktop.setSettings({ clipboard: e.target.checked })} /><span>Dùng chung clipboard (chữ) với máy đang nối<br /><span className="muted small">Áp dụng cả khi máy này điều khiển và khi bị điều khiển. Tắt nếu hay chép mật khẩu mà không muốn máy kia nhận được.</span></span></label>
         <label className="check"><input type="checkbox" checked={s.settings.files} onChange={(e) => void desktop.setSettings({ files: e.target.checked })} /><span>Cho gửi và nhận file khi đang điều khiển<br /><span className="muted small">File gửi tới nằm trong thư mục Tải về, không bao giờ ghi đè. Máy này chỉ gửi đi file được chọn trên chính màn hình của nó.</span></span></label>
         <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở {APP_NAME} khi đăng nhập vào máy</span></label>
@@ -120,6 +133,7 @@ export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; on
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
         {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button>{!s.service.on && <button disabled={s.service.busy} onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}</div>}
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
+        {s.server && <AccessLine server={s.server} />}
         <RelayLine here={!!s.server} />
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
       <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next, pw.code.trim() || undefined).then(() => { void client.reloadMe().then(onMe, () => undefined); setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '', code: '' }); }, (x) => setMsg(errorText(x))); }}>

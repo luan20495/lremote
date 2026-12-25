@@ -78,6 +78,15 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
       const c = await untrustedCert(x, f.serverUrl);
       if (c) return setCert(c);
       if (x instanceof ApiError && x.code === 'code_needed') return setCode('');
+      if (x instanceof ApiError && x.code === 'access_needed') {
+        try {
+          client.pass = (await desktop.pass(LRemoteClient.normalizeUrl(f.serverUrl))) ?? '';
+        } catch (e) {
+          return setError(errorText(e));
+        }
+        if (client.pass) return void submit();
+        return setError('Từ internet cần nhập mã Cloudflare gửi qua email. Bấm Đăng nhập để mở lại cửa sổ đó.');
+      }
       if (x instanceof ApiError && x.code === 'bad_code') setCode('');
       if (mode === 'login' && !(x instanceof ApiError) && client.identity && client.identity !== before) {
         // The server accepted this machine, but its key could not be stored: remove it again, or every try leaves one more waiting.

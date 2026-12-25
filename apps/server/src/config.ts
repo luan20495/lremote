@@ -2,6 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+/** Injects the Config. */
+export const CONFIG = Symbol('CONFIG');
+
 export interface Config {
   port: number;
   host: string;
@@ -23,6 +26,8 @@ export interface Config {
   cloudflareTurn: { keyId: string; apiToken: string } | null;
   /** Bytes that may go through Cloudflare TURN in 31 days. Cloudflare charges above 1,000 GB a month and has no cap of its own. */
   relayLimit: number;
+  /** Cloudflare Access in front of the web page, see access.ts. `issuer` is the team's address. */
+  access: { issuer: string; audience: string; wrong?: 'ACCESS_TEAM' | 'ACCESS_AUD' } | null;
   /** Changed only by tests. */
   cloudflareUrl: string;
   webDir: string | null;
@@ -45,7 +50,22 @@ export interface Config {
   ipLimitScale: number;
 }
 
+/** For the person at the server: a line that was not understood must not look like a door that is closed. */
+export type AccessState = { on: false } | { on: true; team: string; wrong?: 'ACCESS_TEAM' | 'ACCESS_AUD' };
+export const accessState = ({ access }: Config): AccessState =>
+  access ? { on: true, team: new URL(access.issuer).hostname.split('.')[0]!, ...(access.wrong ? { wrong: access.wrong } : {}) } : { on: false };
+
 const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/** A mistake here does not stop the server, because its apps may be the only way back to the PC. It lets no browser in instead. */
+function accessFrom(team: string, audience: string): Config['access'] {
+  if (!team.trim() && !audience.trim()) return null;
+  const name = team.trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/.*$/, '').replace(/\.cloudflareaccess\.com$/, '');
+  const [t, a] = [/^[a-z0-9-]{1,63}$/.test(name), /^[0-9a-f]{64}$/i.test(audience.trim())];
+  const wrong = !t ? 'ACCESS_TEAM' as const : !a ? 'ACCESS_AUD' as const : null;
+  if (wrong) console.error(`${wrong} is not right, so no browser and no new device gets in from the internet. Apps that are approved go on.`);
+  return { issuer: `https://${t ? name : 'invalid'}.cloudflareaccess.com`, audience: a ? audience.trim().toLowerCase() : '', ...(wrong ? { wrong } : {}) };
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const dataDir = resolve(env['DATA_DIR'] ?? './data');
@@ -80,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     turnSecret,
     cloudflareTurn: cfKey && cfToken ? { keyId: cfKey, apiToken: cfToken } : null,
     relayLimit: relayGb * 1e9,
+    access: accessFrom(env['ACCESS_TEAM'] ?? '', env['ACCESS_AUD'] ?? ''),
     cloudflareUrl: 'https://rtc.live.cloudflare.com',
     webDir: env['WEB_DIR'] ? resolve(env['WEB_DIR']) : null,
     // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.

@@ -1,15 +1,16 @@
-import { ApiError, MemoryStore, LRemoteClient, approvalMessage, enroller, generateDeviceKey, loginMessage, newSalt, prover, seal, sign, stretch, tokenMessage, type ServerMessage } from '@lremote/core';
+import { WebSocket as WsClient } from 'ws';
+import { ApiError, MemoryStore, PROTOCOL_VERSION, LRemoteClient, approvalMessage, enroller, generateDeviceKey, loginMessage, newSalt, prover, seal, sign, stretch, tokenMessage, type ServerMessage } from '@lremote/core';
 import assert from 'node:assert/strict';
 import { argon2id } from 'hash-wasm';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign as rsaSign } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
-import { loadConfig } from '../config.js';
+import { accessState, loadConfig } from '../config.js';
 import { openDb } from '../db.js';
 import { isOutside, isPrivate, limitKey, upgradeAddress } from '../origin.js';
 import { codeAt, stepAt } from '../second.js';
@@ -131,13 +132,14 @@ test('signing out fails out loud when neither the server hears of it nor the key
 test('an account whose recovery codes did not arrive is still there, with this device in it', async () => {
   let cut = true;
   const store = new MemoryStore();
-  const c = new LRemoteClient({ store, fetch: async (u, o) => { if (cut && String(u).endsWith('/recovery-codes')) throw new TypeError('offline'); return fetch(u, o); } });
+  const c = new LRemoteClient({ store, fetch: async (u, o) => { if (cut && /\/(recovery-codes|devices)$/.test(String(u))) throw new TypeError('offline'); return fetch(u, o); } });
   clients.push(c);
   const { me, recoveryCodes } = await c.register(p(mail('no-codes')));
   assert.deepEqual([me.device.status, recoveryCodes], ['approved', []]);
   assert.ok(await store.load());
   cut = false;
   assert.equal((await c.renewRecoveryCodes(PASS)).length, 8);
+  assert.ok(await c.trusts(me.device.id, await c.devices()), 'what could not be pinned then is pinned now');
 });
 
 test('new tokens come from the device key, without a password', async () => {
@@ -1464,4 +1466,163 @@ test('never falls back to sending the password when the server claims to be an o
   await assert.rejects(make().login({ ...p(mail('claims')), serverUrl: `http://127.0.0.1:${(old.address() as { port: number }).port}` }), code('old_server'));
   assert.ok(!bodies.join().includes(PASS));
   old.close();
+});
+
+test('the password for one session reaches only its host, and only from its viewer', async () => {
+  const s = await start(settings());
+  const x = await session(s.url, 'who');
+  const id = await x.open();
+  const heard = () => x.toHost.filter((m) => m.t === 'session.confirmed').length;
+  await assert.rejects(x.viewer.confirmSession(id, 'not the password'), code('bad_credentials'));
+  await assert.rejects(x.host.confirmSession(id, PASS), code('session_gone'), 'the host cannot answer its own question');
+  await assert.rejects(x.viewer.confirmSession(randomUUID(), PASS), code('session_gone'));
+  assert.equal(heard(), 0);
+  await x.viewer.confirmSession(id, PASS);
+  await until(() => heard() === 1, 'the host hears it');
+  // A passkey hangs on the device that made it.
+  const k = { id: 'cred', rp: 'lremote.example.com', alg: -7 as const, key: 'AAAA' };
+  await assert.rejects(x.viewer.setPasskey('not the password', k), code('bad_credentials'));
+  await x.viewer.setPasskey(PASS, k);
+  const list = await x.host.devices();
+  assert.equal(list.find((d) => d.id === x.viewer.identity!.deviceId)!.passkey!.id, 'cred');
+  assert.equal(list.find((d) => d.id === x.host.identity!.deviceId)!.passkey, null);
+  assert.ok((await x.host.history()).some((h) => h.kind === 'passkey.set'));
+  await s.close();
+});
+
+// --- Cloudflare Access ---
+
+test('behind Cloudflare Access a browser and a new device need its code, an app that is known does not', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  let served = 0;
+  const cloudflare = createServer((_q, r) => { served++; r.setHeader('content-type', 'application/json').end(JSON.stringify({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'one', alg: 'RS256', use: 'sig' }] })); });
+  await new Promise<void>((ok) => cloudflare.listen(0, '127.0.0.1', ok));
+  const issuer = `http://127.0.0.1:${(cloudflare.address() as { port: number }).port}`;
+  const audience = 'a'.repeat(64);
+  const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const token = (claims = {}, head = {}, key = privateKey) => {
+    const text = `${b64({ alg: 'RS256', kid: 'one', ...head })}.${b64({ iss: issuer, aud: [audience], email: 'me@example.test', exp: Date.now() / 1000 + 3600, ...claims })}`;
+    return `${text}.${rsaSign('RSA-SHA256', Buffer.from(text), key).toString('base64url')}`;
+  };
+  const web = mkdtempSync(join(tmpdir(), 'lremote-web-'));
+  writeFileSync(join(web, 'index.html'), 'the page');
+  const s = await start(settings({ access: { issuer, audience }, webDir: web }));
+  const at = (extra = {}) => ({ ...p(mail('access'), extra), serverUrl: s.url });
+  const outside = { 'x-forwarded-for': '203.0.113.5' };
+  const get = (path: string, headers: Record<string, string> = {}) => fetch(s.url + path, { headers: { ...outside, ...headers } });
+
+  // The page: nothing without Cloudflare's word, and only its true word counts.
+  assert.equal((await get('/')).status, 403);
+  assert.equal(served, 0, 'nobody asks Cloudflare anything without a token');
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  for (const bad of [token({ exp: Date.now() / 1000 - 5 }), token({ aud: ['b'.repeat(64)] }), token({ iss: 'https://someone.cloudflareaccess.com' }), token({ email: undefined }), token({}, {}, other), token({}, { kid: 'two' }), token({}, { alg: 'none' }), `${token()}.x`, 'nonsense', '..']) {
+    assert.equal((await get('/', { 'cf-access-jwt-assertion': bad })).status, 403, bad.slice(0, 40));
+  }
+  assert.equal(served, 1, 'made-up key names do not send the server to Cloudflare again and again');
+  const page = await get('/', { 'cf-access-jwt-assertion': token() });
+  assert.equal(await page.text(), 'the page');
+  const set = page.headers.get('set-cookie')!;
+  assert.match(set, /^__Host-lremote-access=\d{13}\.[\w-]{43}; Path=\/; Expires=.*; HttpOnly; Secure; SameSite=Strict$/);
+  const cookie = set.split(';')[0]!;
+  assert.equal((await get('/', { cookie })).status, 200);
+  const [ends, mac] = cookie.split('=')[1]!.split('.');
+  assert.ok(Number(ends) - Date.now() <= 3_600_000, 'no longer than Cloudflare says');
+  for (const forged of [`${Number(ends) + 1000}.${mac}`, `${ends}.`, `${ends}`, `${ends}.${'A'.repeat(43)}`]) assert.equal((await get('/', { cookie: `__Host-lremote-access=${forged}` })).status, 403);
+
+  // Nor through the calls that Cloudflare leaves open, whatever the way there looks like. fetch() would tidy these up.
+  const raw = (port: number, path: string, headers: Record<string, string> = outside) => new Promise<{ status: number; text: string }>((ok, no) => request({ host: '127.0.0.1', port, path, headers }, (r) => {
+    let text = '';
+    r.on('data', (d) => (text += String(d))).on('end', () => ok({ status: r.statusCode!, text }));
+  }).on('error', no).end());
+  for (const path of ['/api/..%2findex.html', '/api%2f..%2findex.html', '/api/../index.html', '/api/..%5cindex.html', '//index.html', '/API/..%2findex.html']) {
+    const r = await raw(s.port, path);
+    assert.ok(r.status >= 400 && !r.text.includes('the page'), `${path}: ${r.status}`);
+  }
+  // The right code, and settings here that do not fit: not a word about typing it again.
+  assert.match(await (await get('/', { 'cf-access-jwt-assertion': token({ aud: ['b'.repeat(64)] }) })).text(), /ACCESS_AUD/);
+
+  // Sign-in from the internet: not even a try at a password, and nothing about which emails exist.
+  const owner = make();
+  await owner.register(at());
+  await owner.reloadMe();
+  for (const email of [mail('access'), mail('nobody-here')]) await assert.rejects(fromOutside('203.0.113.6').login(at({ email, password: 'some wrong one' })), code('access_needed'));
+  await assert.rejects(fromOutside('203.0.113.6').register(at({ email: mail('access-2') })), code('access_needed'));
+  const passing = (store = new MemoryStore(), pass: { cookie?: string } = { cookie }) => {
+    const c = new LRemoteClient({ store, fetch: (u, o) => fetch(u, { ...o, headers: { ...(o?.headers as Record<string, string>), ...outside, ...pass } }) });
+    clients.push(c);
+    return c;
+  };
+  const store = new MemoryStore();
+  const browser = passing(store);
+  assert.equal((await browser.login(at({ name: 'Browser', platform: 'web', canHost: false }))).device.status, 'pending');
+  await owner.approve((await owner.devices()).find((d) => d.status === 'pending')!, PASS);
+  assert.equal((await browser.reloadMe()).device.status, 'approved');
+  // A new app passes with the pass that its window got.
+  const tablet = new MemoryStore();
+  const app = new LRemoteClient({ store: tablet, fetch: (u, o) => fetch(u, { ...o, headers: { ...(o?.headers as Record<string, string>), ...outside } }) });
+  app.pass = cookie.split('=')[1]!;
+  await app.login(at({ name: 'Laptop', platform: 'mac' }));
+  await owner.approve((await owner.devices()).find((d) => d.status === 'pending')!, PASS);
+
+  // The day is over: the browser is out, also when it calls itself something else; the app goes on with its key alone.
+  let asked = 0;
+  const later = passing(store, {});
+  later.on('accessNeeded', () => asked++);
+  await assert.rejects(later.restore(), code('access_needed'));
+  assert.equal(asked, 1);
+  await assert.rejects(later.signInAgain(PASS), code('access_needed'));
+  await assert.rejects(later.login(at({ name: 'Mac', platform: 'mac' })), code('access_needed'));
+  assert.equal((await passing(tablet, {}).restore())!.device.status, 'approved');
+  // In the local network nothing changes.
+  assert.equal((await make('ui', store).restore())!.device.status, 'approved');
+  assert.equal(await (await fetch(s.url)).text(), 'the page');
+
+  // The message link of a browser stays after its pass, but starts no session.
+  const link = async (headers: Record<string, string>, url = s.url, who = browser, host = owner) => {
+    const { value } = (who as unknown as { token: { value: string } }).token;
+    const ws = new WsClient(`${url.replace('http', 'ws')}/ws`, { headers });
+    const got: ServerMessage[] = [];
+    ws.on('message', (m) => got.push(JSON.parse(String(m)) as ServerMessage));
+    await new Promise((ok) => ws.once('open', ok));
+    ws.send(JSON.stringify({ t: 'auth', token: value, v: PROTOCOL_VERSION, role: 'ui' }));
+    await until(() => got.some((m) => m.t === 'ready'), 'ready');
+    ws.send(JSON.stringify({ t: 'session.open', sessionId: randomUUID(), hostId: host.identity!.deviceId }));
+    const e = await until(() => got.find((m) => m.t === 'error'), 'an answer');
+    ws.close();
+    return (e as { code: string }).code;
+  };
+  assert.equal(await link(outside), 'access_needed');
+  assert.equal(await link({ ...outside, cookie }), 'host_offline');
+  // A tunnel that adds no headers is the internet all the same, for the message link too.
+  const s2 = await start(settings({ access: { issuer, audience }, webDir: web, tunnelPort: 0 }));
+  assert.equal((await raw(s2.tunnelPort!, '/', {})).status, 403);
+  const lone = make();
+  await lone.register({ ...p(mail('access')), serverUrl: s2.url });
+  await lone.reloadMe();
+  const guest = make();
+  await guest.login({ ...p(mail('access'), { name: 'Browser', platform: 'web', canHost: false }), serverUrl: s2.url });
+  await lone.approve((await lone.devices()).find((d) => d.status === 'pending')!, PASS);
+  await guest.reloadMe();
+  assert.equal(await link({}, s2.url, guest, lone), 'host_offline', 'at home');
+  assert.equal(await link({}, `http://127.0.0.1:${s2.tunnelPort}`, guest, lone), 'access_needed', 'through the tunnel');
+  assert.deepEqual(s2.access, { on: true, team: '127' });
+  await s2.close();
+  // A hosted server sees everything come from its own proxy, and still nobody passes without the code.
+  const s3 = await start(settings({ access: { issuer, audience }, webDir: web, trustProxy: true }));
+  assert.equal((await fetch(s3.url)).status, 403);
+  await assert.rejects(make().login({ ...p(mail('access')), serverUrl: s3.url }), code('access_needed'));
+  await s3.close();
+  await s.close();
+  cloudflare.close();
+  rmSync(web, { recursive: true, force: true });
+});
+
+test('a mistake in the settings for Access keeps browsers out, and the server running', () => {
+  assert.equal(loadConfig({}).access, null);
+  assert.deepEqual(loadConfig({ ACCESS_TEAM: 'https://My-Team.cloudflareaccess.com/', ACCESS_AUD: 'A'.repeat(64) }).access, { issuer: 'https://my-team.cloudflareaccess.com', audience: 'a'.repeat(64) });
+  for (const env of [{ ACCESS_TEAM: 'my-team' }, { ACCESS_AUD: 'a'.repeat(64) }, { ACCESS_TEAM: 'my team', ACCESS_AUD: 'a'.repeat(64) }]) {
+    const { access } = loadConfig(env);
+    assert.ok(access && (access.audience === '' || access.issuer.includes('invalid')));
+    assert.ok(access.wrong && accessState(loadConfig(env)).on, 'and the person at the server is told which line');
+  }
 });

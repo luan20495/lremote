@@ -106,7 +106,8 @@ export class LinkStatsReader {
         const relay = mine?.candidateType === 'relay' || theirs?.candidateType === 'relay';
         out.relayProtocol = mine?.candidateType === 'relay' ? (mine.relayProtocol ?? null) : null;
         out.route = relay ? 'relay' : 'direct';
-        out.network = relay ? 'relay' : isPrivate(theirs?.address) || sameSubnet(mine?.address, theirs?.address) ? 'lan' : 'internet';
+        // An address that only its packets have shown so far is kept secret, so this is not known yet.
+        out.network = relay ? 'relay' : theirs?.candidateType === 'prflx' && !theirs.address ? null : isPrivate(theirs?.address) || sameSubnet(mine?.address, theirs?.address) ? 'lan' : 'internet';
       }
     }
     if (out.rttMs != null && out.receiveMs != null && out.encodeMs != null) out.latencyMs = round(out.encodeMs + out.rttMs / 2 + out.receiveMs);

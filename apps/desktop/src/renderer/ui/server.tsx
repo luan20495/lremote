@@ -94,6 +94,28 @@ export function ServerCard({ server }: { server: LocalServer }) {
   );
 }
 
+/** Whether Cloudflare's code stands before the web page. Cloudflare's own door looks the same with and without this server's part. */
+export function AccessLine({ server }: { server: LocalServer }) {
+  const [file, setFile] = useState<Awaited<ReturnType<typeof desktop.serverSettings>> | null>(null);
+  useEffect(() => {
+    const look = () => void desktop.serverSettings().then(setFile, () => undefined);
+    look();
+    const t = setInterval(look, 3000);
+    return () => clearInterval(t);
+  }, []);
+  const { access } = server;
+  if (!access) return null;
+  return (
+    <>
+      {!access.on ? <p className="muted small">Mã qua email trước trang web: <b>đang tắt</b>.</p>
+        : access.wrong ? <p className="caution small" role="status">Mã qua email trước trang web: dòng <b>{access.wrong}</b> chưa đúng, nên từ internet chưa trình duyệt hay thiết bị mới nào vào được. App trên các máy đã duyệt vẫn vào được. Sửa dòng đó rồi {server.service ? 'bấm Áp dụng cấu hình' : 'mở lại app'}.</p>
+        : <p className="muted small">Mã qua email trước trang web: <b>đang bật</b>, nhóm {access.team}.</p>}
+      {file && file.access !== access.on && <p className="caution small" role="status">Tệp cấu hình đã đổi nhưng chưa áp dụng. {server.service ? 'Bấm Áp dụng cấu hình.' : `Thoát ${APP_NAME} ở khay rồi mở lại.`}</p>}
+      {file?.unread.map((u) => <p key={u.line} className="caution small" role="status">Tệp cấu hình, dòng {u.line}: {u.why === 'hash' ? 'còn dấu # ở đầu nên chưa dùng. Bỏ dấu # đi.' : 'không hiểu nên bỏ qua. Tên cần viết hoa đúng như mẫu, rồi tới dấu =.'}</p>)}
+    </>
+  );
+}
+
 const gb = (bytes: number) => `${(bytes / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: bytes < 1e11 ? 1 : 0 })} GB`;
 /** Traffic through Cloudflare, which costs money above its monthly allowance. */
 function useRelayUsage(): RelayUsage | null {

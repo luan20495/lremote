@@ -27,7 +27,7 @@ try {
   const tell = () => {
     try {
       put(statusFile, {
-        version, port: r.port, tunnel: r.tunnelPort, fingerprint: r.fingerprint!, code: shortPrint(r.fingerprint!),
+        version, port: r.port, tunnel: r.tunnelPort, access: r.access, fingerprint: r.fingerprint!, code: shortPrint(r.fingerprint!),
         addresses: lanAddresses().map((ip) => `https://${ip}:${r.port}`), publicKey,
       } satisfies ServiceStatus);
     } catch (e) {
