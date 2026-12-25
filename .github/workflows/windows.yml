@@ -6,10 +6,36 @@ on:
     inputs:
       compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
       only: { type: string, default: '', description: 'Only steps whose name matches this pattern' }
+      probe: { type: boolean, default: false, description: 'Only run tools/lock-probe: can a LocalSystem helper see and use the lock screen here' }
 permissions:
   contents: read
 jobs:
+  probe:
+    if: ${{ inputs.probe }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          reg query 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | tr -d '\r' | grep -E 'LUA|Consent|Secure|cad'
+          # A PC does not ask for Ctrl+Alt+Del before the password, a server does.
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -v disablecad -t REG_DWORD -d 1 -f
+          cd tools/lock-probe
+          gcc -O2 -municode -DUNICODE -D_UNICODE -static -s '-DSECURE_DESKTOP=L"Winlogon"' -DLOCK=LockWorkStation -DPICTURES probe.c -o probe.exe -lgdi32 -luser32 -ladvapi32 -lwtsapi32 -ld3d11 -ldxgi
+          printf '\n\n\n' | ./probe.exe || true
+          cat ket-qua.txt
+      # In the log, because that is all that can be read from everywhere.
+      - shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem C:\lock-*.bmp) {
+            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream
+            (New-Object Drawing.Bitmap $b, 640, 480).Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+            "PICTURE $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
+          }
   setup:
+    if: ${{ !inputs.probe }}
     runs-on: ubuntu-latest
     outputs: { refs: '${{ steps.refs.outputs.refs }}' }
     steps:

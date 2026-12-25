@@ -304,7 +304,29 @@ async function touchSteps() {
     await until('composed word', async () => (await sim.state()).text === `${before}tiếng`);
     await page.keyboard.press('Backspace');
     await until('deleted', async () => (await sim.state()).text === `${before}tiến`);
+    // The iPhone keyboard shrinks only the visual viewport. 386 px is what a real one left in portrait.
+    const cover = (height) => page.evaluate((h) => {
+      if (h) Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => h });
+      else delete visualViewport.height;
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, height);
+    await cover(386);
+    await page.waitForTimeout(200);
+    const row = await page.locator('.keys').evaluate((el) => {
+      const tops = new Set([...el.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top)));
+      const r = el.querySelector('.row');
+      return { rows: tops.size, height: el.offsetHeight, bottom: Math.round(el.getBoundingClientRect().bottom), scrolls: r.scrollWidth > r.clientWidth, fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+    assert.equal(row.rows, 1, 'all keys must share one row');
+    assert.ok(row.height <= 60 && row.bottom === 386 && row.scrolls && row.fits, JSON.stringify(row));
     await shot('25-iphone-typing');
+    const k = await page.locator('.keys .row').boundingBox();
+    await swipe([[k.x + 280, k.y + 20]], [[k.x + 20, k.y + 20]]);
+    await until('the key row scrolls under a finger', () => page.locator('.keys .row').evaluate((el) => el.scrollLeft > 100));
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost', 'scrolling the row must not close the keyboard');
+    await shot('25-iphone-typing-scrolled');
+    await page.locator('.keys .row').evaluate((el) => (el.scrollLeft = 0));
+    await settle();
     const log = [];
     const onLog = (m) => m.text().startsWith('SIM input') && log.push(JSON.parse(m.text().slice(10)));
     sim.page.on('console', onLog);
@@ -315,8 +337,10 @@ async function touchSteps() {
     assert.equal(await button('Ctrl').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost', 'the keyboard must stay open');
     sim.page.off('console', onLog);
+    await cover(0);
     await button('Cất').tap();
     await button('Bàn phím').waitFor();
+    return `key row ${row.height} px tall`;
   });
 
   await step('touch: shortcuts, full screen in landscape, direct typing, Back keeps the session', async () => {

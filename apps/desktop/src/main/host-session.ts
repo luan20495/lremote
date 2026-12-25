@@ -103,6 +103,7 @@ export class HostControl {
     h.stderr?.on('data', (d: Buffer) => console.error('input:', d.toString().trim()));
     h.on('message', (m: FromInput) => {
       if ('trusted' in m) this.helperTrusted = m.trusted;
+      else if ('stop' in m) this.hooks.stop();
       else if (this.peer) {
         this.refused = m.refused;
         this.hooks.info();
@@ -148,7 +149,7 @@ export class HostControl {
       if (rect) own.injector.setRect(rect);
       port1.on('message', (e) => this.peer && own.port === port1 && own.injector.apply(e.data as InputEvent));
       port1.start();
-    } else this.tell({ do: 'begin', rect }, [port1]);
+    } else this.tell({ do: 'begin', rect, viewer: p.name }, [port1]);
     this.setDisplay(p.displayId);
     this.showBanner(p.name);
     this.blocker = powerSaveBlocker.start('prevent-display-sleep');

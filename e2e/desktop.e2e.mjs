@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
-import { GuardTwin } from '../packages/protocol/dist/index.js';
+import { generateDeviceKey, GuardTwin, sign } from '../packages/protocol/dist/index.js';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
@@ -373,13 +373,16 @@ try {
     const pcKey = await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey);
     const macKey = await remote.evaluate(() => session.client.identity.publicKey);
     const got = [];
-    /** Stands in for input.c. */
-    const helper = async (allowed) => {
+    const [real, false_] = [await generateDeviceKey(), await generateDeviceKey()];
+    writeFileSync(join(tmp, 'guard.sock.txt'), real.publicKey);
+    let talk, sendPicture;
+    /** Stands in for the service of input.c. */
+    const helper = async (allowed, who = real) => {
       const sockets = new Set();
       const s = createServer(async (c) => {
         sockets.add(c);
         c.on('error', () => undefined).on('close', () => got.push('closed'));
-        const say = (kind, body) => { const b = Buffer.alloc(3 + body.length); b.writeUInt16LE(body.length + 1, 0); b[2] = kind; Buffer.from(body).copy(b, 3); c.write(b); };
+        const say = (kind, body = []) => { const b = Buffer.alloc(3 + body.length); b.writeUInt16LE(body.length + 1, 0); b[2] = kind; Buffer.from(body).copy(b, 3); c.write(b); };
         const twin = await GuardTwin.create(pcKey, allowed);
         let rest = Buffer.alloc(0), chain = Promise.resolve();
         c.on('data', (d) => {
@@ -390,17 +393,25 @@ try {
             chain = chain.then(async () => {
               if (b[0] === 2) got.push(`rect ${b.readInt32LE(9)}×${b.readInt32LE(13)}`);
               else if (b[0] === 1) { const [device, key, sig] = b.toString('latin1', 1).split('\n'); const yes = await twin.accept(device, { key, sig }); got.push(`known ${yes}`); say(2, [yes ? 1 : 0]); }
+              else if (b[0] === 5) got.push(`viewer ${b.toString('utf16le', 1)}`);
+              else if (b[0] === 4) { got.push('want'); sendPicture?.(say); }
               else { const e = await twin.open(new Uint8Array(b.subarray(1)).buffer); got.push(e ? String.fromCharCode(e.event[0]) : 'unreadable'); }
             });
           }
         });
-        say(1, Buffer.from(twin.helperKey, 'latin1'));
+        talk = say;
+        say(1, Buffer.from(twin.helperKey + (await sign(who.privateKey, `lremote-gatekeeper-v1\n${twin.helperKey}`)), 'latin1'));
       });
       await new Promise((ok) => s.listen(join(tmp, 'guard.sock'), ok));
       return () => new Promise((ok) => { for (const c of sockets) c.destroy(); s.close(ok); });
     };
     const before = clicks();
-    let stop = await helper([]);
+    let stop = await helper([macKey], false_);
+    await until('a stranger on the pipe is left alone', () => got.includes('closed'), 8000);
+    assert.equal(got.join(), 'closed', 'and hears nothing');
+    await stop();
+    got.length = 0;
+    stop = await helper([]);
     await until('refused', () => got.includes('known false'), 8000);
     await remote.mouse.click(...(await at(800, 60)));
     await until('the ordinary way', () => clicks() === before + 2, 3000);
@@ -414,9 +425,25 @@ try {
     await until('events', () => got.filter((e) => e === 'k').length === 4 && got.filter((e) => e === 'b').length === 2, 3000);
     await sleep(300);
     assert.equal(clicks(), before + 2, 'the app no longer presses anything itself');
-    assert.ok(got.includes('rect 1280×800') && !got.includes('unreadable'), got.join());
+    assert.ok(got.includes('rect 1280×800') && got.includes('viewer Laptop ở nhà') && !got.includes('unreadable'), got.join());
+    // The secure desktop: first a whole picture in red, then its lower half in blue.
+    const seen = (y) => remote.evaluate((y) => { const v = document.querySelector('video'); const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'); c.drawImage(v, 0, 0); const [r, g, b] = c.getImageData(600, y, 1, 1).data; return r > 200 && b < 60 ? 'red' : b > 200 && r < 60 ? 'blue' : `${r},${g},${b}`; }, y);
+    const band = (say, top, rows, colour) => {
+      say(4, Buffer.from(new Uint32Array([1280, 800, top, rows]).buffer));
+      const px = Buffer.from(new Uint32Array(1280 * rows).fill(colour).buffer);
+      for (let i = 0; i < px.length; i += 60_000) say(5, px.subarray(i, i + 60_000));
+    };
+    const bands = [[0, 800, 0xff0000], [400, 400, 0x0000ff]];
+    sendPicture = (say) => { const next = bands.shift(); if (next) setTimeout(() => band(say, ...next), 300); };
+    talk(3, [1]);
+    await until('the secure desktop on B', async () => (await seen(200)) === 'red' && (await seen(700)) === 'blue', 5000).catch(async (e) => { throw new Error(`${e.message} ${await seen(200)} ${await seen(700)} ${got.slice(-5)}`); });
+    assert.equal(await remote.evaluate(() => document.querySelector('video').videoHeight), 800);
+    await shot(remote, '08a-secure-desktop');
+    talk(3, [0]);
+    await until('the ordinary desktop on B', async () => (await seen(700)) !== 'blue', 5000);
     await stop();
     await until('back to the ordinary way', () => remote.evaluate(() => !session.reachesAdministrator), 5000);
+    assert.equal(await until('full size again', () => remote.evaluate(() => { const v = document.querySelector('video'); return v.videoHeight > 700 && v.videoHeight; }), 5000), 800);
     await remote.mouse.click(...(await at(800, 60)));
     await until('clicks', () => clicks() === before + 4, 3000);
   });

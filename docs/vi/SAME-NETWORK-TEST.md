@@ -1,6 +1,6 @@
 # Thử LRemote trong cùng một mạng
 
-Bản 0.1.9, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
+Bản 0.1.12, chưa ký. Cần Mac chạy macOS 13 trở lên và Windows 10 hoặc 11 (64-bit), cùng nối một router.
 
 Chọn một trong hai máy làm **máy chủ**, nên là máy hay bật nhất. Máy kia chỉ cần nhập địa chỉ của nó.
 
@@ -16,7 +16,7 @@ LRemote là tên mới của NoiDesk. Tài khoản, thiết bị và cài đặt
 
 **Windows**
 
-1. Giải nén tệp zip, chạy **LRemote-0.1.9-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
+1. Giải nén tệp zip, chạy **LRemote-0.1.12-Setup.exe**. SmartScreen hiện ra thì bấm **Thông tin thêm** > **Vẫn chạy**.
 2. Tường lửa hỏi thì cho phép **mạng riêng**. Bước này bắt buộc nếu Windows làm máy chủ.
 
 **Mac**
@@ -86,4 +86,4 @@ Trên máy khác trong mạng, mở `https://...:8787` của máy chủ, chấp 
 - **Máy kia không nối được tới máy chủ:** hai máy phải cùng mạng, không phải mạng khách; tắt VPN. Windows làm máy chủ thì mở Tường lửa Windows > Cho phép ứng dụng, đánh dấu LRemote ở cả hai cột.
 - **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền Trợ năng. Đã bật mà vẫn vậy thì xoá LRemote khỏi danh sách rồi thêm lại.
 - **Đen màn hình trên Mac:** thiếu quyền Ghi màn hình.
-- **Windows: không bấm được khi có cửa sổ quản trị ở trước:** tại PC, vào **Cài đặt**, bấm bật ở mục **Điều khiển cả cửa sổ quản trị**, rồi đồng ý khi Windows hỏi (từ bản 0.1.11). Riêng hộp hỏi quyền của Windows và màn hình khoá vẫn phải bấm tại PC.
+- **Windows: không bấm được khi có cửa sổ quản trị ở trước:** tại PC, vào **Cài đặt**, bấm bật ở mục **Điều khiển cả cửa sổ quản trị và màn hình khoá**, rồi đồng ý khi Windows hỏi (từ bản 0.1.12). Sau khi khởi động lại PC, vẫn phải có người đăng nhập Windows một lần thì mới điều khiển được.

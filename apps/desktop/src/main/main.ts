@@ -274,8 +274,8 @@ handle(fromUi, 'app:admin-input', async (to: { host: string; devices: { name: st
   if (to) {
     if (!isKey(to.host) || !Array.isArray(to.devices) || !to.devices.length || !to.devices.every((d) => isKey(d.publicKey))) return;
     const { response } = await dialog.showMessageBox(ui, {
-      type: 'question', message: 'Cho các thiết bị này dùng cả cửa sổ quản trị?',
-      detail: `${to.devices.map((d) => `• ${String(d.name).slice(0, 80)}`).join('\n')}\n\nChúng bấm chuột và gõ phím được trên mọi cửa sổ của PC này, kể cả PowerShell quản trị và Task Manager, nên chỉ cho thiết bị của chính bạn. Windows sẽ hỏi quyền quản trị một lần.\n\nHộp hỏi quyền của Windows và màn hình khoá vẫn phải bấm tại PC.`,
+      type: 'question', message: 'Cho các thiết bị này dùng cả cửa sổ quản trị và màn hình khoá?',
+      detail: `${to.devices.map((d) => `• ${String(d.name).slice(0, 80)}`).join('\n')}\n\nChúng bấm chuột và gõ phím được trên mọi cửa sổ của PC này, kể cả PowerShell quản trị, và trả lời được hộp hỏi quyền quản trị của Windows. Chúng cũng thấy màn hình khoá và mở được nếu gõ đúng mật khẩu Windows.\n\nChỉ cho thiết bị của chính bạn. Windows sẽ hỏi quyền quản trị một lần.`,
       buttons: ['Cho phép', 'Huỷ'], defaultId: 0, cancelId: 1,
     });
     if (response !== 0 || host.controlledBy) return;

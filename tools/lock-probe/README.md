@@ -39,4 +39,4 @@ The Wine variant treats an ordinary window as the sign-in screen, because Wine h
 | `type_keys` | Key presses reached the password box |
 | `type_text` | Text input reached the password box |
 
-Tested on 2026-12-24 with Wine only: it reports `yes` for a password box that accepts input and `no` for a read-only one, and leaves nothing behind. Not run on real Windows yet.
+Run on 2026-12-24 on GitHub's Windows Server 2025 (build 26100.34034), where every answer is `yes` once the policy that asks for Ctrl+Alt+Del is off. Run it there again with the `Windows input` workflow and `probe`; `-DPICTURES` keeps what the helper saw. With Wine it reports `yes` for a password box that accepts input and `no` for a read-only one.

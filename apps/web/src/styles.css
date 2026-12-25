@@ -135,9 +135,7 @@ dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 .keys { order: 4; display: flex; gap: .5rem; padding: .375rem .5rem; background: var(--card); }
 .keys button { flex: none; min-width: 2.75rem; min-height: 2.625rem; padding: 0 .625rem; font-size: .9375rem; }
 .keys [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
-.keys .rows { flex: 1; min-width: 0; display: grid; gap: .375rem; scrollbar-width: none; }
-.keys .row { display: flex; gap: .375rem; overflow-x: auto; scrollbar-width: none; }
-.keys .hide { align-self: stretch; }
+.keys .row { flex: 1; min-width: 0; display: flex; gap: .375rem; overflow-x: auto; scrollbar-width: none; }
 .touch .bar .icon { flex: 0 0 2.75rem; display: grid; place-items: center; }
 /* Full screen: the toolbar overlays the picture when called, so the picture does not jump. */
 .immersive .stage { margin-bottom: env(safe-area-inset-bottom); }
@@ -147,9 +145,6 @@ dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 
 /* Phone in landscape: height is scarce, so the toolbar moves to the right. */
 @media (orientation: landscape) and (max-height: 500px) {
-  /* The on-screen keyboard takes half the screen, so all keys share one scrolling row. */
-  .keys .rows { display: flex; overflow-x: auto; }
-  .keys .row { overflow: visible; }
   .keys button { min-height: 2.25rem; }
   .touch:not(.typing) { flex-direction: row; }
   .touch:not(.typing) .bar { flex-direction: column; width: 6.25rem; padding-bottom: env(safe-area-inset-bottom); }

@@ -10,6 +10,8 @@ import { steady, type Steady } from './steady.js';
 import { videoPlan, type VideoPlan } from './video-plan.js';
 import { isPrivate, sameSubnet } from './viewer.js';
 
+/** `secure`: Windows shows the lock screen or an administrator prompt, and capture() now gives pictures of that, or no longer does. */
+export type GuardNews = { key: string } | { on: boolean } | { secure: boolean };
 export type Consent = 'yes' | 'denied' | 'timeout';
 
 /** The part that depends on the operating system. The desktop app and the simulator each have one. */
@@ -29,7 +31,7 @@ export interface HostBridge {
    * `listen` is called before begin() and reports the helper's key, and later whether it accepted the viewer.
    */
   guard?: {
-    listen(fn: ((m: { key: string } | { on: boolean }) => void) | null): void;
+    listen(fn: ((m: GuardNews) => void) | null): void;
     grant(deviceKey: string, g: Grant): void;
     pass(event: ArrayBuffer): void;
   };
@@ -123,6 +125,8 @@ class HostSession {
   private viewerHz: number | undefined;
   private hostHz: number | undefined;
   private captureFps = 0;
+  /** Of the last picture. A capture that has just started may still report the largest size it was allowed. */
+  private height = 0;
   private sentShapes = new Set<string>();
   private pendingIce: RTCIceCandidateInit[] = [];
   private failTimer?: ReturnType<typeof setTimeout>;
@@ -229,7 +233,7 @@ class HostSession {
     pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
     const track = this.stream.getVideoTracks()[0]!;
     this.watch(track);
-    this.feed = steady(track, () => this.onPicture());
+    this.feed = steady(track, (height) => this.onPicture(height));
     const tr = pc.addTransceiver(this.feed.track, { direction: 'sendonly', streams: [this.stream] });
     this.sender = tr.sender;
     preferCodec(tr);
@@ -263,7 +267,11 @@ class HostSession {
     } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
       // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
-      this.restartTimer ??= setInterval(() => void this.restart(), 5000);
+      this.restartTimer ??= setInterval(() => {
+        // A key that was held when the route died must not stay down for the person at this machine. This lets go of all.
+        void this.agent.bridge.setDisplay(this.displayId);
+        void this.restart();
+      }, 5000);
       void this.restart();
     }
   }
@@ -287,8 +295,16 @@ class HostSession {
   }
 
   /** The helper for administrator windows is there and wants to know the viewer, or has decided about it. */
-  private onGuard(m: { key: string } | { on: boolean }): void {
+  private onGuard(m: GuardNews): void {
     if (this.ended) return;
+    if ('secure' in m) {
+      this.secure = m.secure;
+      void this.capture(null, this.plan.fps).then(() => this.applyQuality()).then(() => this.sendInfo()).catch((e: unknown) => {
+        console.error('secure desktop:', e);
+        this.end('no-permission');
+      });
+      return;
+    }
     this.guardKey = 'key' in m ? m.key : null;
     this.guarded = 'on' in m && m.on;
     if (this.control?.readyState === 'open') this.control.send(JSON.stringify({ t: 'guard', ...m } satisfies HostControl));
@@ -296,6 +312,7 @@ class HostSession {
   /** Waits for a viewer that has not answered yet. */
   private guardKey: string | null = null;
   private guarded = false;
+  private secure = false;
 
   private onInput(raw: unknown): void {
     if (raw instanceof ArrayBuffer) {
@@ -351,7 +368,7 @@ class HostSession {
       const track = next.getVideoTracks()[0]!;
       this.watch(track);
       await before?.();
-      const feed = steady(track, () => this.onPicture());
+      const feed = steady(track, (height) => this.onPicture(height));
       await this.sender!.replaceTrack(feed.track);
       this.feed?.stop();
       this.feed = feed;
@@ -379,7 +396,7 @@ class HostSession {
     const { bridge, client, opts } = this.agent;
     const info: HostControl = {
       t: 'info', name: client.me?.device.name ?? '', platform: opts.platform, displays: await bridge.displays(),
-      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: (await bridge.locked?.()) ?? false, refused: (await bridge.refused?.()) ?? false,
+      active: this.displayId, clipboard: await bridge.clipboardEnabled(), canInput: await bridge.canInput(), locked: !this.secure && ((await bridge.locked?.()) ?? false), refused: (await bridge.refused?.()) ?? false,
     };
     this.control.send(JSON.stringify(info));
   }
@@ -424,8 +441,10 @@ class HostSession {
     this.control.send(JSON.stringify({ t: 'clip', text } satisfies HostControl));
   }
 
-  private onPicture(): void {
-    if (this.rest.picture(performance.now())) void this.applyQuality();
+  private onPicture(height: number): void {
+    const resized = height !== this.height;
+    this.height = height;
+    if (this.rest.picture(performance.now()) || resized) void this.applyQuality();
   }
   setRelayLeft(bytes: number): void {
     this.relay.left = bytes;
@@ -457,25 +476,33 @@ class HostSession {
   private async applyQuality(): Promise<void> {
     const q = this.plan;
     const track = this.sender?.track;
-    const source = this.stream?.getVideoTracks()[0];
-    if (!this.sender || !track || !source) return;
+    if (!this.sender || !track) return;
     track.contentHint = q.hint;
-    const height = source.getSettings().height ?? 1080;
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
     p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : q.bitrate;
     p.encodings[0]!.maxFramerate = q.fps;
-    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, height / q.maxHeight);
+    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
   }
 
   /** The person withdrew the permission or unplugged the display mid-session. */
   private watch(track: MediaStreamTrack): void {
+    const since = performance.now();
     track.onended = () => {
-      if (track === this.stream?.getVideoTracks()[0]) this.end('no-permission');
+      if (track !== this.stream?.getVideoTracks()[0]) return;
+      // Windows may end the capture whenever it switches to a lock screen or a prompt and back, which can be twice in a
+      // moment. So try again, but not for ever.
+      this.captureLosses = performance.now() - since < 2000 ? this.captureLosses + 1 : 1;
+      if (this.captureLosses > 5) return this.end('no-permission');
+      setTimeout(() => {
+        if (track !== this.stream?.getVideoTracks()[0]) return;
+        void this.capture(null, this.plan.fps).then(() => this.applyQuality()).catch(() => this.end('no-permission'));
+      }, (this.captureLosses - 1) * 300);
     };
   }
+  private captureLosses = 0;
   private stopStream(s: MediaStream): void {
     for (const t of s.getTracks()) {
       t.onended = null;

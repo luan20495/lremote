@@ -1,6 +1,6 @@
 # Windows service
 
-Status, 2026-12-24: the product owner agreed to a service, and the server part (0.1.9) and control of administrator windows (0.1.11) are built. They are two separate services, each with its own switch, off by default. The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
+Status, 2026-12-24: two separate services are built, each with its own switch, off by default. One runs the server at boot (0.1.9). The other presses keys on administrator windows (0.1.11), on Windows' administrator prompts and on the lock screen (0.1.12). Controlling a PC before anyone has signed in, right after a restart, is still a design.
 
 ## The server at boot (built)
 
@@ -34,106 +34,85 @@ One weakness remains: the app itself is installed in the person's own folder, so
 
 Tests: `e2e/service.e2e.mjs` (the server in Node mode), `e2e/service-app.e2e.mjs` (the app moving its data, with a stand-in for the helper), and the `Windows service` workflow, which checks permissions, restarts, updates and removal on a real Windows. The `Windows installer` workflow does the same through the app's own buttons and Setup.exe.
 
-## Administrator windows (built)
+## Administrator windows, administrator prompts and the lock screen (built)
 
-Windows drops input that a program sends to a window with more rights than its own. While such a window is in front, it drops input from that program for every window. So LRemote, which runs with ordinary rights, could not even move the pointer. Turned on in Settings under **Điều khiển cả cửa sổ quản trị** ("control administrator windows too"), with one Windows prompt.
+LRemote runs with ordinary rights, and Windows keeps three things from such a program:
 
-| Piece | Rights | Does |
+- **Administrator windows.** Windows drops input that a program sends to a window with more rights than its own. While such a window is in front, it drops input from that program for every window, so not even the pointer moved.
+- **Administrator prompts and the lock screen.** They live on a desktop of their own, the "secure desktop". Only a LocalSystem process may see it or press anything there.
+
+One switch in Settings, **Điều khiển cả cửa sổ quản trị và màn hình khoá** ("control administrator windows and the lock screen too"), lifts both, with one Windows prompt.
+
+| Program, all the same file | Rights | Does |
 |---|---|---|
-| `LRemoteInput.exe input-run`, the service `LRemoteInput` | LocalSystem, cut down to three privileges | Keeps the helper running in the desktop session of the person who turned it on. Nothing else |
-| `LRemoteInput.exe input-press`, the helper | That person's ordinary token, without the administrator group, at integrity level "high" | Presses keys and buttons |
+| `LRemoteInput.exe input-run`, the service `LRemoteInput` | LocalSystem, cut down to three privileges | Keeps the other two running in the desktop session of the person who turned it on. Nothing else |
+| `input-check`, the gatekeeper (`service/check.c`) | LocalService, a small account of Windows itself, without privileges, at integrity level "high" | The only one that listens to other programs. Decides whose events count |
+| `input-press`, the hands (`service/press.c`) | LocalSystem without its privileges | Presses keys and buttons. On the secure desktop it also shows the red sign and takes the pictures |
 
-Both are copies of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; the source is `service/input.c`. Neither has a connection to the network, reads files other than its own list, or can start programs on request. The app keeps doing everything else with ordinary rights.
+The file is a copy of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; `service/input.c` is the service. None of the three has a connection to the network, reads files other than the list, or can start programs on request. The hands take five short messages, from the gatekeeper only, over a pipe that the service made for the two of them.
 
-**Who may press.** The helper listens on a named pipe that only this person's programs can open, on this machine only. That is not enough: any program of the same person could open it, or take over the app, and would then control administrator windows, which Windows itself does not allow it. So the helper does not believe the app.
+**Who may press.** The gatekeeper listens on a named pipe that only this person's programs can open, on this machine only. That is not enough: any program of the same person could open it, or take over the app, and would then control administrator windows, which Windows itself does not allow it. So the gatekeeper does not believe the app.
 
-1. For each connection the helper makes a new key and sends it out.
+1. For each connection the gatekeeper makes a new key and sends it out.
 2. The controlling device, say the Mac, answers with a key of its own and signs both keys, and the PC's key, with its device key. That private key never leaves the Mac.
-3. The helper checks that the device is in `devices.txt`, checks the signature, and derives an AES-256-GCM key that only the two of them have.
+3. The gatekeeper checks that the device is in `devices.txt`, checks the signature, and derives an AES-256-GCM key that only the two of them have.
 4. The Mac encrypts every event with it. Each carries a number that must rise, so nothing can be made up, changed or played back.
 
-The app on the PC only carries the messages and cannot read them. `packages/protocol/src/guard.ts` is the Mac's half.
+The app on the PC only carries the messages and has no key to read them. `packages/protocol/src/guard.ts` is the Mac's half.
+
+**Who the gatekeeper is.** Another program could open a pipe with that name first and collect what the controlling person types. So the service makes a key pair for every start. The public half goes into `session-<number>.txt` in the protected folder, the private half to the gatekeeper only. The gatekeeper signs its key of step 1 with it, and the app passes nothing on before it has checked that. On a PC without this service the app does not open the pipe at all.
+
+**Where a click lands.** The app says which display is being viewed. The hands take the nearest whole display and nothing else, so a program that takes over the app cannot bend every click towards one button.
+
+**The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the name of the controlling device; pressing the sign makes them stop at once, whatever the app does, and ends the session. Without the sign on that very desktop they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper.
 
 - **The list is fixed.** `devices.txt` holds the keys of the devices that were approved when an administrator turned this on. A device approved later has to be added in Settings, with the Windows prompt again. The PC's own key does not count, because a program running on the PC could use it.
-- **Other programs of this person** cannot stop the helper, write to its memory, read it or replace its file.
-- **The red sign, the stop button and revocation** work as before: when the session ends, the app closes the pipe and the helper releases every key.
+- **Other programs of this person** cannot stop these programs, write to their memory, read it or replace the file.
+- **The red sign, the stop button and revocation** work as before: when the session ends, the app closes the pipe and the hands release every key.
 - **Removing.** Settings, or uninstalling the app, removes the service, its folder and the list.
 - **Older devices** and devices that are not on the list keep the ordinary way.
 
 What gets worse, and what stays:
 
-- A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. Revoke it, then press **Cập nhật** ("update") on the PC.
-- A program of the same person can keep the helper's four connections busy. Input then goes the ordinary way, as if this were off.
-- The picture still comes from the app. A malicious program that takes over the app could show the controlling person a false picture and lead them to click on something else.
+- A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. At the lock screen it still needs the Windows password. Revoke it, then press **Cập nhật** ("update") on the PC.
+- Pictures of the lock screen and of prompts pass through the app, so a program that takes over the app during a session can see them. Windows shows passwords there as dots.
+- A program of the same person can keep the gatekeeper's four connections busy. Input then goes the ordinary way, as if this were off.
+- The controlling device believes the app about the picture and about which key is the gatekeeper's. A malicious program that already runs as this person and takes over the app could show a false picture, hold events back, or pretend to be the gatekeeper and collect what is typed, a Windows password included. It cannot make up events, but it could lead the controlling person to click on something else. Closing this needs the gatekeeper's key stored on the controlling device; not built.
 - The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
 
-Tests: `packages/protocol` checks who is accepted. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, and tries to get past the helper from an ordinary program.
+Tests: `packages/protocol` checks who is accepted. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, tries to get past the gatekeeper from an ordinary program, unlocks the lock screen by typing the password, starts a session while the PC is locked, and answers an administrator prompt.
 
-# Lock screen and sign-in: design
+# Before anyone signs in: design
 
 ## Goal
 
-LRemote controls a PC only after someone signs in to Windows, and it cannot show the lock screen or administrator prompts. After a power cut, a person has to go to the PC, or Windows has to sign in by itself. This part would remove that choice.
+The lock screen works while the person's session exists, because LRemote keeps running in it. After a restart nobody is signed in, LRemote is not running, and a person has to go to the PC, or Windows has to sign in by itself. This part would remove that choice.
 
-| Situation | Today | With the service |
+| Situation | Today | With this part |
 |---|---|---|
-| After a restart, before sign-in | Server runs with the service above; the PC cannot be controlled | The sign-in screen can be seen and used |
-| Lock screen | Picture stops, input is ignored | Seen and used |
-| Windows of programs that run as administrator | Used, with the helper above | The same |
-| Administrator prompts (UAC) | Picture freezes | Seen; answering them is a separate switch, off by default |
+| After a restart, before sign-in | The server runs with the service above; the PC cannot be controlled | The sign-in screen can be seen and used |
+| Lock screen, administrator prompts and windows | Work, once turned on | The same |
 
 ## What Windows allows
 
-- Sign-in, lock screen and UAC prompts live on a separate "secure" desktop. Only a process running as LocalSystem may capture it ([DuplicateOutput](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutput1-duplicateoutput)).
-- Services run apart from the screen, in session 0. So the service has to start a helper inside the console session. Microsoft staff describe this pattern in their forum, but no documentation covers it for the time before sign-in ([thread](https://learn.microsoft.com/en-us/answers/questions/6079966/supported-windows-11-integration-for-remote-assist)).
-- **Main risk.** Since the updates of 2026-01-13, Windows authentication dialogs accept typing only from a physical keyboard, trusted accessibility apps, and apps running as administrator. Microsoft calls the administrator route temporary and asks apps to stop typing into these dialogs ([KB5080542](https://support.microsoft.com/en-us/servicing/os/windows/docs/2026/01/new-behavior-restricting-certain-applications-to-autofill-credentials-introduced-by-the-windows-janu)). A LocalSystem helper should pass, but nobody at Microsoft confirms it for the sign-in screen, and a later update could close it.
+Measured on 2026-12-24 on Windows Server 2025, build 26100.34034, the same generation as Windows 11 24H2, with the [probe](../tools/lock-probe/README.md): a LocalSystem program in the console session can take pictures of the lock screen both ways (GDI, and the fast [DuplicateOutput](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutput1-duplicateoutput)), draw on it, move the pointer, and type into the password box.
+
+- **What could close it.** Since the updates of 2026-01-13, Windows authentication dialogs accept typing only from a physical keyboard, trusted accessibility apps, and apps running as administrator. Microsoft calls the administrator route temporary and asks apps to stop typing into these dialogs ([KB5080542](https://support.microsoft.com/en-us/servicing/os/windows/docs/2026/01/new-behavior-restricting-certain-applications-to-autofill-credentials-introduced-by-the-windows-janu)). A LocalSystem program passes today; a later update could change that.
 - The documented way to sign in is a credential provider: a small component that hands Windows the password through its own interface. It is the fallback if typing stops working. Entra ID accounts have limits there.
-- Ctrl+Alt+Del can be sent by a service only if a policy on that PC allows it ([SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas)). Most home PCs do not ask for Ctrl+Alt+Del.
+- Ctrl+Alt+Del can be sent by a service only if a policy on that PC allows it ([SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas)). Most home PCs do not ask for it; servers and PCs in a company domain often do, and there the lock screen cannot be opened from afar.
 
 ## Shape
 
-The desktop app keeps doing what it does while someone is signed in, at full speed. The service adds a second, separate host for the screens the app cannot reach. The viewer moves between the two by itself.
+The desktop app keeps doing what it does while someone is signed in. The service adds a second, separate host for the time before that. The viewer moves between the two by itself.
 
-```
-LRemote app (signed-in user)       normal desktop, as today
-LRemote Service (LocalSystem)      no network; starts and watches the two below
-  ├ Engine (own low-rights account)  server, WebRTC, trust chain; has the network
-  └ Helper (LocalSystem, on screen)  captures and types on the secure desktop; no network
-```
+- **Engine**: WebRTC and the trust chain under a virtual service account that can read its own data folder and little else. Our engine is large and parses data from outside, so it never runs as LocalSystem.
+- **Gatekeeper and hands** as above, started in the console session before anyone signs in.
+- **Identity.** The engine has its own device key. The app approves it when this is turned on, so it sits in the same signed chain and one revocation covers both. The device list shows one PC.
 
-- **Engine** runs under a virtual service account that can read its own data folder and little else. It holds the server's data, so the server no longer depends on anyone signing in.
-- **Helper** is a small native program. It accepts only a short, fixed list of commands over a pipe that only the engine may open: start, stop, mouse, key, frame size. It has no command to run programs or read files.
-- **Identity.** The engine has its own device key. The app approves it when the service is installed, so it sits in the same signed chain and one revocation covers both. The device list shows one PC.
-- **Moving between hosts.** The app already reports `locked`. The viewer then opens a session with the engine, and returns to the app after unlocking.
-
-## Security
-
-What gets worse: a stolen, approved device can today use an unlocked desktop. With the service it can also reach the sign-in screen, where it still needs the Windows password. With UAC control on, it can become administrator.
-
-Rules for the build:
-
-1. The network-facing part never runs as LocalSystem. Our Chromium-based engine is large and parses data from outside.
-2. Everything installs into `Program Files`, where ordinary programs cannot replace it. A LocalSystem service started from a user's folder would hand administrator rights to any program that user runs.
-3. The pipe checks who is calling, and the helper treats every message as hostile.
-4. The red sign is drawn on the secure desktop too. If it cannot be drawn, there is no session. There is no hidden mode.
-5. Off by default. Turning it on needs an administrator at the PC, and never works from a remote session.
-6. UAC control is a second switch, off by default.
-7. The Windows password travels inside the encrypted session, and is never stored or logged.
-8. A stop button and revocation work the same as in the app. Every use is written to the history.
-9. Uninstalling removes the service, its account and its key, and asks before deleting the server's data.
-
-## Order of work
-
-1. **Probe.** A small test program for the real PC that answers three questions: can the helper see the lock screen, click on it, and type into the password box on that Windows version. Everything else depends on the answer.
-2. **Server in the service.** Done, see above.
-3. **Lock screen and sign-in.**
-4. **UAC prompts**, if wanted.
-5. **Credential provider**, only if typing is blocked.
-
-What can be tested on Linux with Wine: installing, starting and stopping the service, the pipe and its checks, and the server's move. Wine has no secure desktop, so steps 1, 3 and 4 need the real PC.
+The rules above stay: off by default, turned on at the PC only, everything in `Program Files`, the sign always visible, the Windows password never stored or logged.
 
 ## Decisions for the product owner
 
-1. May LRemote install a service with the highest rights on the PC? The installer would ask for administrator approval once. **Yes, 2026-12-24.**
-2. Should a remote session be able to answer administrator prompts?
-3. Buy a code-signing certificate before this ships? Without one, Windows and antivirus software are more likely to warn about or block a program like this. Prices are in [DESIGN.md](DESIGN.md), section 8.
+1. May LRemote install a service with the highest rights on the PC? **Yes, 2026-12-24.**
+2. Should a remote session be able to answer administrator prompts? **Yes, 2026-12-24**: remote control without limits, as other products do.
+3. Buy a code-signing certificate? Without one, Windows and antivirus software are more likely to warn about or block a program like this, and the weakness of the per-user installer stays open. Prices are in [DESIGN.md](DESIGN.md), section 8.

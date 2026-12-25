@@ -6,13 +6,15 @@
  */
 import type { Grant, InputEvent } from '@lremote/core';
 import type { MessagePortMain } from 'electron';
-import { GuardPipe } from './guard-pipe.js';
+import { GuardPipe, type FromGuard } from './guard-pipe.js';
 import { createBackend, Injector, type Rect } from './input/index.js';
 
-export type ToInput = { do: 'begin'; rect: Rect | null } | { do: 'rect'; rect: Rect } | { do: 'end' };
+export type ToInput = { do: 'begin'; rect: Rect | null; viewer: string } | { do: 'rect'; rect: Rect } | { do: 'end' };
 /** What the window that receives the network traffic sends here, on its own port. */
-export type ToPort = InputEvent | { grant: Grant; deviceKey: string } | { event: ArrayBuffer };
-export type FromInput = { trusted: boolean } | { refused: boolean };
+export type ToPort = InputEvent | { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true };
+/** What it hears back there. */
+export type FromPort = Exclude<FromGuard, { stop: true }>;
+export type FromInput = { trusted: boolean } | { refused: boolean } | { stop: true };
 
 const parent = (process as unknown as { parentPort: Electron.ParentPort }).parentPort;
 const say = (m: FromInput) => parent.postMessage(m);
@@ -41,13 +43,15 @@ parent.on('message', ({ data, ports }) => {
       const x = data as ToPort;
       if ('event' in x) guard?.pass(x.event);
       else if ('grant' in x) guard?.grant(x.deviceKey, x.grant);
+      else if ('want' in x) guard?.want();
       else injector.apply(x);
     });
     // The window that receives the network traffic is gone: let go of everything.
     p.on('close', () => port === p && end());
     p.start();
-    guard = new GuardPipe(m.rect, (g) => {
-      p.postMessage(g);
+    guard = new GuardPipe(m.rect, m.viewer, (g) => {
+      if ('stop' in g) return say(g);
+      p.postMessage(g satisfies FromPort);
       // With the helper, no window is out of reach.
       if ('on' in g && g.on) say({ refused: false });
     });
