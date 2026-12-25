@@ -130,7 +130,7 @@ static LRESULT CALLBACK keys(int code, WPARAM a, LPARAM b) {
   return CallNextHookEx(NULL, code, a, b);
 }
 
-int main(void) {
+int wmain(void) {
   WNDCLASSW c = {0};
   HMODULE mag;
   BOOL (WINAPI *start)(void), (WINAPI *stop)(void), (WINAPI *effect)(Effect *);
