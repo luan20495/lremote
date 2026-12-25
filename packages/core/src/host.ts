@@ -1,6 +1,6 @@
 import {
   deviceCode, MAX_CLIPBOARD, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
-  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload,
+  type DeviceView, type DisplayInfo, type Grant, type HostControl, type InputEvent, type QualityMode, type ServerMessage, type SignalPayload,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
@@ -24,6 +24,15 @@ export interface HostBridge {
   /** Releases every key and turns the sign off. */
   end(): Promise<void>;
   input(events: InputEvent[]): void;
+  /**
+   * Windows: a helper that also reaches administrator windows, and takes events only from viewers it knows; see guard.ts.
+   * `listen` is called before begin() and reports the helper's key, and later whether it accepted the viewer.
+   */
+  guard?: {
+    listen(fn: ((m: { key: string } | { on: boolean }) => void) | null): void;
+    grant(deviceKey: string, g: Grant): void;
+    pass(event: ArrayBuffer): void;
+  };
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
   writeClipboard(text: string): void;
@@ -207,6 +216,7 @@ class HostSession {
     if (this.ended) return this.stopStream(this.stream);
     // The sign appears BEFORE any frame leaves the machine.
     this.began = true;
+    bridge.guard?.listen((m) => this.onGuard(m));
     await bridge.begin({ name: this.peer.name, displayId: first.id });
     if (this.ended) return void bridge.end();
     this.agent.emit('active', { name: this.peer.name, deviceId: this.peer.id });
@@ -225,11 +235,12 @@ class HostSession {
     preferCodec(tr);
     const input = pc.createDataChannel('input');
     const moves = pc.createDataChannel('moves', { ordered: false, maxRetransmits: 0 });
+    input.binaryType = moves.binaryType = 'arraybuffer';
     input.onmessage = moves.onmessage = (e) => this.onInput(e.data);
     // A steady beat lets the other side notice a dead route within about 1 second, instead of the 5 seconds WebRTC takes.
     this.beat = setInterval(() => moves.readyState === 'open' && moves.bufferedAmount < 1000 && moves.send('{"t":"hb"}'), 250);
     this.control = pc.createDataChannel('control');
-    this.control.onopen = () => void this.sendInfo();
+    this.control.onopen = () => void this.sendInfo().then(() => this.guardKey && this.onGuard({ key: this.guardKey }));
     // The other side closing WebRTC means it hung up, even if the server no longer remembers the session.
     this.control.onclose = () => this.end('viewer-ended');
     this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('control:', x));
@@ -275,7 +286,23 @@ class HostSession {
     await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp, n: ++this.offerN });
   }
 
+  /** The helper for administrator windows is there and wants to know the viewer, or has decided about it. */
+  private onGuard(m: { key: string } | { on: boolean }): void {
+    if (this.ended) return;
+    this.guardKey = 'key' in m ? m.key : null;
+    this.guarded = 'on' in m && m.on;
+    if (this.control?.readyState === 'open') this.control.send(JSON.stringify({ t: 'guard', ...m } satisfies HostControl));
+  }
+  /** Waits for a viewer that has not answered yet. */
+  private guardKey: string | null = null;
+  private guarded = false;
+
   private onInput(raw: unknown): void {
+    if (raw instanceof ArrayBuffer) {
+      // Only the helper can read these, and it checks everything itself.
+      if (this.guarded && !this.ended && raw.byteLength < 4096) this.agent.bridge.guard!.pass(raw);
+      return;
+    }
     const e = parseInput(raw);
     if (!e || this.ended) return;
     if (e.t === 'm' && e.n < this.lastN) return;
@@ -303,6 +330,8 @@ class HostSession {
       this.hostHz = d.hz;
       await this.applyQuality();
       await this.sendInfo();
+    } else if (m.t === 'guard') {
+      if (this.guardKey) bridge.guard?.grant(this.peer.publicKey, { key: m.key, sig: m.sig });
     } else if (m.t === 'view') {
       this.viewerHz = m.hz ?? this.viewerHz;
       if (m.cursor !== undefined) {
@@ -471,6 +500,7 @@ class HostSession {
     this.feed?.stop();
     if (this.stream) this.stopStream(this.stream);
     this.pc?.close();
+    this.agent.bridge.guard?.listen(null);
     if (this.began) void this.agent.bridge.end();
     this.agent.closed(this);
   }

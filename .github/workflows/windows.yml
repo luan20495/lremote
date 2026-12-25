@@ -1,10 +1,11 @@
 # Drives two real copies of the app on a real Windows desktop: clicks, the title bar and its buttons, the sign, and a
-# window with higher rights. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
+# window with higher rights, without and with the helper for administrator windows. Manual trigger only: Windows minutes cost twice as much as Linux minutes.
 name: Windows input
 on:
   workflow_dispatch:
     inputs:
       compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
+      only: { type: string, default: '', description: 'Only steps whose name matches this pattern' }
 permissions:
   contents: read
 jobs:
@@ -36,12 +37,13 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
           npm run build
+          bash apps/desktop/service/build.sh apps/desktop/native
       - name: Input unit tests
         working-directory: app
         run: npm test -w @lremote/desktop
       - name: Two real apps
         working-directory: app
-        env: { E2E_SHOTS: shots }
+        env: { E2E_SHOTS: shots, E2E_ONLY: '${{ inputs.only }}' }
         run: |
           Copy-Item ../tests/e2e/windows*.mjs e2e/
           # The runner is an administrator, people are not. Notepad keeps those rights, the apps give them up.

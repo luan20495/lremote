@@ -43,10 +43,11 @@ phone, tablet ───┘   (accounts, handshake)      └──────┐
 - **Nobody outside can claim a fresh server.** Without an invite code, the first account can be created only from the local network.
 - **Limits per address** count one IPv6 /64 as one address. At most 200 WebSocket connections may be waiting to sign in, each with 10 short messages at most.
 - **A malformed address in an upgrade request stopped the server** in versions up to 0.1.9, without a sign-in and also through the tunnel. It gave no access; the app or the service started the server again. Fixed in 0.1.10.
+- **Administrator windows are a separate switch**, off by default. The part with higher rights accepts input only from the devices listed when it was turned on, and only as encrypted events that they signed in for. It believes neither the server nor the app on that PC. [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md) has the details and what gets worse with it.
 - **What a stranger sees through the tunnel:** the sign-in page and the protocol version. Nothing else.
 - **Forgotten password:** it can be reset only on the machine that runs the server, with a confirmation, and not while that machine is being controlled.
 
-**Compared with other products.** On 2026-12-21 TeamViewer closed a chain of flaws that let strangers run code on a machine without signing in (CVE-2026-125690, bulletin TV-2026-1017); it withholds the details. What the same kind of flaw could reach here: the server parses requests before sign-in, and runs with the rights of the person signed in, or of a virtual account with access to its own folder only when it is a Windows service. It never runs as LocalSystem.
+**Compared with other products.** On 2026-12-21 TeamViewer closed a chain of flaws that let strangers run code on a machine without signing in (CVE-2026-125690, bulletin TV-2026-1017); it withholds the details. What the same kind of flaw could reach here: the server parses requests before sign-in, and runs with the rights of the person signed in, or of a virtual account with access to its own folder only when it is a Windows service. It never runs as LocalSystem. The only part that does is the small service for administrator windows, which has no connection to the network.
 
 Known weak points: a stolen device that is approved and unlocked controls every machine in direct mode until it is revoked. Cloudflare ends TLS at its edge, so it can read sign-in requests, though not the picture or the keys; whoever controls the Cloudflare account could also change the web page a browser loads. If the server is compromised at the very moment a new device is added, that device could pin the wrong root. Sign-in has no TOTP or passkey yet. No outside party has audited the app.
 
@@ -112,7 +113,8 @@ Of the 65 ms, about 23 are the virtual machine's screen capture, 12 the test pag
 | Mac lock screen | Unknown until tried on a real Mac | Possibly a separate pre-login process |
 | Windows lock screen | No | A Windows service installed with administrator rights |
 | After a restart, before sign-in | The server runs if its Windows service is on. Controlling that machine: no | A Windows service; on a Mac, a pre-login agent and the `persistent-content-capture` entitlement, which must be requested from Apple. With FileVault on, nothing works before the disk is unlocked |
-| Windows administrator prompts and elevated windows | No. While such a window is in front, Windows ignores the remote mouse everywhere, also over other windows (seen on Windows Server 2025). The viewer says so. Starting LRemote as administrator on that PC lifts it for windows, not for prompts | A Windows service, or a signed app with uiAccess |
+| Windows of programs that run as administrator | Work once turned on at the PC, for the devices listed there ([how](WINDOWS-SERVICE.md)). Otherwise Windows ignores the remote mouse everywhere while such a window is in front, and the viewer says so | |
+| Windows administrator prompts | No | A Windows service, see [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md) |
 
 ## 6. Keyboard
 

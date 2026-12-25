@@ -21,6 +21,13 @@ export type HostControl =
    * comes once per id; x and y are the hot spot and `scale` the pixels per point, for sharp displays. No id: hidden.
    */
   | { t: 'cursor'; id?: string; png?: string; x?: number; y?: number; scale?: number }
+  /**
+   * Windows, with control of administrator windows turned on: `key` invites the viewer to prove itself to the helper that
+   * presses the keys, see guard.ts. `on` says whether the helper takes its events from now on; while it does, the viewer
+   * sends them encrypted, as binary messages on the same two channels.
+   */
+  | { t: 'guard'; key: string }
+  | { t: 'guard'; on: boolean }
   /** Sent every 2 seconds. `encodeMs` is the average time to encode one frame. */
   | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };
 
@@ -30,7 +37,12 @@ export type ViewerControl =
   | { t: 'quality'; mode: QualityMode }
   /** What the viewer can use: pictures per second of its display, and whether it draws the pointer itself. */
   | { t: 'view'; hz?: number; cursor?: boolean }
+  /** The answer to the `guard` invitation. */
+  | { t: 'guard'; key: string; sig: string }
   | { t: 'clip'; text: string };
+
+/** A P-256 public key as this project writes them: 65 bytes in base64url. */
+export const isKey = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{87}$/.test(v);
 
 export function parseViewerControl(raw: unknown): ViewerControl | null {
   const m = parseObject(raw);
@@ -44,6 +56,8 @@ export function parseViewerControl(raw: unknown): ViewerControl | null {
       const hz = m['hz'];
       return { t: 'view', ...(typeof hz === 'number' && hz >= 1 && hz <= 1000 ? { hz } : {}), ...(typeof m['cursor'] === 'boolean' ? { cursor: m['cursor'] } : {}) };
     }
+    case 'guard':
+      return isKey(m['key']) && typeof m['sig'] === 'string' && /^[A-Za-z0-9_-]{86}$/.test(m['sig']) ? { t: 'guard', key: m['key'], sig: m['sig'] } : null;
     case 'clip':
       return typeof m['text'] === 'string' && m['text'].length <= MAX_CLIPBOARD ? { t: 'clip', text: m['text'] } : null;
     default:

@@ -6,6 +6,8 @@ export interface Status {
   autostart: boolean;
   server: LocalServer | null;
   service: { supported: boolean; on: boolean; busy: boolean; outdated: boolean };
+  /** Windows: control of administrator windows. `devices`: the keys allowed in. */
+  admin: { supported: boolean; on: boolean; busy: boolean; outdated: boolean; host: string | null; devices: string[] };
 }
 export interface LocalServer {
   port: number;
@@ -28,6 +30,8 @@ export interface DesktopApi {
   serverConfig(): Promise<string>;
   /** Windows only. Asks the person, then Windows asks for administrator rights. */
   service(what: 'on' | 'off' | 'update' | 'config'): Promise<void>;
+  /** The same, for control of administrator windows. The list replaces the last one; null turns it off. */
+  adminInput(to: { host: string; devices: { name: string; publicKey: string }[] } | null): Promise<void>;
   /** These two only work on the machine that runs the server. false: the person pressed Cancel. */
   serverEmails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<boolean>;

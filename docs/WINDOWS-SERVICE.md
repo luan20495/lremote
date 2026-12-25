@@ -1,6 +1,6 @@
 # Windows service
 
-Status, 2026-12-24: the product owner agreed to a service, and the server part is built (0.1.9). The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
+Status, 2026-12-24: the product owner agreed to a service, and the server part (0.1.9) and control of administrator windows (0.1.11) are built. They are two separate services, each with its own switch, off by default. The lock screen part is a design and waits for the [probe](../tools/lock-probe/README.md) to run on a real PC.
 
 ## The server at boot (built)
 
@@ -30,9 +30,44 @@ This part needs no LocalSystem process at all. What the service can reach:
 
 One weakness remains: the app itself is installed in the person's own folder, so a malicious program already running as that person could replace the installer part before they approve the Windows prompt. That is true of every per-user installer. It is why the lock screen part, which needs LocalSystem, should wait for a signed installer.
 
-`setup.log` in the program folder records what `on` and `update` did. To build the helper: `apps/desktop/service/build.sh <folder>` with MinGW-w64.
+`setup.log` in the program folder records what `on` and `update` did. To build `LRemoteService.exe`, which holds both services: `apps/desktop/service/build.sh <folder>` with MinGW-w64.
 
 Tests: `e2e/service.e2e.mjs` (the server in Node mode), `e2e/service-app.e2e.mjs` (the app moving its data, with a stand-in for the helper), and the `Windows service` workflow, which checks permissions, restarts, updates and removal on a real Windows. The `Windows installer` workflow does the same through the app's own buttons and Setup.exe.
+
+## Administrator windows (built)
+
+Windows drops input that a program sends to a window with more rights than its own. While such a window is in front, it drops input from that program for every window. So LRemote, which runs with ordinary rights, could not even move the pointer. Turned on in Settings under **Điều khiển cả cửa sổ quản trị** ("control administrator windows too"), with one Windows prompt.
+
+| Piece | Rights | Does |
+|---|---|---|
+| `LRemoteInput.exe input-run`, the service `LRemoteInput` | LocalSystem, cut down to three privileges | Keeps the helper running in the desktop session of the person who turned it on. Nothing else |
+| `LRemoteInput.exe input-press`, the helper | That person's ordinary token, without the administrator group, at integrity level "high" | Presses keys and buttons |
+
+Both are copies of `LRemoteService.exe` in `%ProgramFiles%\LRemote Input`; the source is `service/input.c`. Neither has a connection to the network, reads files other than its own list, or can start programs on request. The app keeps doing everything else with ordinary rights.
+
+**Who may press.** The helper listens on a named pipe that only this person's programs can open, on this machine only. That is not enough: any program of the same person could open it, or take over the app, and would then control administrator windows, which Windows itself does not allow it. So the helper does not believe the app.
+
+1. For each connection the helper makes a new key and sends it out.
+2. The controlling device, say the Mac, answers with a key of its own and signs both keys, and the PC's key, with its device key. That private key never leaves the Mac.
+3. The helper checks that the device is in `devices.txt`, checks the signature, and derives an AES-256-GCM key that only the two of them have.
+4. The Mac encrypts every event with it. Each carries a number that must rise, so nothing can be made up, changed or played back.
+
+The app on the PC only carries the messages and cannot read them. `packages/protocol/src/guard.ts` is the Mac's half.
+
+- **The list is fixed.** `devices.txt` holds the keys of the devices that were approved when an administrator turned this on. A device approved later has to be added in Settings, with the Windows prompt again. The PC's own key does not count, because a program running on the PC could use it.
+- **Other programs of this person** cannot stop the helper, write to its memory, read it or replace its file.
+- **The red sign, the stop button and revocation** work as before: when the session ends, the app closes the pipe and the helper releases every key.
+- **Removing.** Settings, or uninstalling the app, removes the service, its folder and the list.
+- **Older devices** and devices that are not on the list keep the ordinary way.
+
+What gets worse, and what stays:
+
+- A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. Revoke it, then press **Cập nhật** ("update") on the PC.
+- A program of the same person can keep the helper's four connections busy. Input then goes the ordinary way, as if this were off.
+- The picture still comes from the app. A malicious program that takes over the app could show the controlling person a false picture and lead them to click on something else.
+- The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
+
+Tests: `packages/protocol` checks who is accepted. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, and tries to get past the helper from an ordinary program.
 
 # Lock screen and sign-in: design
 
@@ -44,6 +79,7 @@ LRemote controls a PC only after someone signs in to Windows, and it cannot show
 |---|---|---|
 | After a restart, before sign-in | Server runs with the service above; the PC cannot be controlled | The sign-in screen can be seen and used |
 | Lock screen | Picture stops, input is ignored | Seen and used |
+| Windows of programs that run as administrator | Used, with the helper above | The same |
 | Administrator prompts (UAC) | Picture freezes | Seen; answering them is a separate switch, off by default |
 
 ## What Windows allows

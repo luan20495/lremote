@@ -1,4 +1,4 @@
-import { HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type HostBridge, type InputEvent } from '@lremote/core';
+import { HostAgent, IndexedDbStore, LRemoteClient, type Consent, type DisplayInfo, type Grant, type HostBridge, type InputEvent } from '@lremote/core';
 
 type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostBridge['watchCursor']>>[0], null>>[0];
 /** See cursor-process.ts. */
@@ -15,6 +15,8 @@ interface Bridge {
   locked(): Promise<boolean>;
   refused(): Promise<boolean>;
   input(e: InputEvent[]): void;
+  onGuard(fn: (m: { key: string } | { on: boolean }) => void): void;
+  guard(m: { grant: Grant; deviceKey: string } | { event: ArrayBuffer }): void;
   writeClipboard(t: string): void;
   watchCursor(on: boolean): void;
   onCursor(fn: (c: NativeCursor) => void): void;
@@ -67,6 +69,11 @@ const bridge: HostBridge = {
   refused: () => native.refused(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
+  guard: {
+    listen: (fn) => native.onGuard((m) => fn?.(m)),
+    grant: (deviceKey, grant) => native.guard({ grant, deviceKey }),
+    pass: (event) => native.guard({ event }),
+  },
   watchCursor(report) {
     reportCursor = report;
     native.watchCursor(report !== null);

@@ -32,16 +32,19 @@ const until = async (what, fn, ms = 20_000) => {
 };
 /** A hung app never answers: give up on it, or the whole run hangs too. */
 const soon = (what, p, ms = 5000) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what}: no answer within ${ms / 1000} s`); })]);
-setTimeout(() => { console.log('FAILED: the whole test took more than 5 minutes'); process.exit(1); }, 300_000).unref();
+setTimeout(() => { console.log('FAILED: the whole test took more than 7 minutes'); process.exit(1); }, 420_000).unref();
 let failed = 0;
+/** E2E_ONLY: part of a name, to repeat some steps without the others. */
+const only = process.env.E2E_ONLY && new RegExp(process.env.E2E_ONLY);
 const step = async (name, fn) => {
+  if (only && !only.test(name)) return;
   const t = Date.now();
   try {
     const note = await fn();
     console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}\n     ${e.message.split('\n')[0]}`);
+    console.log(`FAIL ${name}\n     ${e.message.split('\n').filter((l) => l.trim()).slice(0, 8).join(' | ')}`);
   }
 };
 
@@ -259,7 +262,7 @@ const probe = {
   clear: () => soon('A', A.app.evaluate(() => probe.webContents.executeJavaScript('log.length = 0'))),
   close: () => soon('A', A.app.evaluate(() => probe.destroy())),
 };
-await step('side buttons, exact wheel steps, pinching and the shape of the pointer', async () => {
+const details = async () => {
   await probe.open();
   await click(...probe.at);
   await sleep(300);
@@ -275,17 +278,18 @@ await step('side buttons, exact wheel steps, pinching and the shape of the point
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
   const steps = await turn(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
-  const fine = await turn(() => { for (let i = 0; i < 5; i++) session.wheel(0, -10); });
+  const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
   assert.equal(steps, -240, 'two steps of 120');
   // X11 knows only whole steps.
-  if (process.platform === 'win32') assert.equal(fine, 60, 'a trackpad moves by less than a step');
+  if (process.platform === 'win32') assert.equal(fine, 60, `a trackpad moves by less than a step: ${fine}`);
   await probe.clear();
   await remote.evaluate(() => session.pinch(-12));
   await until('Ctrl and the wheel', async () => (await probe.log('wheel')).some((e) => e[3] && e[2] > 0), 3000);
   const shape = await until('the text pointer', () => remote.evaluate(() => window.shape?.url.length > 100 && [window.shape.x, window.shape.y, window.shape.scale].join()), 5000);
   await probe.close();
   return `pointer ${shape}`;
-});
+};
+await step('side buttons, exact wheel steps, pinching and the shape of the pointer', details);
 
 if (process.env.E2E_LOWERED === '1') await step('an administrator window in front blocks the mouse over every window: B is told, and told again when it is gone', async () => {
   const { writeFileSync, existsSync } = await import('node:fs');
@@ -321,6 +325,163 @@ if (process.env.E2E_LOWERED === '1') await step('an administrator window in fron
   await show();
   await sleep(500);
 });
+
+/** Control of administrator windows, with the real service and helper. */
+const { existsSync } = await import('node:fs');
+const service = join(root, 'apps/desktop/native/LRemoteService.exe');
+if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
+  const { readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { default: koffi } = await import('koffi');
+  const { connect } = await import('node:net');
+  const asAdministrator = async (...command) => {
+    const f = process.env.E2E_FRONT;
+    writeFileSync(`${f}-tmp2`, JSON.stringify(command));
+    (await import('node:fs')).renameSync(`${f}-tmp2`, `${f}-run`);
+    await until(`${command[1]} done`, async () => existsSync(`${f}-done`), 60_000);
+    const r = JSON.parse(readFileSync(`${f}-done`, 'utf8'));
+    rmSync(`${f}-done`);
+    return r;
+  };
+  const folder = `${process.env.ProgramFiles}\\LRemote Input`;
+  const pc = await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey);
+  const b = await remote.evaluate(() => session.client.identity.publicKey);
+  const stranger = (await (await import('../packages/protocol/dist/index.js')).generateDeviceKey()).publicKey;
+  const reaches = () => soon('B', remote.evaluate(() => session.reachesAdministrator));
+  const user32 = koffi.load('user32.dll');
+  const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 name, str16 title)');
+  const GetWindowTextW = user32.func('int __stdcall GetWindowTextW(intptr window, void *text, int size)');
+  const title = () => { const t = Buffer.alloc(400); const n = GetWindowTextW(FindWindowW('Notepad', null), t, 200); return t.toString('utf16le', 0, n * 2); };
+
+  /** From the moment B moves to the moment the pointer of this machine is there. Both run here, so one clock serves both. */
+  const delay = async () => {
+    const GetCursorPos = user32.func('int __stdcall GetCursorPos(_Out_ int *point)');
+    const all = [];
+    for (let i = 0; i < 60; i++) {
+      const before = [0, 0];
+      GetCursorPos(before);
+      await sleep(30);
+      const sent = remote.evaluate((x) => { const t = performance.timeOrigin + performance.now(); session.move(x, 0.4); return t; }, 0.3 + (i % 2) / 10);
+      const now = [0, 0];
+      let at = 0;
+      for (const end = Date.now() + 500; Date.now() < end; await new Promise((r) => setImmediate(r))) {
+        GetCursorPos(now);
+        if (now[0] !== before[0]) { at = performance.timeOrigin + performance.now(); break; }
+      }
+      if (at) all.push(at - (await sent));
+    }
+    all.sort((a, b) => a - b);
+    return `pointer after ${all[all.length >> 1]?.toFixed(1)} ms, 90 % within ${all[Math.floor(all.length * 0.9)]?.toFixed(1)} ms (${all.length} of 60)`;
+  };
+  await step('turned on for another device only: B is refused and keeps the ordinary way', async () => {
+    const r = await asAdministrator(service, 'input-on', pc, stranger);
+    const log = `${folder}\\setup.log`;
+    if (r.code) throw new Error(`exit code ${r.code} ${r.out} ${existsSync(log) ? readFileSync(log, 'utf8') : ''}`);
+    await sleep(6000);
+    if (existsSync(log)) console.log(`     setup.log: ${readFileSync(log, 'utf8').trim()}`);
+    const all = await asAdministrator('powershell', '-NoProfile', '-Command', 'query session; Get-Process LRemoteInput | Format-Table Id, SessionId, WorkingSet64 -AutoSize | Out-String; whoami /groups | Select-String Label');
+    console.log(all.out.split('\n').filter((l) => l.trim()).map((l) => `     ${l.trimEnd()}`).join('\n'));
+    assert.equal(await reaches(), false);
+    console.log(`     the ordinary way: ${await delay()}`);
+    await probe.open();
+    await click(...probe.at);
+    await until('the click arrives', async () => (await probe.log('mousedown')).length === 1, 3000);
+    await probe.close();
+  });
+
+  await step('turned on for B: the pointer moves, clicks arrive and text lands while an administrator window is in front', async () => {
+    assert.equal((await asAdministrator(service, 'input-on', pc, b)).code, 0);
+    await until('the helper accepts B', reaches, 15_000).catch((e) => { throw new Error(`${e.message} setup.log: ${existsSync(`${folder}\\setup.log`) ? readFileSync(`${folder}\\setup.log`, 'utf8').replace(/\r?\n/g, '; ') : 'none'}`); });
+    await probe.open();
+    await click(...probe.at);
+    await sleep(300);
+    await probe.clear();
+    const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+    writeFileSync(process.env.E2E_FRONT, '');
+    await until('Notepad in front', async () => !existsSync(process.env.E2E_FRONT), 5000);
+    await sleep(500);
+    const [x, y] = probe.at;
+    for (let i = 0; i < 40; i++) { await move(x + i / 1000, y - i / 1000); await sleep(40); }
+    const p = await soon('A', A.app.evaluate(({ screen }) => { const p = screen.getCursorScreenPoint(); const d = screen.getPrimaryDisplay().bounds; return [p.x / d.width, p.y / d.height]; }));
+    assert.ok(Math.hypot(p[0] - x - 0.039, p[1] - y + 0.039) < 0.01, `the pointer is at ${p}, not at ${[x + 0.039, y - 0.039]}`);
+    await click(x, y);
+    await until('the click on the ordinary window', async () => (await probe.log('mousedown')).length === 1, 3000);
+    await probe.close();
+    const r = {};
+    user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(FindWindowW('Notepad', null), r);
+    const size = user32.func('int __stdcall GetSystemMetrics(int i)');
+    const before = title();
+    writeFileSync(process.env.E2E_FRONT, '');
+    await until('Notepad in front', async () => !existsSync(process.env.E2E_FRONT), 5000);
+    await sleep(500);
+    await click((r.left + r.right) / 2 / size(0), (r.top + r.bottom) / 2 / size(1));
+    await remote.evaluate(() => { for (const c of ['KeyL', 'KeyR']) { session.key(c, true); session.key(c, false); } session.text(' Tiếng Việt 👍'); });
+    await until('Notepad has unsaved text', async () => title() !== before, 5000);
+    await screenshot('3d-typed-into-administrator-window');
+    writeFileSync(`${process.env.E2E_FRONT}-away`, '');
+    await until('Notepad put away', async () => !existsSync(`${process.env.E2E_FRONT}-away`), 5000);
+    assert.equal(await soon('B', remote.evaluate(() => session.info.refused)), false);
+    return `title of the window: ${title()}`;
+  });
+  await step('side buttons, wheel and pinching through the helper', async () => { const d = await delay(); return `${await details()}; ${d}`; });
+
+  await step('other programs of the same person cannot use the helper or change it', async () => {
+    assert.throws(() => writeFileSync(`${folder}\\devices.txt`, 'x'), /EPERM|EACCES/);
+    assert.throws(() => writeFileSync(`${folder}\\LRemoteInput.exe`, 'x'), /EPERM|EACCES|EBUSY/);
+    const kernel32 = koffi.load('kernel32.dll');
+    const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)');
+    const ProcessIdToSessionId = kernel32.func('int __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)');
+    const found = (await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process LRemoteInput | ForEach-Object { "$($_.Id) $($_.SessionId)" }')).out.trim().split(/\r?\n/).map((l) => l.split(' ').map(Number));
+    const pids = found.map(([pid]) => pid);
+    const helper = found.find(([, session]) => session !== 0)?.[0];
+    assert.ok(pids.length === 2, `service and helper: ${pids}`);
+    // What Windows wrote on the two processes, for the log.
+    const read = `$c = '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int c); [DllImport("advapi32.dll")] public static extern int GetSecurityInfo(IntPtr h, int t, int w, IntPtr a, IntPtr b, IntPtr c, IntPtr d, out IntPtr sd); [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, int r, int w, out string t, IntPtr n);'; $k = Add-Type -MemberDefinition $c -Name K -Namespace N -PassThru; foreach ($p in ${pids.join()}) { $h = $k::OpenProcess(0x20000, $false, $p); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $sd = [IntPtr]::Zero; $t = ''; [void]$k::GetSecurityInfo($h, 6, 0x15, 0, 0, 0, 0, [ref]$sd); [void]$k::ConvertSecurityDescriptorToStringSecurityDescriptorW($sd, 1, 0x15, [ref]$t, 0); "$p $h $e $t" }`;
+    console.log((await asAdministrator('powershell', '-NoProfile', '-Command', read)).out.trim().split('\n').map((l) => `     ${l.trimEnd()}`).join('\n'));
+    // Stop it, write to its memory, start a thread in it, copy its handles, read its memory, change its permissions.
+    // Administrators may stop a service, and this account's administrator group is always on, unlike on a PC. So for the service, leave that one out.
+    const open = pids.flatMap((pid) => [...(pid === helper ? [0x1] : []), 0x20, 0x2, 0x40, 0x10, 0x40000].filter((access) => OpenProcess(access, 0, pid)).map((access) => `access ${access.toString(16)} to ${pid}`));
+    assert.ok(helper);
+    assert.equal(open.join(), '', open.join());
+    // Speaks to the pipe itself, without B's key.
+    const session = [0];
+    ProcessIdToSessionId(process.pid, session);
+    const P = await import('../packages/protocol/dist/index.js');
+    const mine = await P.generateDeviceKey();
+    const s = connect(`\\\\.\\pipe\\LRemoteInput.${session[0]}`);
+    let data = Buffer.alloc(0);
+    s.on('data', (d) => { data = Buffer.concat([data, d]); });
+    await until('greeting', async () => data.length >= 90, 5000);
+    const g = await P.GuardedInput.create(mine.privateKey, pc, data.toString('latin1', 3, 90));
+    const say = (kind, body) => { const o = Buffer.alloc(3 + body.length); o.writeUInt16LE(body.length + 1, 0); o[2] = kind; Buffer.from(body).copy(o, 3); s.write(o); };
+    const where = () => soon('A', A.app.evaluate(({ screen }) => JSON.stringify(screen.getCursorScreenPoint())));
+    await move(0.5, 0.5);
+    await sleep(300);
+    const at = await where();
+    say(2, Buffer.from(new Int32Array([0, 0, 1000, 700]).buffer));
+    say(1, Buffer.from(`${mine.publicKey}\n${g.grant.key}\n${g.grant.sig}`));
+    say(1, Buffer.from(`${b}\n${g.grant.key}\n${g.grant.sig}`));
+    say(3, new Uint8Array(await g.seal({ t: 'm', n: 1, x: 0.1, y: 0.1 })));
+    await until('two refusals', async () => data.length >= 98, 3000);
+    await sleep(300);
+    assert.deepEqual([...data.subarray(90)], [2, 0, 2, 0, 2, 0, 2, 0]);
+    assert.equal(await where(), at);
+    s.destroy();
+    assert.equal(await reaches(), true, 'the session of B is not disturbed');
+  });
+
+  await step('turned off: everything is removed, and B goes on the ordinary way', async () => {
+    assert.equal((await asAdministrator(service, 'input-off')).code, 0);
+    await until('B knows', async () => !(await reaches()), 5000);
+    assert.equal(existsSync(folder), false);
+    assert.equal((await asAdministrator(service, 'input-state')).code, 11);
+    await probe.open();
+    await click(...probe.at);
+    await until('the click arrives', async () => (await probe.log('mousedown')).length === 1, 3000);
+    await probe.close();
+    await show();
+    await sleep(500);
+  });
+}
 
 /** Mostly numbers from a real Windows, to compare builds. The runner has no graphics card, so expect the software encoder. */
 await step('picture rate and encoder', async () => {

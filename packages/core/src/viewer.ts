@@ -1,5 +1,5 @@
 import {
-  MAX_CLIPBOARD, parseObject, APP_NAME, KeyMapper, SignalSigner, SignalVerifier,
+  MAX_CLIPBOARD, parseObject, APP_NAME, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier,
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
@@ -150,6 +150,7 @@ export class ViewerSession extends Emitter<Events> {
     const host = list.find((d) => d.id === this.host.id);
     if (!host || !(await this.client.trusts(host.id, list))) return this.finish('host-untrusted');
     this.signer = new SignalSigner(id.privateKey, this.id, id.deviceId, host.id);
+    this.hostKey = host.publicKey;
     this.verifier = new SignalVerifier(host.publicKey, this.id, host.id, id.deviceId);
     this.off = this.client.on('message', (m) => {
       this.chain = this.chain.then(() => this.onMessage(m)).catch((e: unknown) => {
@@ -253,6 +254,7 @@ export class ViewerSession extends Emitter<Events> {
           this.emit('info', m);
         } else if (m?.t === 'stats') this.hostStats = m;
         else if (m?.t === 'cursor') this.onCursor(m);
+        else if (m?.t === 'guard') void this.onGuard(m).catch((x: unknown) => console.warn('guard:', x));
         else if (m?.t === 'clip' && typeof m.text === 'string' && m.text.length <= MAX_CLIPBOARD) this.emit('clipboard', m.text);
       };
     }
@@ -289,7 +291,41 @@ export class ViewerSession extends Emitter<Events> {
   // --- Control. x and y are within 0..1 of the display being viewed. ---
 
   private event(ch: RTCDataChannel | null, e: InputEvent): void {
-    if (ch?.readyState === 'open') ch.send(JSON.stringify(e));
+    if (ch?.readyState !== 'open') return;
+    const g = this.guard;
+    if (!g) return ch.send(JSON.stringify(e));
+    // One after the other, so that events leave in the order they happened.
+    this.sealing = this.sealing.then(async () => {
+      const sealed = await g.seal(e);
+      if (sealed && ch.readyState === 'open' && this.guard === g) ch.send(sealed);
+    }).catch((x: unknown) => console.warn('guard:', x));
+  }
+
+  /**
+   * The other machine has a helper that can use administrator windows, and it takes events only from devices it knows.
+   * If anything here fails, input keeps going the ordinary way.
+   */
+  private async onGuard(m: Extract<HostControl, { t: 'guard' }>): Promise<void> {
+    if ('on' in m) {
+      // What is held down was pressed the ordinary way, so it has to be let go that way too.
+      if (m.on === true && this.offered) this.releaseAll();
+      this.guard = m.on === true ? this.offered : null;
+      this.offered = null;
+      return;
+    }
+    if (!isKey(m.key)) return;
+    this.guard = null;
+    this.offered = await GuardedInput.create(this.client.identity!.privateKey, this.hostKey, m.key);
+    this.ctl({ t: 'guard', ...this.offered.grant });
+  }
+  private guard: GuardedInput | null = null;
+  private offered: GuardedInput | null = null;
+  /** Checked against the chain of trust in start(). */
+  private hostKey = '';
+  private sealing: Promise<void> = Promise.resolve();
+  /** Whether the events reach windows with administrator rights too. */
+  get reachesAdministrator(): boolean {
+    return this.guard !== null;
   }
 
   move(x: number, y: number): void {

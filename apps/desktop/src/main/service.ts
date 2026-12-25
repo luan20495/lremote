@@ -11,12 +11,13 @@ const HOME = join(process.env['ProgramData'] ?? '', 'LRemote');
 const control = (name: string) => join(HOME, 'control', name);
 /** Tests on other systems put a stand-in here. */
 const standIn = app.isPackaged ? undefined : process.env['LREMOTE_SERVICE_HELPER'];
-const helper = () => standIn ?? join(process.resourcesPath, 'service', 'LRemoteService.exe');
+export const serviceHelper = () => standIn ?? join(process.resourcesPath, 'service', 'LRemoteService.exe');
 
-export const serviceSupported = () => !!standIn || (process.platform === 'win32' && app.isPackaged && existsSync(helper()));
+export const serviceSupported = () => !!standIn || (process.platform === 'win32' && app.isPackaged && existsSync(serviceHelper()));
 
 const NONE = 11;
 const PROBLEMS: Record<number, string> = {
+  2: 'Danh sách thiết bị không dùng được. Mở lại app rồi thử lại.',
   3: 'Chưa có quyền quản trị, nên không đổi gì.',
   11: 'Dịch vụ không còn trên máy này.',
   20: 'Không chép được tệp. Kiểm tra ổ đĩa còn chỗ rồi thử lại.',
@@ -25,9 +26,9 @@ const PROBLEMS: Record<number, string> = {
   23: 'Dịch vụ đã có trên máy này rồi.',
 };
 const run = (...args: string[]) => new Promise<number>((resolve) => {
-  execFile(helper(), args, { windowsHide: true }, (e) => resolve(!e ? 0 : typeof e.code === 'number' ? e.code : 1));
+  execFile(serviceHelper(), args, { windowsHide: true }, (e) => resolve(!e ? 0 : typeof e.code === 'number' ? e.code : 1));
 });
-async function must(...args: string[]): Promise<void> {
+export async function must(...args: string[]): Promise<void> {
   const code = await run(...args);
   if (code) throw new Error(PROBLEMS[code] ?? `Có lỗi xảy ra (mã ${code}).`);
 }

@@ -220,7 +220,7 @@ function Remote() {
       </div>
       {live && serverLost && <div className="note">Đang mất đường tới máy chủ {APP_NAME}. Phiên này vẫn chạy, còn đường tới máy chủ sẽ tự nối lại.</div>}
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}
-      {live && !info?.locked && info?.refused && <div className="note">Trên máy kia có cửa sổ chạy bằng quyền quản trị ở trước, nên Windows chặn chuột và phím từ xa ở mọi cửa sổ. Đóng hoặc thu nhỏ cửa sổ đó tại máy kia, hoặc mở {APP_NAME} ở đó bằng Run as administrator.</div>}
+      {live && !info?.locked && info?.refused && <div className="note">Trên máy kia có cửa sổ quản trị ở trước, nên Windows chặn chuột và phím từ xa ở mọi cửa sổ. Để dùng được luôn: tại máy kia, mở {APP_NAME}, vào Cài đặt và bật “Điều khiển cả cửa sổ quản trị”. Tạm thời thì đóng hoặc thu nhỏ cửa sổ đó tại máy kia.</div>}
       {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá. Bản này có thể không thấy hoặc không gõ được vào đó.</div>}
       {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>
