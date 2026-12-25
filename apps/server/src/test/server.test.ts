@@ -842,15 +842,16 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
   await owner.register(at(mail('flood')));
   // The slow part of the new way runs on the stranger's own machine. Apps from before 0.1.19 leave it to the server.
   const { start: half } = await prover(await stretch('a wrong password', newSalt()));
-  const flood = Promise.all(Array.from({ length: 300 }, async (_x, i) => {
-    const email = `nobody${i}@example.test`;
+  const strangers = (n: number, net: string, who: (i: number) => string) => Promise.all(Array.from({ length: n }, async (_x, i) => {
+    const email = who(i);
     const key = await generateDeviceKey();
-    const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `2001:db8:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `${net}:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
     const { nonce } = await post('/auth/nonce', {});
     const signed = { email, nonce, signature: await sign(key.privateKey, loginMessage(nonce!, email)), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey } };
-    const r = i % 2 ? await post('/auth/login', { ...signed, password: PASS }) : await post('/auth/proof', { ...signed, start: half });
+    const r = i % 2 ? await post('/auth/login', { ...signed, password: `guess number ${i}` }) : await post('/auth/proof', { ...signed, start: half });
     return r['code'] ?? (r['answer'] ? 'answer' : 'in');
   }));
+  const flood = strangers(300, '2001:db8', (i) => `nobody${i}@example.test`);
   await new Promise((r) => setTimeout(r, 150));
   let slowest = 0;
   for (let i = 0; i < 10; i++) {
@@ -869,12 +870,12 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
 
   // While an approved device lets a new one in, strangers who try the same email still wait behind everyone.
   await owner.allowNewDevice(PASS);
-  const door = Promise.allSettled(Array.from({ length: 100 }, (_x, i) => fromOutside(`2001:db9:${i.toString(16)}::1`).login(at(mail('flood'), { password: `guess number ${i}` }))));
+  const door = strangers(100, '2001:db9', () => mail('flood'));
   await new Promise((r) => setTimeout(r, 300));
   const u = performance.now();
   await owner.renewRecoveryCodes(PASS);
   assert.ok(performance.now() - u < 1500, 'the owner does not wait for them');
-  await door;
+  assert.ok(!(await door).includes('in'));
   await s.close();
 });
 
