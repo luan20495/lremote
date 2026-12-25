@@ -1,10 +1,11 @@
 import {
   MAX_CLIPBOARD, parseObject, GuardedInput, isKey, KeyMapper, SignalSigner, SignalVerifier,
-  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
+  type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type Pace, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
 import { LinkStatsReader, type LinkStats } from './link-stats.js';
+import { hasRelay, ReachReader } from './route.js';
 
 /** waiting: calling the other machine, which may be asking the person there. */
 export type ViewerState = 'waiting' | 'connecting' | 'connected' | 'unstable' | 'ended';
@@ -69,6 +70,17 @@ export class ViewerSession extends Emitter<Events> {
   private relaySpent = false;
   private movedAt = 0;
   private readonly reader = new LinkStatsReader();
+  /** Which ways in each machine has, to explain why there is no direct route. */
+  private readonly reach = { mine: new ReachReader(), theirs: new ReachReader() };
+  private saidRelay: boolean | null = null;
+  /**
+   * Milliseconds without mouse or keyboard after which the other machine sends only a few pictures a second, and none
+   * while this page is hidden. null: never. The first input brings everything back.
+   */
+  restAfter: number | null = null;
+  private pace: Pace = 'full';
+  private paceSaidAt = 0;
+  private usedAt = performance.now();
   private hostStats: Extract<HostControl, { t: 'stats' }> | null = null;
   private off: () => void = () => {};
   private offNet: () => void = () => {};
@@ -106,6 +118,7 @@ export class ViewerSession extends Emitter<Events> {
     });
     this.client.keep(this.id, true);
     this.offNet = this.client.on('network', () => this.reroute());
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.keepPace);
     this.emit('state', { state: 'waiting' });
     this.client.send({ t: 'session.open', sessionId: this.id, hostId: host.id });
     await this.signal({ kind: 'request', name: this.client.me?.device.name ?? '' });
@@ -127,6 +140,7 @@ export class ViewerSession extends Emitter<Events> {
     const p = await this.verifier.open(m.body, m.sig);
     if (p.kind === 'offer') await this.onOffer(p.sdp, p.n);
     else if (p.kind === 'ice' && p.candidate) {
+      this.reach.theirs.add((p.candidate as RTCIceCandidateInit).candidate);
       if (this.pc?.remoteDescription) await this.pc.addIceCandidate(p.candidate as RTCIceCandidateInit).catch(() => undefined);
       else this.pendingIce.push(p.candidate as RTCIceCandidateInit);
     }
@@ -147,7 +161,11 @@ export class ViewerSession extends Emitter<Events> {
       this.relayOffered = hasRelay(iceServers) || hasRelay(this.opts.rtc?.iceServers);
       const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.opts.rtc }));
       this.set('connecting');
-      pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return;
+        this.reach.mine.add(e.candidate.candidate);
+        void this.signal({ kind: 'ice', candidate: e.candidate.toJSON() });
+      };
       pc.ontrack = (e) => {
         // No buffering: for remote control a fresh frame matters more than a smooth one.
         if ('jitterBufferTarget' in e.receiver) (e.receiver as { jitterBufferTarget: number | null }).jitterBufferTarget = 0;
@@ -156,6 +174,9 @@ export class ViewerSession extends Emitter<Events> {
       pc.ondatachannel = (e) => this.onChannel(e.channel);
       pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
     }
+    // The search for a route starts anew, on both sides.
+    this.reach.mine.clear();
+    this.reach.theirs.clear();
     await this.pc.setRemoteDescription({ type: 'offer', sdp });
     for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c);
     await this.pc.setLocalDescription();
@@ -217,6 +238,17 @@ export class ViewerSession extends Emitter<Events> {
     this.control.send(JSON.stringify({ t: 'view', ...(this.hz === null ? {} : { hz: this.hz }), ...(this.opts.drawCursor ? { cursor: true } : {}) } satisfies ViewerControl));
   }
 
+  /** Asks for as many pictures as somebody can use. */
+  private readonly keepPace = (): void => {
+    const idle = performance.now() - this.usedAt;
+    const pace = this.restAfter === null ? 'full' : typeof document !== 'undefined' && document.hidden ? 'none' : idle > this.restAfter ? 'slow' : 'full';
+    // Said again now and then: an input that was still on its way may have ended the pause over there.
+    if (pace === this.pace && (pace === 'full' || performance.now() - this.paceSaidAt < 10_000)) return;
+    this.pace = pace;
+    this.paceSaidAt = performance.now();
+    this.ctl({ t: 'view', pace });
+  };
+
   private onCursor(m: Extract<HostControl, { t: 'cursor' }>): void {
     if (typeof m.id !== 'string') return this.emit('cursor', null);
     if (typeof m.png === 'string' && m.png.length < 400_000 && /^[A-Za-z0-9+/=]+$/.test(m.png)) {
@@ -237,6 +269,10 @@ export class ViewerSession extends Emitter<Events> {
   // --- Control. x and y are within 0..1 of the display being viewed. ---
 
   private event(ch: RTCDataChannel | null, e: InputEvent): void {
+    if (e.t !== 'r') {
+      this.usedAt = performance.now();
+      if (this.pace !== 'full') this.keepPace();
+    }
     if (ch?.readyState !== 'open') return;
     const g = this.guard;
     if (!g) return ch.send(JSON.stringify(e));
@@ -347,6 +383,10 @@ export class ViewerSession extends Emitter<Events> {
     if (!this.pc) return;
     const out = this.reader.read(await this.pc.getStats(), this.hostStats);
     this.fast = out.network === 'lan';
+    out.reach = { mine: this.reach.mine.reach, theirs: this.reach.theirs.reach };
+    if (out.route && this.control?.readyState === 'open' && (out.route === 'relay') !== this.saidRelay) this.ctl({ t: 'view', relay: (this.saidRelay = out.route === 'relay') });
+    this.keepPace();
+    out.pace = this.pace;
     this.emit('stats', out);
   }
 
@@ -365,6 +405,7 @@ export class ViewerSession extends Emitter<Events> {
     else if (reason === 'link-failed' && !this.relayOffered) cause = this.relaySpent ? 'relay-limit' : 'no-relay';
     this.off();
     this.offNet();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.keepPace);
     this.client.keep(this.id, false);
     clearInterval(this.statsTimer);
     clearInterval(this.rerouteTimer);
@@ -379,6 +420,5 @@ export class ViewerSession extends Emitter<Events> {
   }
 }
 
-const hasRelay = (servers: RTCIceServer[] | undefined) => !!servers?.some((s) => [s.urls].flat().some((u) => /^turns?:/.test(u)));
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const wide = (v: number) => Math.max(-10_000, Math.min(10_000, v));

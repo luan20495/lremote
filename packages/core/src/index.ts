@@ -8,6 +8,8 @@ export * from './link-stats.js';
 export * from './network.js';
 export * from './reasons.js';
 export * from './relay-count.js';
+export * from './rest.js';
+export * from './route.js';
 export * from './resting-screen.js';
 export * from './sharpness.js';
 export * from './steady.js';

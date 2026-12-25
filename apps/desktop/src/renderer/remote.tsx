@@ -1,4 +1,4 @@
-import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, mayReconnect, reasonText, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type ViewerState } from '@lremote/core';
+import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, mayReconnect, reasonText, REST_CHOICES, restMs, restText, savedRest, saveRest, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type Reach, type ViewerState } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
@@ -29,6 +29,7 @@ function Remote() {
   const [stats, setStats] = useState<LinkStats | null>(null);
   const [quality, setQuality] = useState<QualityMode>('auto');
   const [swap, setSwap] = useState(true);
+  const [rest, setRest] = useState(savedRest);
   const lastClip = useRef('');
 
   /** A session has worked since the person last pressed connect. */
@@ -109,6 +110,7 @@ function Remote() {
     return () => { detach(); offKeys(); clearInterval(rateTimer); removeEventListener('beforeunload', bye); };
   }, [session]);
   useEffect(() => { if (session) session.swapModifiers = swap; }, [session, swap]);
+  useEffect(() => { if (session) session.restAfter = restMs(rest); }, [session, rest]);
   useEffect(() => {
     if (state.state !== 'connected' || !session || !info?.clipboard) return;
     stage.current?.focus();
@@ -189,7 +191,9 @@ function Remote() {
     stage.current?.focus();
   };
 
+  const gb = (n: number) => (n / 1e9).toLocaleString('vi', { maximumFractionDigits: 2 });
   const numbers = live && stats ? [
+    stats.pace !== 'full' && 'Đang nghỉ, chạm vào là chạy lại',
     stats.network && { lan: 'Cùng mạng', internet: 'Internet, nối thẳng', relay: 'Internet, qua máy chủ' }[stats.network],
     stats.fps != null && `${Math.round(stats.fps)} fps`,
     stats.rttMs != null && `mạng ${stats.rttMs} ms`,
@@ -199,6 +203,7 @@ function Remote() {
   ].filter(Boolean).join(' · ') : '';
 
   const details = stats ? [
+    stats.rttMinute && `mạng trong một phút qua: thấp nhất ${Math.round(stats.rttMinute[0])}, thường ${Math.round(stats.rttMinute[1])}, cao nhất ${Math.round(stats.rttMinute[2])} ms`,
     stats.width && `${stats.width}×${stats.height}`,
     stats.kbPerPicture != null && `mỗi hình ${stats.kbPerPicture} KB`,
     stats.keyFrames != null && `${stats.keyFrames} hình khoá`,
@@ -209,7 +214,12 @@ function Remote() {
     stats.limitedBy === 'bandwidth' && 'mạng yếu nên đang giảm nét',
     stats.relayProtocol && `tới trạm chuyển tiếp bằng ${stats.relayProtocol.toUpperCase()}`,
     stats.encoder,
+    stats.total && `phiên này ${gb(stats.total.bytes)} GB, cỡ ${gb(stats.total.perHour)} GB mỗi giờ`,
   ].filter(Boolean).join(' · ') : '';
+
+  // One picture of this line has to be enough to see why two machines do not connect directly.
+  const reach = (r: Reach) => `${{ open: 'không qua router', steady: 'router giữ cổng', shifting: 'router đổi cổng liên tục', none: 'không ra được bằng UDP' }[r.udp]}, IPv6 ${r.ipv6 ? 'có' : 'không'}`;
+  const direct = stats?.network === 'relay' && stats.reach ? `chưa nối thẳng được. Máy này: ${reach(stats.reach.mine)}. Máy kia: ${reach(stats.reach.theirs)}` : '';
 
   return (
     <>
@@ -218,9 +228,10 @@ function Remote() {
         <select aria-label="Chất lượng" disabled={!live} value={quality} onChange={(e) => { const q = e.target.value as QualityMode; setQuality(q); session?.setQuality(q); }}><option value="auto">Tự động</option><option value="sharp">Nét chữ</option><option value="smooth">Mượt</option></select>
         <select aria-label="Gửi phím" disabled={!live} value="" onChange={(e) => send(combos[Number(e.target.value)]!.codes)}><option value="" disabled>Gửi phím…</option>{combos.map((c, i) => <option key={c.label} value={i}>{c.label}</option>)}</select>
         {info && hostMac !== isMac && <button aria-pressed={swap} title="Bật: Ctrl+C ở máy này thành ⌘C ở Mac và ngược lại, Alt+Tab thành ⌘Tab. Tắt: gửi đúng phím bạn bấm." onClick={() => setSwap(!swap)}>{swap ? 'Cmd ⇄ Ctrl: bật' : 'Cmd ⇄ Ctrl: tắt'}</button>}
+        <select aria-label="Tiết kiệm khi không dùng" title="Không chạm chuột hay phím trong thời gian này thì máy kia chỉ gửi vài hình mỗi giây, và ngừng gửi hình khi cửa sổ này bị thu nhỏ hoặc che hết. Chạm vào là chạy lại ngay. Vĩnh viễn: luôn gửi đủ, hợp khi xem video." value={String(rest)} onChange={(e) => { const v = REST_CHOICES.find((x) => String(x) === e.target.value)!; setRest(v); saveRest(v); stage.current?.focus(); }}>{REST_CHOICES.map((v) => <option key={String(v)} value={String(v)}>{v === null ? 'Giữ đủ hình: Vĩnh viễn' : `Tự nghỉ sau ${restText(v)}`}</option>)}</select>
         <button disabled={!live && !full} title={isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} onClick={() => void toggleFull(!full)}>{full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}</button>
         <button className="danger" disabled={state.state === 'ended'} onClick={() => session?.end()}>Kết thúc</button>
-        <span className="stats" title={numbers && [numbers, details].join('\n')}>{numbers}</span>
+        <span className="stats" title={numbers && [numbers, details, direct].filter(Boolean).join('\n')}>{numbers}</span>
       </div>
       {live && serverLost && <div className="note">Đang mất đường tới máy chủ {APP_NAME}. Phiên này vẫn chạy, còn đường tới máy chủ sẽ tự nối lại.</div>}
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}

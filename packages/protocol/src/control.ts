@@ -32,11 +32,16 @@ export type HostControl =
   | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };
 
 /** Controlling machine -> controlled machine, `control` channel. */
+export type Pace = 'full' | 'slow' | 'none';
 export type ViewerControl =
   | { t: 'display'; id: string }
   | { t: 'quality'; mode: QualityMode }
-  /** What the viewer can use: pictures per second of its display, and whether it draws the pointer itself. */
-  | { t: 'view'; hz?: number; cursor?: boolean }
+  /**
+   * What the viewer can use: pictures per second of its display, and whether it draws the pointer itself. `relay`: the
+   * session goes through TURN, which the host cannot always tell. Sent whenever that changes. `pace`: nobody has used the
+   * session for a while (slow) or nobody can see it (none). Any input ends that, without a message.
+   */
+  | { t: 'view'; hz?: number; cursor?: boolean; relay?: boolean; pace?: Pace }
   /** The answer to the `guard` invitation. */
   | { t: 'guard'; key: string; sig: string }
   | { t: 'clip'; text: string };
@@ -54,7 +59,7 @@ export function parseViewerControl(raw: unknown): ViewerControl | null {
       return m['mode'] === 'auto' || m['mode'] === 'sharp' || m['mode'] === 'smooth' ? { t: 'quality', mode: m['mode'] } : null;
     case 'view': {
       const hz = m['hz'];
-      return { t: 'view', ...(typeof hz === 'number' && hz >= 1 && hz <= 1000 ? { hz } : {}), ...(typeof m['cursor'] === 'boolean' ? { cursor: m['cursor'] } : {}) };
+      return { t: 'view', ...(typeof hz === 'number' && hz >= 1 && hz <= 1000 ? { hz } : {}), ...(typeof m['cursor'] === 'boolean' ? { cursor: m['cursor'] } : {}), ...(typeof m['relay'] === 'boolean' ? { relay: m['relay'] } : {}), ...(m['pace'] === 'full' || m['pace'] === 'slow' || m['pace'] === 'none' ? { pace: m['pace'] } : {}) };
     }
     case 'guard':
       return isKey(m['key']) && typeof m['sig'] === 'string' && /^[A-Za-z0-9_-]{86}$/.test(m['sig']) ? { t: 'guard', key: m['key'], sig: m['sig'] } : null;

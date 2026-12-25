@@ -5,6 +5,7 @@ import {
 import type { GuardNews, HostAgent, HostCursor } from './host.js';
 import { HostVideo, startFast } from './host-video.js';
 import { RelayCount } from './relay-count.js';
+import { hasRelay } from './route.js';
 import type { StatsReport } from './rtc-stats.js';
 
 /** One session, seen from the machine being controlled: consent, the encrypted link and what the viewer sends. */
@@ -121,6 +122,7 @@ export class HostSession {
     const { iceServers, relayLeft } = await client.ice();
     if (this.ended) return;
     if (relayLeft !== undefined) this.relay.left = relayLeft;
+    if (!hasRelay(iceServers)) this.video.toldRelayed = false;
     const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.agent.opts.rtc }));
     pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
     pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
@@ -205,13 +207,18 @@ export class HostSession {
   private onInput(raw: unknown): void {
     if (raw instanceof ArrayBuffer) {
       // Only the helper can read these, and it checks everything itself.
-      if (this.guarded && !this.ended && raw.byteLength < 4096) this.agent.bridge.guard!.pass(raw);
+      if (this.guarded && !this.ended && raw.byteLength < 4096) {
+        this.video.setPace('full');
+        this.agent.bridge.guard!.pass(raw);
+      }
       return;
     }
     const e = parseInput(raw);
     if (!e || this.ended) return;
     if (e.t === 'm' && e.n < this.lastN) return;
     this.lastN = Math.max(this.lastN, e.n);
+    // Letting go of everything is what a window does when it is left.
+    if (e.t !== 'r') this.video.setPace('full');
     this.agent.bridge.input([e]);
   }
 
@@ -235,6 +242,8 @@ export class HostSession {
       if (this.guardKey) bridge.guard?.grant(this.peer.publicKey, { key: m.key, sig: m.sig });
     } else if (m.t === 'view') {
       this.video.setViewerHz(m.hz);
+      this.video.toldRelayed = m.relay ?? this.video.toldRelayed;
+      if (m.pace) this.video.setPace(m.pace);
       if (m.cursor !== undefined) {
         this.sentShapes.clear();
         bridge.watchCursor?.(m.cursor ? (c) => this.sendCursor(c) : null);
@@ -273,7 +282,8 @@ export class HostSession {
   private seconds = 0;
 
   private async sendStats(all: StatsReport): Promise<void> {
-    this.relay.read(all);
+    this.relay.read(all, this.video.toldRelayed);
+    this.video.relayLeft = this.relay.left;
     this.reportRelay(false);
     if (this.relay.spent) return this.end('relay-limit');
     if (this.control?.readyState !== 'open') return;

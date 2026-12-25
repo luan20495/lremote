@@ -1,9 +1,12 @@
-import type { HostControl } from '@lremote/protocol';
+import type { HostControl, Pace } from '@lremote/protocol';
 import { isPrivate, sameSubnet } from './network.js';
+import type { Reach } from './route.js';
 import type { StatsEntry } from './rtc-stats.js';
 
 export interface LinkStats {
   rttMs: number | null;
+  /** Smallest, middle and largest round trip of the last minute. The distance between them is waiting, not distance. */
+  rttMinute: [number, number, number] | null;
   fps: number | null;
   kbps: number | null;
   width: number | null;
@@ -32,6 +35,12 @@ export interface LinkStats {
   resent: number | null;
   /** The other machine's encoder, by the name the browser engine gives it. */
   encoder: string | null;
+  /** What this session asked for: fewer pictures, or none, while nobody uses it. */
+  pace: Pace;
+  /** Everything this session has received and sent, and how much that would be in an hour. In bytes. */
+  total: { bytes: number; perHour: number } | null;
+  /** How each machine can be reached from outside. */
+  reach: { mine: Reach; theirs: Reach } | null;
 }
 
 const round = (v: number) => Math.round(v * 10) / 10;
@@ -39,10 +48,12 @@ const round = (v: number) => Math.round(v * 10) / 10;
 /** Turns WebRTC's running totals into figures for the time since the last reading. */
 export class LinkStatsReader {
   private last: StatsEntry | null = null;
+  private readonly rtts: number[] = [];
+  private first: { at: number; bytes: number } | null = null;
 
   read(report: RTCStatsReport, host: Extract<HostControl, { t: 'stats' }> | null): LinkStats {
     const out: LinkStats = {
-      rttMs: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null, relayProtocol: null,
+      rttMs: null, rttMinute: null, reach: null, pace: 'full', total: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null, relayProtocol: null,
       receiveMs: null, encodeMs: host?.encodeMs ?? null, hardware: host?.hardware ?? null, limitedBy: host?.limitedBy ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: host?.encoder ?? null,
     };
     const all = new Map<string, StatsEntry>();
@@ -69,10 +80,23 @@ export class LinkStatsReader {
         }
         this.last = s;
       }
+      if (s.type === 'transport' && s.bytesReceived != null) {
+        const bytes = s.bytesReceived + (s.bytesSent ?? 0);
+        this.first ??= { at: s.timestamp, bytes };
+        // The first minute says little about an hour.
+        const ms = Math.max(60_000, s.timestamp - this.first.at);
+        out.total = { bytes, perHour: ((bytes - this.first.bytes) / ms) * 3_600_000 };
+      }
       if (s.type === 'transport' && s.selectedCandidatePairId) {
         const pair = all.get(s.selectedCandidatePairId);
         if (!pair) continue;
-        if (pair.currentRoundTripTime != null) out.rttMs = round(pair.currentRoundTripTime * 1000);
+        if (pair.currentRoundTripTime != null) {
+          out.rttMs = round(pair.currentRoundTripTime * 1000);
+          this.rtts.push(out.rttMs);
+          if (this.rtts.length > 60) this.rtts.shift();
+          const s = [...this.rtts].sort((a, b) => a - b);
+          out.rttMinute = [s[0]!, s[s.length >> 1]!, s.at(-1)!];
+        }
         const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
         const relay = mine?.candidateType === 'relay' || theirs?.candidateType === 'relay';
         out.relayProtocol = mine?.candidateType === 'relay' ? (mine.relayProtocol ?? null) : null;

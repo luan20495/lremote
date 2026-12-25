@@ -24,8 +24,15 @@ export interface Steady {
   /** New pictures so far, and all that were handed on, repeats included. */
   readonly pictures: number;
   readonly sent: number;
+  /**
+   * At most this many pictures a second, and after a while none at all until the screen changes. 0: none. null: as many
+   * as come, and the newest one at once.
+   */
+  pace(fps: number | null): void;
   stop(): void;
 }
+/** At a slower pace a picture is repeated this many times, which is enough to make it sharp and to replace lost packets. */
+const SLOW_REPEATS = 15;
 
 interface Copy {
   data: Uint8Array<ArrayBuffer>;
@@ -44,7 +51,7 @@ async function copyOf(frame: VideoFrame, spare: Uint8Array<ArrayBuffer> | null):
 export function steady(source: MediaStreamTrack, onPicture: (height: number) => void = () => undefined, fps = STEADY_FPS): Steady {
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = api();
   // Only Chromium has these, and only Chromium captures for us.
-  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, stop: () => undefined };
+  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, pace: () => undefined, stop: () => undefined };
   const reader = new Processor({ track: source, maxBufferSize: 1 }).readable.getReader();
   const out = new Generator({ kind: 'video' });
   const writer = out.writable.getWriter();
@@ -55,6 +62,8 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
   let stopped = false;
   let [pictures, sent] = [0, 0];
   let repeat: ReturnType<typeof setTimeout> | undefined;
+  let slow: number | null = null;
+  let repeats = 0;
   const send = (frame: VideoFrame, now: number, wait: number) => {
     clearTimeout(repeat);
     repeat = setTimeout(() => void again().catch((e: unknown) => console.warn('repeat:', e)), wait);
@@ -78,7 +87,8 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
     }
     if (!copy || stopped) return;
     const now = performance.now();
-    send(new VideoFrame(copy.data, { ...copy.init, timestamp: stamp + Math.round((now - at) * 1000) }), now, 1000 / fps);
+    if (slow !== null && (!slow || ++repeats > SLOW_REPEATS)) return;
+    send(new VideoFrame(copy.data, { ...copy.init, timestamp: stamp + Math.round((now - at) * 1000) }), now, 1000 / (slow ?? fps));
   };
   let spare: Uint8Array<ArrayBuffer> | null = null;
   void (async () => {
@@ -90,6 +100,14 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
       last?.close();
       last = frame.clone();
       copy = null;
+      repeats = 0;
+      if (slow !== null) {
+        frame.close();
+        // Whatever is newest goes out when its turn comes.
+        clearTimeout(repeat);
+        if (slow) repeat = setTimeout(() => void again().catch((e: unknown) => console.warn('slow:', e)), Math.max(0, at + 1000 / slow - performance.now()));
+        continue;
+      }
       // A repeat may already have used a later time.
       if (frame.timestamp > stamp) send(frame, performance.now(), FIRST_REPEAT_MS);
       else {
@@ -102,6 +120,13 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
     track: out,
     get pictures() { return pictures; },
     get sent() { return sent; },
+    pace(next) {
+      if (next === slow) return;
+      slow = next;
+      repeats = 0;
+      clearTimeout(repeat);
+      if (slow !== 0) void again().catch((e: unknown) => console.warn('pace:', e));
+    },
     stop() {
       if (stopped) return;
       stopped = true;

@@ -91,6 +91,8 @@ await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
 await B.ui.getByRole('button', { name: 'Điều khiển' }).click();
 const remote = await B.win('remote');
 remote.on('console', (m) => console.log('[remote]', m.text()));
+// B stands on the PC it controls, so its window disappears whenever that PC shows the lock screen, and a hidden window draws nothing.
+await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/remote.html')).webContents.setBackgroundThrottling(false));
 (await A.win('agent')).on('console', (m) => console.log('[agent]', m.text()));
 const again = setInterval(() => void remote.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText === 'Kết nối lại'); if (b) { console.log(document.querySelector('.over').innerText); b.click(); } }).catch(() => undefined), 5000);
 await until('B controls A', () => remote.evaluate(() => globalThis.session?.state === 'connected' && session.info?.canInput), 60_000).catch(async (e) => {
@@ -277,9 +279,17 @@ const details = async () => {
     await sleep(500);
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
-  const steps = await turn(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
+  // Twenty times, and with patience: a slow runner may take longer than usual, but nothing may get lost.
+  await probe.clear();
+  const wheel = async () => (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
+  for (let i = 0; i < 20; i++) {
+    await remote.evaluate(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
+    await sleep(100);
+  }
+  await until('forty steps', async () => (await wheel()) === -4800, 5000).catch(() => undefined);
+  const steps = await wheel();
   const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
-  assert.equal(steps, -240, 'two steps of 120');
+  assert.equal(steps, -4800, 'forty steps of 120');
   // X11 knows only whole steps.
   if (process.platform === 'win32') assert.equal(fine, 60, `a trackpad moves by less than a step: ${fine}`);
   await probe.clear();

@@ -22,6 +22,25 @@ let scroll = 0;
 const keys = new Set<string>();
 const buttons = new Set<number>();
 
+let film: OffscreenCanvas[] = [];
+function filmPicture(w: number, h: number, t: number): OffscreenCanvas {
+  const c = new OffscreenCanvas(w, h);
+  const g = c.getContext('2d')!;
+  for (let i = 0; i < 14; i++) {
+    const [x, y, r] = [w * (0.5 + 0.5 * Math.sin(t * 0.7 + i * 1.7)), h * (0.5 + 0.5 * Math.cos(t * 0.9 + i * 2.3)), h * (0.25 + 0.1 * Math.sin(t + i))];
+    const s = g.createRadialGradient(x, y, 0, x, y, r);
+    s.addColorStop(0, `hsl(${(i * 47 + t * 40) % 360} 80% 55%)`);
+    s.addColorStop(1, `hsl(${(i * 47 + t * 40) % 360} 80% 55% / 0)`);
+    g.fillStyle = s;
+    g.fillRect(0, 0, w, h);
+  }
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = `rgb(255 255 255 / ${Math.random() * 0.25})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+  }
+  return c;
+}
+
 function draw(): void {
   if (canvas.width !== shown.width) [canvas.width, canvas.height] = [shown.width, shown.height];
   const { width: w, height: h } = canvas;
@@ -63,26 +82,12 @@ function draw(): void {
     g.restore();
   }
   if (get('motion') === 'video') {
-    // Like a film in a window: soft shapes that drift, turn and change colour, with grain.
-    const t = performance.now() / 1000;
-    const [x, y, vw, vh] = [40, 370, w * 0.7, h - 400];
-    g.save();
-    g.beginPath();
-    g.rect(x, y, vw, vh);
-    g.clip();
-    for (let i = 0; i < 14; i++) {
-      const [cx, cy, r] = [x + vw * (0.5 + 0.5 * Math.sin(t * 0.7 + i * 1.7)), y + vh * (0.5 + 0.5 * Math.cos(t * 0.9 + i * 2.3)), vh * (0.25 + 0.1 * Math.sin(t + i))];
-      const s = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-      s.addColorStop(0, `hsl(${(i * 47 + t * 40) % 360} 80% 55%)`);
-      s.addColorStop(1, `hsl(${(i * 47 + t * 40) % 360} 80% 55% / 0)`);
-      g.fillStyle = s;
-      g.fillRect(x, y, vw, vh);
-    }
-    for (let i = 0; i < 1500; i++) {
-      g.fillStyle = `rgb(255 255 255 / ${Math.random() * 0.25})`;
-      g.fillRect(x + Math.random() * vw, y + Math.random() * vh, 3, 3);
-    }
-    g.restore();
+    // Like a film in a window: soft shapes that drift, turn and change colour, with grain. Drawn once and then repeated,
+    // to and fro, so that drawing leaves the processor to the encoder.
+    const [vw, vh] = [Math.round(w * 0.7), h - 400];
+    if (film[0]?.width !== vw) film = Array.from({ length: 30 }, (_, i) => filmPicture(vw, vh, i / 60));
+    const i = Math.floor(performance.now() / 1000 * 60) % 58;
+    g.drawImage(film[i < 30 ? i : 58 - i]!, 40, 370);
   }
   if (get('stamp')) {
     // The time this was drawn, as 16 black or white squares, so that a test can tell how old a picture is when it arrives.

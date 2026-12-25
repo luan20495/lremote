@@ -34,6 +34,8 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 | `npm run e2e:desktop` | Two real desktop apps controlling each other | Linux with Xvfb, openbox and xterm |
 | `E2E_LOCAL=1 npm run e2e:desktop` | The same with the server inside the app | Same |
 | `npm run bench:net` | fps and latency on simulated networks. `BENCH_ROUTES=1`: whether TURN traffic is counted right, and a direct route over IPv6 (skipped where the kernel has no IPv6) | Linux, root, gcc, iproute2, coturn, Xvfb |
+| `npm run bench:rest` | What a session through TURN sends in use, at rest and hidden, and how fast it is back. `BENCH_MOTION=still` is a nearly still page | Same |
+| `npm run e2e:routers` | Which pairs of home routers let two machines connect directly, and whether the viewer names the reason when they do not | Same, and iptables |
 | `npm run bench:weak` | How old each picture is on arrival, fps and sharpness while the network turns weak and strong again. `BENCH_ONLY=<pattern>` picks steps, `BENCH_TRACE=1` prints every second, `BENCH_MOTION=video` shows a film instead of text | Same |
 | `npm run bench:desktop` | fps, latency, pointer and processor use of two real desktop apps. `BENCH_ROOT=<built checkout>` measures another version | Linux with Xvfb and openbox |
 | `npm run selftest -w @lremote/desktop` | Pointer movement on the machine you sit at | A real desktop |

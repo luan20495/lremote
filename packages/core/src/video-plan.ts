@@ -57,3 +57,13 @@ export function videoPlan(mode: QualityMode, f: VideoFacts, before?: VideoPlan):
   if (plan.fps > 60 || plan.maxHeight > BASE[mode].maxHeight) plan.bitrate = 40_000_000;
   return plan;
 }
+
+/**
+ * The relay's monthly limit has to last. With plenty left the plan decides; when it runs low the picture gets coarser
+ * instead of the session ending. `left` in bytes; the limit counts the last 31 days.
+ */
+export function relayAllowance(left: number): number {
+  if (left > 300e9) return Infinity;
+  if (left > 150e9) return 5_000_000;
+  return left > 50e9 ? 3_500_000 : 2_500_000;
+}

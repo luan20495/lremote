@@ -19,7 +19,9 @@ async function serverWorker() {
   const { start } = await import('../../apps/server/dist/app.js');
   const { loadConfig } = await import('../../apps/server/dist/config.js');
   spawn('turnserver', ['-n', '--listening-ip=10.9.3.2', '--relay-ip=10.9.3.2', '-p', '3478', '--use-auth-secret', `--static-auth-secret=${SECRET}`, '--realm=nd', '--no-cli', '--no-tls', '--no-dtls', '--allow-loopback-peers', `--pidfile=${process.env.TURN_PID}`, '--log-file=/dev/null'], { stdio: 'ignore' });
-  await start({ ...loadConfig({ PORT: '8787', TLS: 'self', TURN_URLS: 'turn:10.9.3.2:3478?transport=udp', STUN_URLS: 'stun:10.9.3.2:3478', TURN_SECRET: SECRET }), dataDir: process.env.DATA, ipLimitScale: 100 });
+  // A second one, STUN only: a router that uses another port for each address called shows only when two of them are asked.
+  spawn('turnserver', ['-n', '--stun-only', '--listening-ip=10.9.3.2', '-p', '3479', '--no-cli', '--no-tls', '--no-dtls', `--pidfile=${process.env.TURN_PID}2`, '--log-file=/dev/null'], { stdio: 'ignore' });
+  await start({ ...loadConfig({ PORT: '8787', TLS: 'self', TURN_URLS: 'turn:10.9.3.2:3478?transport=udp', STUN_URLS: 'stun:10.9.3.2:3478,stun:10.9.3.2:3479', TURN_SECRET: SECRET }), dataDir: process.env.DATA, ipLimitScale: 100 });
   console.log('READY');
 }
 
@@ -46,19 +48,23 @@ async function worker(name, data, ...extra) {
   await app.close();
 }
 
-/** Starts everything and signs the viewer in as window.c. Machines: 1 the host, 2 the viewer, 3 the server with the relay. */
-export async function openLab({ ipv6 = false } = {}) {
+/**
+ * Starts everything and signs the viewer in as window.c. Machines: 1 the host, 2 the viewer, 3 the server with the relay.
+ * `routers`: puts the host and the viewer each behind a router of its own, 'steady' or 'shifting', see Reach in route.ts.
+ */
+export async function openLab({ ipv6 = false, routers = null } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'nd-net-'));
   const id = process.env.BENCH_ID ?? '';
   const NS = ['ndA', 'ndB', 'ndS'].map((n) => n + id);
+  const homes = routers ? ['ndC', 'ndD'].map((n) => n + id) : [];
   const pid = `/tmp/nd-turn${id}.pid`;
   const [DA, DB] = [91, 92].map((n) => `:${n + 2 * Number(id)}`);
   const procs = [];
   const sh = (c, a) => execFileSync(c, a, { stdio: 'pipe' });
   const clean = () => {
     for (const p of procs) p.kill('SIGKILL');
-    try { sh('pkill', ['-F', pid]); } catch {}
-    for (const n of NS) try { sh('ip', ['netns', 'del', n]); } catch {}
+    for (const f of [pid, `${pid}2`]) try { sh('pkill', ['-F', f]); } catch {}
+    for (const n of [...homes, ...NS]) try { sh('ip', ['netns', 'del', n]); } catch {}
     try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   };
   try {
@@ -72,6 +78,16 @@ export async function openLab({ ipv6 = false } = {}) {
     const v6 = ipv6 && existsSync('/proc/net/if_inet6');
     link(1, 2, v6 ? { ...fast, block: 6 } : fast); link(1, 3, fast); link(2, 3, fast);
     if (v6) for (const [i, ns] of [[1, NS[0]], [2, NS[1]]]) sh('ip', ['netns', 'exec', ns, 'sh', '-c', `ip -6 addr add 2001:db8:9:${i}::2/64 dev sim0 nodad && ip -6 route add default dev sim0`]);
+
+    homes.forEach((home, i) => {
+      sh('ip', ['netns', 'add', home]);
+      const [inside, outside] = [`192.168.${i + 1}`, NS[i]];
+      const masquerade = `iptables -t nat -A POSTROUTING -o sim0 -j MASQUERADE${routers[i] === 'shifting' ? ' --random-fully' : ''}`;
+      // Lets in only answers, like every router at home.
+      const closed = ['FORWARD', 'INPUT'].map((c) => `iptables -A ${c} -i sim0 -m conntrack --ctstate NEW,INVALID -j DROP`).join(' && ');
+      sh('ip', ['netns', 'exec', outside, 'sh', '-c', `ip link add lan0 type veth peer name eth0 netns ${home} && ip addr add ${inside}.1/24 dev lan0 && ip link set lan0 up && sysctl -qw net.ipv4.ip_forward=1 && ${masquerade} && ${closed}`]);
+      sh('ip', ['netns', 'exec', home, 'sh', '-c', `ip link set lo up && ip addr add ${inside}.2/24 dev eth0 && ip link set eth0 up && ip route add default via ${inside}.1`]);
+    });
 
     for (const d of [DA, DB]) procs.push(spawn('Xvfb', [d, '-screen', '0', '1300x800x24'], { stdio: 'ignore' }));
     await sleep(1200); // Until the displays accept windows.
@@ -90,14 +106,14 @@ export async function openLab({ ipv6 = false } = {}) {
     });
     await start(NS[2], ['server'], { DATA: join(tmp, 'srv'), TURN_PID: pid });
     const extra = process.env.BENCH_ARG ?? '';
-    const host = await start(NS[0], ['worker', 'sim', join(tmp, 'sim'), extra], { DISPLAY: DA });
+    const host = await start(homes[0] ?? NS[0], ['worker', 'sim', join(tmp, 'sim'), extra], { DISPLAY: DA });
     const until = async (what, fn, ms = 15_000) => {
       const t = Date.now();
       while (Date.now() - t < ms) { if (await fn().catch(() => false)) return Date.now() - t; await sleep(40); }
       throw new Error(`Timed out: ${what}`);
     };
     await until('simulator', () => host('window.sim?.client.link === "online"'));
-    const view = await start(NS[1], ['worker', 'viewer', join(tmp, 'view'), extra], { DISPLAY: DB });
+    const view = await start(homes[1] ?? NS[1], ['worker', 'viewer', join(tmp, 'view'), extra], { DISPLAY: DB });
     await until('trang xem', () => view('!!window.nd'));
     await view(`(async () => {
       window.c = new nd.LRemoteClient({ store: new nd.IndexedDbStore('v') });

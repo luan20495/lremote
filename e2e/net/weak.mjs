@@ -2,7 +2,8 @@
  * How a session holds up when the network turns weak and strong again, always through TURN. Every picture carries the time
  * it was drawn, so its age on arrival is measured, not estimated. Needs what lab.mjs needs. Run: npm run bench:weak
  * BENCH_ONLY=<pattern> runs only the steps whose name matches, BENCH_TRACE=1 prints every second, and BENCH_HOST=<code> runs
- * in the host's page first. SIM_TRIALS=<name/value/...> replaces the WebRTC field trials.
+ * in the host's page before the first step, BENCH_FIRST=<code> before the session. BENCH_LINES=720 shows the small display,
+ * BENCH_ROUTES=1 prints the candidate pairs at the end. SIM_TRIALS=<name/value/...> replaces the WebRTC field trials.
  */
 import { spawn } from 'node:child_process';
 import { openLab, sleep } from './lab.mjs';
@@ -13,6 +14,7 @@ const { host, view, link, until, procs, NS } = lab;
 const only = new RegExp(process.env.BENCH_ONLY ?? '');
 const rows = [];
 try {
+  if (process.env.BENCH_FIRST) await host(process.env.BENCH_FIRST);
   await view(`window.begin = async () => {
     const host = (await c.devices()).find((d) => d.hosting);
     window.s = new nd.ViewerSession(c, host, { viewerIsMac: false });
@@ -40,7 +42,7 @@ try {
     await s.start();
   }; begin()`);
   await until('connected', () => view('s.state === "connected" && seen.length > 10'));
-  await view(`s.setDisplay('sim-2'), window.lines = 1080`);
+  if (process.env.BENCH_LINES !== '720') await view(`s.setDisplay('sim-2'), window.lines = 1080`);
   const near = { delay: 10, jitter: 1, queue: 1000 };
   const set = (p) => link(1, 3, { ...near, ...p });
   link(1, 2, { delay: 15, block: 1 });
@@ -61,8 +63,11 @@ try {
   const sending = `sim.agent.current.pc.getStats().then((r) => {
     const all = [...r.values()], o = all.find((x) => x.type === 'outbound-rtp'), l = window.lastOut ?? o;
     window.lastOut = o;
+    const all8 = all.find((x) => x.type === 'transport').bytesSent * 8e-6, wire = all8 - (window.lastWire ?? all8);
+    window.lastWire = all8;
     const room = all.find((x) => x.type === 'candidate-pair' && x.nominated && x.availableOutgoingBitrate)?.availableOutgoingBitrate;
-    return (room / 1e6).toFixed(1) + (o.qualityLimitationReason === 'none' ? '' : ' ' + o.qualityLimitationReason) + ' q' + Math.round((o.qpSum - l.qpSum) / (o.framesEncoded - l.framesEncoded));
+    return (room / 1e6).toFixed(1) + (o.qualityLimitationReason === 'none' ? '' : ' ' + o.qualityLimitationReason) + ' q' + Math.round((o.qpSum - l.qpSum) / (o.framesEncoded - l.framesEncoded))
+      + ' ' + Math.round(1000 * all.find((x) => x.type === 'remote-inbound-rtp')?.roundTripTime) + 'ms ' + (o.targetBitrate / 1e6).toFixed(1) + '->' + ((o.bytesSent + o.headerBytesSent - l.bytesSent - l.headerBytesSent) * 8e-6).toFixed(1) + '->' + wire.toFixed(1) + 'Mb';
   })`;
   const measure = async (name, ms) => {
     await view('log.length = 0, seen.length = 0, window.t0 = performance.now()');
@@ -81,7 +86,7 @@ try {
   };
   console.log(['network', 'fps', 'age median', '95 %', 'worst', 'freeze', '>300 ms %', 'ping', 'Mb/s', 'lines'].join(' | '));
   const steps = [
-    ['strong: 50 Mb/s', async (n) => { set({ kbit: 50_000 }); await sleep(8000); await measure(n, 6000); }],
+    ['strong: 50 Mb/s', async (n) => { set({ kbit: 50_000 }); await sleep(8000); await measure(n, 15_000); }],
     ['drops to 2.5 Mb/s: first 5 s', async (n) => { set({ kbit: 2500 }); await measure(n, 5000); await measure('stays at 2.5 Mb/s', 6000); }],
     ['back to 50 Mb/s: first 6 s', async (n) => { set({ kbit: 50_000 }); await measure(n, 6000); await sleep(4000); await measure('10 s later', 4000); }],
     ['3 % loss', async (n) => { set({ kbit: 50_000, loss: 3 }); await sleep(4000); await measure(n, 7000); set({ kbit: 50_000 }); await sleep(2000); }],
@@ -93,6 +98,23 @@ try {
       await flap;
     }],
     ['10 Mb/s shared with an upload', async (n) => { set({ kbit: 10_000 }); upload(true); await sleep(3000); await measure(n, 8000); upload(false); await sleep(1000); }],
+    ['between 4 and 8 Mb/s, every 3 s', async (n) => {
+      let on = true;
+      const waves = (async () => { for (let i = 0; on; i++) { set({ kbit: i % 2 ? 4000 : 8000 }); await sleep(3000); } })();
+      await sleep(12_000);
+      await measure(n, 60_000);
+      on = false;
+      await waves;
+    }],
+    ['9 Mb/s, 1 % loss', async (n) => { set({ kbit: 9000, loss: 1 }); await sleep(15_000); await measure(n, 25_000); }],
+    ['50 Mb/s, busy Wi-Fi', async (n) => {
+      let on = true;
+      const spikes = (async () => { while (on) { set({ kbit: 50_000, jitter: 25 }); await sleep(1500 + Math.random() * 2000); set({ kbit: 50_000, jitter: 25, block: 1 }); await sleep(80); } })();
+      await sleep(5000);
+      await measure(n, 20_000);
+      on = false;
+      await spikes;
+    }],
     ['3 Mb/s, router with little memory', async (n) => { set({ kbit: 3000, queue: 40 }); await sleep(5000); await measure(n, 7000); }],
     ['starts at 2 Mb/s', async (n) => {
       set({ kbit: 2000 });
@@ -105,6 +127,7 @@ try {
     ['1 Mb/s, 2 % loss', async (n) => { set({ kbit: 1000, loss: 2 }); await sleep(6000); await measure(n, 7000); }],
   ];
   for (const [name, run] of steps) if (only.test(name)) await run(name);
+  if (process.env.BENCH_ROUTES) await sleep(4000), console.log(await host(`sim.agent.current.pc.getStats().then((r) => { const v = sim.agent.current.video, get = (id) => { const c = r.get(id); return c && [c.candidateType, c.address, c.port, c.relayProtocol].join(' '); }; return JSON.stringify([v.plan.bitrate, v.plan.relayed, [...sim.agent.current.relay.seen], ...[...r.values()].filter((x) => x.type === 'candidate-pair').map((p) => [get(p.localCandidateId), get(p.remoteCandidateId), p.state, p.nominated, p.bytesSent].join(', '))], null, 1); })`));
   console.table(rows);
 } finally {
   await lab.close();
