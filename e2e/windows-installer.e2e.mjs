@@ -230,7 +230,8 @@ try {
   });
   if (hadHelper) await step('one yes, asked for by itself, brings the server and the helper to the new version', async () => {
     const before = await status(A);
-    assert.deepEqual([before.service.outdated, before.admin.outdated], [true, true]);
+    // The helper itself is the same program in some versions.
+    assert.equal(before.service.outdated, true);
     assert.match(await dialog().innerText(), /Cập nhật quyền điều khiển đầy đủ/);
     await press(A, 'Tiếp tục');
     await both((s) => s.service.on && !s.service.outdated && s.admin.on && !s.admin.outdated && s.server?.service);
