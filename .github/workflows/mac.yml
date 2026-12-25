@@ -1,6 +1,9 @@
-# Packages the app on a real Mac and starts it. Manual trigger only.
+# Packages the app on a real Mac and starts it. Started by hand, and by itself when this file, its test or the packaging changes.
 name: Mac package
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/mac.yml, e2e/mac-package.e2e.mjs, tools/mac-fuses.mjs]
 permissions:
   contents: read
 jobs:
@@ -18,7 +21,7 @@ jobs:
       - name: Package
         working-directory: apps/desktop
         # Signed like the packages that tools/pack-linux.sh makes: ad hoc, without the hardened runtime.
-        run: npx electron-builder --mac dir --arm64 -c.mac.hardenedRuntime=false -c.npmRebuild=false
+        run: npx electron-builder --mac dir --arm64 -c.mac.hardenedRuntime=false -c.npmRebuild=false -c.electronVersion="$(node -p "require('../../node_modules/electron/package.json').version")"
       - run: |
           codesign --verify --deep --strict apps/desktop/release/mac-arm64/LRemote.app
           node e2e/mac-package.e2e.mjs apps/desktop/release/mac-arm64/LRemote.app
