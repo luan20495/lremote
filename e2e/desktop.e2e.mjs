@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -57,7 +57,7 @@ const folder = (name) => {
 };
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, ...(name === 'A' ? windows : {}), DISPLAY: display, LREMOTE_DOWNLOADS: folder(name), ...(name === 'A' ? { LREMOTE_CHOOSE: join(tmp, 'báo cáo.pdf') } : {}), LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, ...(name === 'A' ? windows : {}), DISPLAY: display, LREMOTE_DOWNLOADS: folder(name), ...(name === 'A' ? { LREMOTE_CHOOSE: join(tmp, 'báo cáo.pdf') } : {}), LREMOTE_LOCAL_PORT: PORT, LREMOTE_AWAY_MS: '15000', LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);
@@ -325,7 +325,8 @@ try {
       const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
       return [r.x + (r.width - v.videoWidth * k) / 2 + x * k, r.y + (r.height - v.videoHeight * k) / 2 + y * k];
   }, [x, y]);
-  const clicks = () => (existsSync(clicked) ? readFileSync(clicked, 'latin1').length / 6 : 0); // Press and release are 6 bytes each.
+  // Press and release are 6 bytes each. Other reports before may be shorter, and sixths do not add up exactly.
+  const clicks = () => (existsSync(clicked) ? Math.round(readFileSync(clicked, 'latin1').length / 6) : 0);
   await step('B clicks into the xterm on A and types', async () => {
     await until('connected', () => remote.evaluate(() => session.state === 'connected' && session.info?.canInput));
     await remote.mouse.click(...(await at(300, 560)));
@@ -591,7 +592,7 @@ try {
     await remote.mouse.up();
     await until('B lets go', () => clicks() === n + 4, 2000);
     await C.click(...spot(800, 60));
-    await until('C again', () => clicks() === n + 6, 2000);
+    await until('C again', () => clicks() === n + 6, 2000).catch(async (e) => { await screenShot(DA, 'c-again'); throw new Error(`${e.message}: ${clicks() - n} of 6`); });
   });
 
   await step('one of two leaves: its keys go up, the other goes on, and the sign has one name again', async () => {
@@ -656,10 +657,12 @@ try {
     stop = await helper([macKey]);
     await until('accepted', () => remote.evaluate(() => session.reachesAdministrator), 8000);
     await remote.mouse.click(...(await at(800, 60)));
+    const { size: bytes } = statSync(clicked);
     await remote.keyboard.type('ab');
     await until('events', () => got.filter((e) => e === 'k').length === 4 && got.filter((e) => e === 'b').length === 2, 3000);
     await sleep(300);
     assert.equal(clicks(), before + 2, 'the app no longer presses anything itself');
+    assert.equal(statSync(clicked).size, bytes, 'nor types');
     assert.ok(got.includes('rect 1280×800') && got.includes('viewer Laptop ở nhà') && !got.includes('unreadable'), got.join());
     // The secure desktop: first a whole picture in red, then its lower half in blue.
     const seen = (y) => remote.evaluate((y) => { const v = document.querySelector('video'); const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'); c.drawImage(v, 0, 0); const [r, g, b] = c.getImageData(600, y, 1, 1).data; return r > 200 && b < 60 ? 'red' : b > 200 && r < 60 ? 'blue' : `${r},${g},${b}`; }, y);
@@ -796,6 +799,16 @@ try {
     await remote.evaluate(() => session.client.connect());
     await until('back online', () => remote.evaluate(() => session.client.link === 'online'));
     await until('the notice goes', async () => !(await remote.getByText('Đang mất đường tới máy chủ').isVisible()));
+    // The same for the receiving side of A. The app neither starts it again nor offers to, because that would end the session.
+    const agent = await A.win('agent');
+    await agent.evaluate(() => window.agent.client.disconnect());
+    await until('A knows', () => A.ui.evaluate(async () => (await desktop.status()).agent.link !== 'online'));
+    await A.ui.evaluate(() => desktop.reachAgain());
+    await sleep(21_000);
+    assert.equal(await A.ui.getByText('Chưa điều khiển được máy này từ xa').count(), 0);
+    assert.equal(await remote.evaluate(() => session === window.first && session.state), 'connected');
+    await agent.evaluate(() => window.agent.client.connect());
+    await until('A back online', () => A.ui.evaluate(async () => (await desktop.status()).agent.link === 'online'));
     const route = () => remote.evaluate(() => /ice-ufrag:(\S+)/.exec(session.pc.remoteDescription.sdp)[1]);
     const before = await route();
     await remote.evaluate(() => { session.lastReroute = -1e9; session.reroute(); });
@@ -809,6 +822,38 @@ try {
     await sleep(2500);
     assert.equal(await remote.evaluate(() => session === window.first && session.state), 'ended');
     await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
+  });
+
+  await step('the receiving side of A comes back when it cannot read its key at first, and when it hangs; A says so meanwhile', async () => {
+    // Both windows of A share this storage. Other starts of the page are not touched.
+    await A.app.context().addInitScript(() => {
+      const how = localStorage.getItem({ '/agent.html': 'e2e-store', '/ui.html': 'e2e-ui-store' }[location.pathname]);
+      if (!how) return;
+      const { open } = IDBFactory.prototype;
+      IDBFactory.prototype.open = function (...a) {
+        if (how === 'hangs') return {};
+        if (Date.now() < Number(how)) throw new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError');
+        return open.apply(this, a);
+      };
+    });
+    const start = (how) => A.ui.evaluate((how) => { localStorage.setItem('e2e-store', how); return desktop.identityChanged(); }, how);
+    const ready = () => B.ui.locator('.device', { hasText: 'Máy văn phòng' }).getByRole('button', { name: 'Điều khiển' }).isEnabled();
+    await start(String(Date.now() + 2500));
+    await until('away', async () => !(await ready()));
+    await until('back by itself', ready, 12_000);
+    await start('hangs');
+    await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).evaluate((b) => b.click());
+    await A.ui.getByText('Chưa điều khiển được máy này từ xa').waitFor({ timeout: 16_000 });
+    await shot(A.ui, '10-not-within-reach');
+    await A.ui.evaluate(() => localStorage.removeItem('e2e-store'));
+    await until('started again by the app', ready, 25_000);
+    await until('the notice goes', async () => !(await A.ui.getByText('Chưa điều khiển được máy này từ xa').isVisible()));
+    // The window itself: it says what is wrong, does not ask for a sign-in that would replace a good key, and goes on by itself.
+    await A.ui.evaluate(() => localStorage.setItem('e2e-ui-store', String(Date.now() + 3000)));
+    await A.ui.reload();
+    await A.ui.getByText('Chưa đọc được khoá của máy này').waitFor({ state: 'attached' });
+    await A.ui.locator('.device', { hasText: 'Laptop ở nhà' }).waitFor({ state: 'attached' });
+    await A.ui.evaluate(() => localStorage.removeItem('e2e-ui-store'));
   });
 
   await step('B alone connects directly, then is revoked mid-session', async () => {

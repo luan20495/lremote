@@ -21,6 +21,7 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
     try {
       if (creating) {
         const r = await client.register({ ...p, signupCode: signupCode.trim() });
+        if (!r.recoveryCodes.length) alert('Tài khoản đã tạo xong, nhưng chưa lấy được mã khôi phục. Hãy tạo mã mới trong Cài đặt của app LRemote trên máy tính và lưu lại.');
         onDone(r.me, r.recoveryCodes);
       } else onDone(await client.login({ ...p, ...(code ? { code: code.trim() } : {}) }), []);
     } catch (e) {

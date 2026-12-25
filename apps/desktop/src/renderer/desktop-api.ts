@@ -42,6 +42,8 @@ export interface DesktopApi {
   resetPassword(email: string, next: string): Promise<boolean>;
   stopServer(): Promise<void>;
   identityChanged(): Promise<void>;
+  /** Starts the receiving side again, unless a session is on. */
+  reachAgain(): Promise<void>;
   stopSession(): Promise<void>;
   macFullscreen(on: boolean): Promise<number>;
   /** Pictures per second of the display that shows this window. */

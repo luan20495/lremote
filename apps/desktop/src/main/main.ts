@@ -106,6 +106,7 @@ function startAgent(): void {
   agent?.destroy();
   agent = null;
   agentState = { signedIn: false, link: 'offline' };
+  awaySince = 0; // What the one before was away for does not count against this one.
   if (!settings().hosting) return broadcast();
   const win = (agent = new BrowserWindow({
     show: false, webPreferences: { preload: preload('agent'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
@@ -119,6 +120,32 @@ function startAgent(): void {
   win.on('closed', () => host.end());
   void win.loadURL(pageUrl('agent'));
   host.warmUp();
+  broadcast(); // The window must not go on showing how the one before was connected.
+}
+
+/**
+ * Nobody at this machine sees that it cannot be controlled, and those far away cannot help it. So start that side again
+ * when it stays away. One that hangs after it was connected is not noticed here.
+ */
+const AWAY_MS = (!app.isPackaged && Number(process.env['LREMOTE_AWAY_MS'])) || 60_000;
+let awaySince = 0;
+let awayFor = AWAY_MS;
+function watchAgent(): void {
+  // A session goes on without the server, so it must not be cut off here.
+  if (quitting || !settings().hosting || agentState.link === 'online' || host.controlledBy) {
+    awaySince = 0;
+    return;
+  }
+  awaySince ||= Date.now();
+  if (Date.now() - awaySince < awayFor) return;
+  console.warn(`the receiving side has been away for ${Math.round((Date.now() - awaySince) / 1000)} s, starting it again`);
+  awayFor = Math.min(awayFor * 2, 600_000);
+  startAgent();
+}
+/** For a new reason to be there, such as a sign-in, so the waits begin anew as well. */
+function restartAgent(): void {
+  awayFor = AWAY_MS;
+  startAgent();
 }
 
 function openRemote(deviceId: string, name: string): void {
@@ -203,7 +230,7 @@ function setHosting(on: boolean): void {
   if (!on) stopSession();
   saveSettings({ hosting: on });
   applyAwake();
-  startAgent();
+  restartAgent();
   updateTray();
 }
 
@@ -334,7 +361,11 @@ handle(fromUi, 'app:permission', async (kind: unknown) => {
   const url = await requestPermission(kind);
   if (url) await shell.openExternal(url);
 });
-handle(fromUi, 'app:identity-changed', () => startAgent());
+handle(fromUi, 'app:identity-changed', () => restartAgent());
+// Asked for by a person who reads that this machine is out of reach. A session that goes on without the server must not end by it.
+handle(fromUi, 'app:reach-again', () => {
+  if (!host.controlledBy) restartAgent();
+});
 handle(fromUi, 'app:stop-session', () => stopSession());
 handle(fromUi, 'app:connect', (id: unknown, name: unknown) => {
   if (typeof id === 'string' && typeof name === 'string') openRemote(id, name.slice(0, 80));
@@ -426,6 +457,11 @@ listen(fromAgent, 'host:watch-cursor', (on: unknown) => host.watchCursor(on === 
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
 listen(fromAgent, 'host:state', (s: typeof agentState) => {
   agentState = s;
+  // Also a short moment counts, which the next look would miss.
+  if (s.link === 'online') {
+    awaySince = 0;
+    awayFor = AWAY_MS;
+  }
   broadcast();
 });
 listen((w) => host.ownsSign(w), 'prompt:stop', () => stopSession());
@@ -477,6 +513,7 @@ else {
     void (settings().service ? Promise.resolve() : up).then(startAgent);
     if (accessUndecided()) showUi();
     else if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
+    setInterval(watchAgent, 5000);
     // macOS does not tell us when permissions change in System Settings.
     let last = JSON.stringify(permissions());
     setInterval(() => {

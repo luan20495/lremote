@@ -91,6 +91,55 @@ test('sign up, sign in, approve, revoke', async () => {
   assert.ok((await a.history()).some((h) => h.kind === 'device.revoked'));
 });
 
+test('a revoked device says so also when its key cannot be erased', async () => {
+  const { a, b } = await pair('stuck-key');
+  let told = 0;
+  b.on('signedOut', () => told++);
+  b.store.clear = () => Promise.reject(new Error('the store is broken'));
+  await a.revoke(b.identity!.deviceId, PASS);
+  await assert.rejects(b.devices(), code('revoked'));
+  assert.equal(b.identity, null);
+  // The key is still in the store. The next start is told the same.
+  await assert.rejects(b.restore(), code('revoked'));
+  assert.equal(told, 2);
+});
+
+test('signing out fails out loud when neither the server hears of it nor the key can be erased', async () => {
+  const { a, b } = await pair('sign-out');
+  let told = 0;
+  b.on('signedOut', () => told++);
+  const { serverUrl } = b.identity!;
+  b.store.clear = () => Promise.reject(new Error('the store is broken'));
+  b.identity!.serverUrl = 'http://localhost:1';
+  await assert.rejects(b.signOut(), /the store is broken/);
+  assert.ok(b.identity, 'still signed in, and says so');
+  assert.equal(told, 0);
+  // The server hears of it: the key is worth nothing then, erased or not.
+  b.identity!.serverUrl = serverUrl;
+  await b.signOut();
+  assert.equal(b.identity, null);
+  assert.equal(told, 1);
+  assert.equal((await a.devices()).filter((d) => d.status === 'approved').length, 1);
+  // Without the server it is enough that the key is gone.
+  const c = make('ui');
+  await c.login(p(mail('sign-out'), { name: 'Tablet', platform: 'ios' }));
+  c.identity!.serverUrl = 'http://localhost:1';
+  await c.signOut();
+  assert.equal(await c.store.load(), null);
+});
+
+test('an account whose recovery codes did not arrive is still there, with this device in it', async () => {
+  let cut = true;
+  const store = new MemoryStore();
+  const c = new LRemoteClient({ store, fetch: async (u, o) => { if (cut && String(u).endsWith('/recovery-codes')) throw new TypeError('offline'); return fetch(u, o); } });
+  clients.push(c);
+  const { me, recoveryCodes } = await c.register(p(mail('no-codes')));
+  assert.deepEqual([me.device.status, recoveryCodes], ['approved', []]);
+  assert.ok(await store.load());
+  cut = false;
+  assert.equal((await c.renewRecoveryCodes(PASS)).length, 8);
+});
+
 test('new tokens come from the device key, without a password', async () => {
   const { a } = await pair('restore');
   const again = make('ui', a.store);
@@ -1296,6 +1345,29 @@ test('without its key file the server still runs, and a password set on the mach
   await assert.rejects(pc.allowNewDevice(PASS), /không đúng/);
   await pc.allowNewDevice('the next long password 2026');
   assert.equal((await make().login(at(s.url, { password: 'the next long password 2026' }))).device.status, 'pending');
+  await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a machine is back within seconds after its server was away, also with a token that the server has forgotten', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-back-'));
+  let s = await start(settings({ dataDir: dir }));
+  const port = Number(new URL(s.url).port);
+  const store = new MemoryStore();
+  const window = make('ui', store);
+  await window.register({ ...p(mail('back')), serverUrl: s.url });
+  const host = make('host', store);
+  await host.restore();
+  host.connect();
+  await until(() => host.link === 'online', 'online');
+  await s.close();
+  await new Promise((r) => setTimeout(r, 9000));
+  s = await start(settings({ dataDir: dir, port }));
+  const t = Date.now();
+  while (host.link !== 'online' && Date.now() - t < 30_000) await new Promise((r) => setTimeout(r, 50));
+  // 8 seconds at most between two tries, give or take 30 %, and then no second wait for the forgotten token.
+  assert.ok(Date.now() - t < 12_500, `back after ${Date.now() - t} ms`);
+  host.disconnect();
   await s.close();
   rmSync(dir, { recursive: true, force: true });
 });

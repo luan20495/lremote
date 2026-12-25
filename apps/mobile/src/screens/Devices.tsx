@@ -85,7 +85,7 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
                 <span class="what">
                   <strong>{d.name}</strong>
                   <span class={`state ${d.hosting ? 'on' : ''}`}>
-                    {!safe ? 'Chưa xác minh' : d.hosting ? 'Sẵn sàng' : d.online ? 'Đang mở, chưa bật nhận điều khiển' : `Ngoại tuyến, ${ago(d.lastSeenAt)}`}
+                    {!safe ? 'Chưa xác minh' : d.hosting ? 'Sẵn sàng' : d.online ? 'Đang mở, chưa nhận điều khiển' : `Ngoại tuyến, ${ago(d.lastSeenAt)}`}
                   </span>
                 </span>
                 {ready && <span class="go">Điều khiển</span>}

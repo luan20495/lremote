@@ -109,10 +109,13 @@ export class LRemoteClient extends Emitter<Events> {
     return this.me;
   }
 
+  /** Without recoveryCodes the account is there, but the codes could not be fetched: say so, and have the person make new ones. */
   async register(p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; signupCode?: string }): Promise<{ me: Me; recoveryCodes: string[] }> {
     const r = await this.enroll('register', p);
-    // Asked for apart from the rest, because only then is there a key to encrypt them with.
-    return { me: r.me, recoveryCodes: await this.renewRecoveryCodes(p.password) };
+    // Asked for apart from the rest, because only then is there a key to encrypt them with. The account exists by now, and
+    // this device is its only one: without codes it can still go on and make new ones, so that must not look like a failed sign-up.
+    const recoveryCodes = await this.renewRecoveryCodes(p.password).catch((e) => (console.warn('no recovery codes yet:', e), []));
+    return { me: r.me, recoveryCodes };
   }
 
   /**
@@ -227,9 +230,13 @@ export class LRemoteClient extends Emitter<Events> {
     })().finally(() => (this.refreshing = null)));
   }
 
-  /** Signs out: removes this device on the server, then erases the key on this machine. */
+  /** Signs out: removes this device on the server, then erases the key on this machine. Throws if neither can be done. */
   async signOut(): Promise<void> {
-    if (this.identity) await this.call('DELETE', `/devices/${this.identity.deviceId}`).catch(() => undefined);
+    if (this.identity) {
+      const removed = await this.call('DELETE', `/devices/${this.identity.deviceId}`).then(() => true, () => false);
+      // For the server this device is still signed in, so its key must really go. Otherwise it would be back at the next start.
+      if (!removed && this.identity) await this.opts.store.clear();
+    }
     await this.forget();
   }
 
@@ -239,7 +246,8 @@ export class LRemoteClient extends Emitter<Events> {
     this.identity = null;
     this.me = null;
     this.token = null;
-    await this.opts.store.clear();
+    // By now the key is erased, or the server refuses it. If it cannot be erased now, the next start asks the server and comes here again.
+    await this.opts.store.clear().catch((e) => console.warn('the key of this device could not be erased:', e));
     this.emit('signedOut', undefined);
   }
 
@@ -428,6 +436,7 @@ export class LRemoteClient extends Emitter<Events> {
 
   private async raw<T>(serverUrl: string, method: string, path: string, body?: unknown, token?: string): Promise<T> {
     let r: Response;
+    let text: string;
     try {
       r = await (this.opts.fetch ?? fetch)(`${serverUrl}/api/v1${path}`, {
         method,
@@ -435,10 +444,10 @@ export class LRemoteClient extends Emitter<Events> {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(15_000),
       });
+      text = await r.text();
     } catch {
       throw new ApiError(0, 'network', 'Không nối được tới máy chủ.');
     }
-    const text = await r.text();
     let data: { code?: string; message?: string } | null;
     try {
       data = text ? JSON.parse(text) : null;
@@ -508,6 +517,7 @@ export class LRemoteClient extends Emitter<Events> {
       const m = JSON.parse(String(e.data)) as ServerMessage;
       if (m.t === 'ready') {
         this.retry = 0;
+        this.turnedAway = false;
         this.setLink('online');
         // A session still waiting in the queue has never reached the server. Resuming it first would end it.
         const unopened = new Set(this.queue.flatMap((q) => (q.t === 'session.open' ? [q.sessionId] : [])));
@@ -529,7 +539,12 @@ export class LRemoteClient extends Emitter<Events> {
       this.ws = null;
       if (opened || viaHttp) this.refused = 0;
       else void this.blockedOnly(serverUrl);
-      if (e.code === 4001) this.token = null;
+      if (e.code === 4001) {
+        // The server has started anew and forgot its tokens, so it is there again. Do not wait as if it were not.
+        this.token = null;
+        if (!this.turnedAway) this.retry = 0;
+        this.turnedAway = true;
+      }
       if (this.wanted) this.scheduleRetry();
     };
   }
@@ -566,6 +581,8 @@ export class LRemoteClient extends Emitter<Events> {
     }, 1500);
   }
 
+  /** Its token was refused, and no connection has worked since. */
+  private turnedAway = false;
   private scheduleRetry(): void {
     if (!this.wanted) return;
     this.setLink('connecting');

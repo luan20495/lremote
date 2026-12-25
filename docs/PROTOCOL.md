@@ -147,7 +147,7 @@ First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`
 | | `{t:'signed-out'}`: the device was revoked |
 | | `{t:'alert', kind, detail, place}`: something the owner should hear about at once; `alertText()` has the words |
 
-Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 messages per 10 seconds), 4010 wrong version. Reconnect with growing delays.
+Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 messages per 10 seconds), 4010 wrong version. Reconnect with growing delays. After a 4001 get a new token, and start the delays anew once, because the server is there again; not a second time before a connection has worked.
 
 **Handshake.** `body` is JSON `{sessionId, from, to, seq, payload}`, with `seq` counting up from 1.
 

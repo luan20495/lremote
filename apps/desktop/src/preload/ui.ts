@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('desktop', {
   resetPassword: call('app:reset-password'),
   stopServer: call('app:stop-server'),
   identityChanged: call('app:identity-changed'),
+  reachAgain: call('app:reach-again'),
   stopSession: call('app:stop-session'),
   macFullscreen: call('app:mac-fullscreen'),
   refreshRate: call('app:refresh-rate'),

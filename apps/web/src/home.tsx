@@ -11,7 +11,7 @@ import { Ask, Group, LinkNote, Sheet, Spinner } from './ui.js';
 type Open = { kind: 'approve' | 'trust' | 'details' | 'revoke'; device: Row; inList?: boolean } | { kind: 'devices' | 'add' | 'history' | 'account' | 'password' | 'second' | 'signout' } | null;
 
 /** How a computer is doing, in a few words. */
-const hostState = (d: Row) => (d.hosting ? 'Sẵn sàng' : d.online ? 'Chưa bật nhận điều khiển' : d.lastSeenAt ? `Ngoại tuyến từ ${timeText(d.lastSeenAt)}` : 'Ngoại tuyến');
+const hostState = (d: Row) => (d.hosting ? 'Sẵn sàng' : d.online ? 'Đang mở, chưa nhận điều khiển' : d.lastSeenAt ? `Ngoại tuyến từ ${timeText(d.lastSeenAt)}` : 'Ngoại tuyến');
 
 export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
   client: LRemoteClient; me: Me; link: LinkState; onMe: (me: Me) => void; onConnect: (d: DeviceView) => void; onSignOut: () => Promise<void>;

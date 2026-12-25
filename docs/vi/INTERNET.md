@@ -154,6 +154,10 @@ Mất điện thoại: mở LRemote trên máy khác, **Thiết bị** > nút **
 
 ## Cloudflare thấy gì
 
-Trang web, email, tên thiết bị và địa chỉ mạng đi qua Cloudflare, và về kỹ thuật họ đọc được. Mật khẩu thì không: từ bản 0.1.19 nó không rời thiết bị của bạn. App cũ hơn vẫn gửi mật khẩu cho tới khi được cập nhật, nên cập nhật hết các máy rồi đổi mật khẩu một lần.
+Trang web, email, tên thiết bị, địa chỉ mạng, lúc nào máy nào nối với nhau, mã khôi phục gõ để duyệt một máy đang chờ và 6 số lúc bật xác thực hai bước đi qua Cloudflare, và về kỹ thuật họ đọc được. Mật khẩu thì không: từ bản 0.1.19 app và trang web chỉ chứng minh là biết mật khẩu chứ không gửi nó đi.
+
+Riêng trang web được tải về qua Cloudflare. Ai vào được tài khoản Cloudflare của bạn thì sửa được trang đó, và trang bị sửa đọc được mật khẩu gõ vào. Hãy bật xác thực hai lớp cho tài khoản Cloudflare.
+
+App cũ hơn vẫn gửi mật khẩu cho tới khi được cập nhật, nên cập nhật hết các máy rồi đổi mật khẩu một lần.
 
 Hình màn hình, chuột, phím, clipboard và file được mã hoá giữa hai máy của bạn, kể cả khi đi qua TURN.

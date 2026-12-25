@@ -64,12 +64,14 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
     if (mode === 'login' && code === '') return setError('Nhập mã xác thực.');
     setBusy(true);
     setError('');
+    const before = client.identity;
     try {
       const { platform } = await desktop.info();
       const p = { ...f, platform, canHost: true };
       localStorage.setItem('server', f.serverUrl);
       if (mode === 'register') {
         const r = await client.register(p);
+        if (!r.recoveryCodes.length) alert('Tài khoản đã tạo xong, nhưng chưa lấy được mã khôi phục. Hãy vào Cài đặt để tạo mã mới và lưu lại.');
         onDone(r.me, r.recoveryCodes);
       } else onDone(await client.login({ ...p, ...(code ? { code: code.trim() } : {}) }));
     } catch (x) {
@@ -77,6 +79,12 @@ export function SignIn({ onDone }: { onDone: (me: Me, codes?: string[]) => void 
       if (c) return setCert(c);
       if (x instanceof ApiError && x.code === 'code_needed') return setCode('');
       if (x instanceof ApiError && x.code === 'bad_code') setCode('');
+      if (mode === 'login' && !(x instanceof ApiError) && client.identity && client.identity !== before) {
+        // The server accepted this machine, but its key could not be stored: remove it again, or every try leaves one more waiting.
+        // Not after a sign-up, because an account without any device cannot be entered.
+        await client.signOut().catch(() => undefined);
+        return setError('Máy này không lưu được khoá thiết bị. Hãy khởi động lại máy rồi đăng nhập lại.');
+      }
       setError(errorText(x) + (x instanceof ApiError && x.code === 'bad_credentials' ? own ? ' Quên thì bấm "Quên mật khẩu?" bên dưới.' : ' Quên thì đặt lại ngay trên máy đang làm máy chủ, trong Cài đặt.' : ''));
     } finally {
       setBusy(false);
