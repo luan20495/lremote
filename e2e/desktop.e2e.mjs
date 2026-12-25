@@ -419,6 +419,14 @@ try {
     await copy(B, 'ngắn', 1);
     await focus();
     await until('a short one still works', async () => (await clip(A)) === 'ngắn');
+    // The switch on the controlling machine keeps its clipboard at home, and the other one out.
+    await B.ui.evaluate(() => desktop.setSettings({ clipboard: false }));
+    await copy(B, 'mật khẩu', 1);
+    await focus();
+    await copy(A, 'từ máy kia', 1);
+    await sleep(1500);
+    assert.deepEqual([await clip(A), await clip(B)], ['từ máy kia', 'mật khẩu']);
+    await B.ui.evaluate(() => desktop.setSettings({ clipboard: true }));
   });
   await step('rests while nobody uses it, sends nothing while its window is hidden, and is back with the first movement', async () => {
     // Playwright tells every page that it is in front, so say it here. Electron tells the page itself, but only with throttling on.

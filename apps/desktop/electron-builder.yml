@@ -11,6 +11,7 @@ files:
   - '!**/node_modules/@electric-sql/pglite/dist/{contrib,*.map,*.cjs,*.tar.gz}'
 asarUnpack: ['**/*.node', '**/node_modules/@electric-sql/pglite/**']
 artifactName: LRemote-${version}-${os}-${arch}.${ext}
+afterPack: ../../tools/mac-fuses.mjs
 mac:
   category: public.app-category.utilities
   target: [dmg, zip]

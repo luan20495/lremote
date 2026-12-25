@@ -122,6 +122,22 @@ Cùng mạng thì hình vẫn đi thẳng giữa hai máy. Mất internet thì a
 
 Ai được duyệt sẽ điều khiển được PC, nên đừng duyệt thiết bị lạ, kể cả khi tên trông quen. Thấy thiết bị lạ trong hàng chờ nghĩa là có người biết mật khẩu: bấm từ chối rồi đổi mật khẩu.
 
+Bấm **Duyệt** xong, app hỏi lại mật khẩu của tài khoản. Thu hồi một thiết bị cũng vậy, để người cầm được máy của bạn không tự cho máy khác vào.
+
+### Bật xác thực hai bước (nên làm, từ bản 0.1.18)
+
+Bật lên thì người biết mật khẩu vẫn không vào được nếu không có mã trên điện thoại của bạn.
+
+1. Trên máy đã duyệt, mở **Cài đặt**, bấm **Bật xác thực hai bước**, nhập mật khẩu. Trên web thì vào biểu tượng tài khoản > **Xác thực hai bước**.
+2. Mở Google Authenticator, 1Password hoặc Mật khẩu của Apple trên điện thoại, thêm tài khoản rồi quét hình.
+3. Nhập mã 6 số mà điện thoại đang hiện, bấm **Bật**.
+
+Giữ các mã khôi phục ở nơi khác điện thoại: mất điện thoại thì nhập một mã khôi phục thay cho mã 6 số. Mất cả hai thì ngồi tại PC làm máy chủ, vào **Quên mật khẩu**: việc này đặt lại mật khẩu và tắt luôn xác thực hai bước.
+
+Trang web hỏi lại mật khẩu mỗi ngày một lần. App trên máy tính thì không.
+
+Khi có người thử mật khẩu, xin vào hay đổi gì trong tài khoản, các máy đã duyệt đang mở sẽ hiện thông báo. **Lịch sử** ghi lại kèm địa chỉ.
+
 Trang đăng nhập luôn mở ra internet, nên hãy đặt mật khẩu dài và không dùng lại ở nơi khác. Người lạ thử sai quá nhiều thì máy chủ tạm không nhận thiết bị mới từ ngoài trong một ngày. Khi đó, trên một máy đã duyệt mở **Thiết bị** > **Thêm thiết bị** > **Thiết bị mới báo máy chủ tạm không nhận?** và bấm nút ở đó. Máy đã duyệt không bị ảnh hưởng.
 
 ## 7. Kiểm tra

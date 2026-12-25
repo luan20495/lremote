@@ -731,6 +731,22 @@ test('a home server reached through a tunnel', async (t) => {
   assert.ok((await pc.history()).some((h) => h.kind === 'pairing.opened'));
 });
 
+test('guessing from the local network has a daily limit too, and known devices do not feel it', async () => {
+  const s = await start(settings({ localTries: 4 }));
+  const reg = (extra = {}) => ({ ...p(mail('local'), extra), serverUrl: s.url });
+  const pc = make();
+  await pc.register(reg());
+  for (let i = 0; i < 3; i++) await assert.rejects(make().login(reg({ password: `guess number ${i}` })), code('bad_credentials'));
+  // A right password starts the count again, so the owner's typing mistakes do not add up.
+  await make().login(reg({ name: 'Phone', platform: 'ios' }));
+  for (let i = 0; i < 4; i++) await assert.rejects(make().login(reg({ password: `guess number ${i}` })), code('bad_credentials'));
+  await assert.rejects(make().login(reg()), code('pairing_closed'), 'even with the right password');
+  assert.equal((await pc.restore())!.device.status, 'approved');
+  await pc.allowNewDevice(PASS);
+  assert.equal((await make().login(reg({ name: 'Tablet', platform: 'ios' }))).device.status, 'pending');
+  await s.close();
+});
+
 test('a pending device cannot open the door for others', async () => {
   await make().register(p(mail('door')));
   const b = make();

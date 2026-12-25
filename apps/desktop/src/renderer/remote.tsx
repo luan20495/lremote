@@ -6,6 +6,8 @@ import { FilesPanel, useFiles } from './files-panel.js';
 import { saveFile } from './files.js';
 
 const deviceId = new URLSearchParams(location.search).get('device')!;
+/** The switch in Settings counts for this machine both ways: when it is controlled and when it controls. */
+const sharesClipboard = async () => (await desktop.status()).settings.clipboard;
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
 const isMac = /Mac/.test(navigator.platform);
 
@@ -74,7 +76,7 @@ function Remote() {
         stage.current?.style.setProperty('--pointer', css ?? 'default');
       });
       s.on('stream', (st) => video.current && (video.current.srcObject = st));
-      s.on('clipboard', (t) => { lastClip.current = t; void desktop.writeClipboard(t); });
+      s.on('clipboard', (t) => void sharesClipboard().then((yes) => { if (yes) { lastClip.current = t; void desktop.writeClipboard(t); } }));
       s.on('clipboardLong', (n) => tell(tooLong(n, true)));
       s.on('files', (f) => f.on('sending', (x) => tell({ moving: 'Đang chép đoạn chữ dài sang máy kia, đợi xong rồi hãy dán.', done: 'Đã chép xong đoạn chữ sang máy kia.', failed: 'Chưa chép được đoạn chữ dài sang máy kia.' }[x], x === 'moving' ? 60_000 : 4000)));
       setSession(s);
@@ -138,7 +140,7 @@ function Remote() {
     // Start from the current content and send only what is copied after connecting.
     void desktop.readClipboard().then((t) => (lastClip.current = t));
     const send = async () => {
-      const t = await desktop.readClipboard();
+      const t = (await sharesClipboard()) && (await desktop.readClipboard());
       if (t && t !== lastClip.current) { lastClip.current = t; if (!session.sendClipboard(t)) tell(tooLong(t.length, false)); }
     };
     addEventListener('focus', send);

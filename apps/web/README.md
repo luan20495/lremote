@@ -80,6 +80,8 @@ Gestures, zoom, typing with the phone's keyboard and the key names live in `@lre
 
 ## New devices from the internet
 
+The browser signs in again once a day (`signInAgain`): password, and the code where the second step is on. It stays approved, and a running session goes on; the question comes when it is over. Approving, revoking and letting a device in ask for the password.
+
 A new device signs in from anywhere and waits for approval. Only after strangers have used up the day's password tries does a server at home refuse unknown devices from the internet with `pairing_closed`. The way out is under the question in **Thêm thiết bị**: it lets one new device sign in within ten minutes, and that device still needs approval. The server's message names the button there, so its words must stay the same in both places.
 
 ## Tests

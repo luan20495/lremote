@@ -139,15 +139,16 @@ export class AuthService {
     const open = !!acc && !!this.pairing.until(acc['id']);
     // Strangers, the local network and each known device are counted apart, so guessing from the internet locks out nobody else.
     // Unknown emails are counted and answered the same way, so an outsider learns nothing.
-    const tries = !outside ? `login:${mail}` : acc && (await this.known(acc['id'], device.publicKey)) ? `login-key:${device.publicKey}` : `login-out:${ip}:${mail}`;
-    const stranger = tries.startsWith('login-out:');
+    const known = !!acc && (await this.known(acc['id'], device.publicKey));
+    const stranger = outside && !known;
+    const tries = known ? `login-key:${device.publicKey}` : stranger ? `login-out:${ip}:${mail}` : `login:${mail}`;
     try {
       this.limiter.hitForGood(tries, 10, QUARTER);
-      if (stranger && !open) this.limiter.hitForGood(`login-out:${mail}`, this.config.strangerTries, DAY);
+      if (!known && !open) this.limiter.hitForGood(stranger ? `login-out:${mail}` : `login-in:${mail}`, stranger ? this.config.strangerTries : this.config.localTries, DAY);
     } catch (e) {
       if (acc) await this.refused(acc['id'], place);
-      if (!stranger || this.limiter.has(tries, 10)) throw e;
-      throw fail(403, 'pairing_closed', 'Có quá nhiều lần thử mật khẩu từ internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.');
+      if (known || this.limiter.has(tries, 10)) throw e;
+      throw fail(403, 'pairing_closed', `Có quá nhiều lần thử mật khẩu từ ${stranger ? 'internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài' : 'mạng này, nên máy chủ tạm không nhận thiết bị mới từ đây'}. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.`);
     }
     const turn = stranger && !open ? 'stranger' : 'first';
     // All strangers together, whatever addresses and emails they use.
@@ -160,6 +161,7 @@ export class AuthService {
     const accountId = acc['id'] as string;
     if (acc['second_secret']) await this.secondStep(accountId, body['code'], stranger ? 'out' : 'in', place);
     this.limiter.clearForGood(tries);
+    if (!outside) this.limiter.clearForGood(`login-in:${mail}`);
     const deviceId = await this.db.transaction(async (q) => {
       await q('select id from accounts where id = $1 for update', [accountId]);
       const old = (await q('select id, account_id, status from devices where public_key = $1', [device.publicKey]))[0];
