@@ -1,7 +1,7 @@
 /** Starts the packaged Mac app and signs in to the server inside it: node e2e/mac-package.e2e.mjs LRemote.app. On a real Mac; see .github/workflows/mac.yml. */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LRemoteClient, MemoryStore } from '@lremote/core';
@@ -16,7 +16,7 @@ console.log('ok   does not run foreign code as LRemote');
 
 const data = mkdtempSync(join(tmpdir(), 'lremote-'));
 writeFileSync(join(data, 'settings.json'), JSON.stringify({ runServer: true }));
-const app = spawn(exe, [`--data=${data}`], { stdio: 'inherit' });
+const app = spawn(exe, [`--data=${data}`], { stdio: 'inherit', env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' } });
 let ended = null;
 app.once('exit', (code, signal) => (ended = `${code ?? signal}`));
 try {
@@ -36,6 +36,16 @@ try {
   console.log('ok   accounts work, passwords are hashed in the packaged app');
   await new Promise((r) => setTimeout(r, 5000));
   assert.equal(ended, null, `the app ended: ${ended}`);
+} catch (e) {
+  // Logs are all that can be read from everywhere.
+  const run = (...c) => spawnSync(c[0], c.slice(1), { encoding: 'utf8', timeout: 20_000 }).stdout;
+  console.log(readdirSync(data, { recursive: true }).slice(0, 60).join('\n'));
+  console.log(run('ps', '-axo', 'pid,ppid,etime,command').split('\n').filter((l) => /LRemote|UserNotif|SecurityAgent|CoreServicesUIAgent/.test(l)).join('\n'));
+  console.log(run('sample', String(app.pid), '1').split('\n').slice(0, 90).join('\n'));
+  run('screencapture', '-x', '/tmp/s.png');
+  run('sips', '-Z', '900', '-s', 'format', 'jpeg', '-s', 'formatOptions', '40', '/tmp/s.png', '--out', '/tmp/s.jpg');
+  if (existsSync('/tmp/s.jpg')) console.log(`PICTURE screen ${readFileSync('/tmp/s.jpg').toString('base64')}`);
+  throw e;
 } finally {
   app.kill();
 }
