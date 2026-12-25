@@ -62,20 +62,25 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 |---|---|---|---|
 | `GET /health` | nothing | | `{name, protocol}` |
 | `POST /auth/nonce` | nothing | `{}` | `{nonce}`, single use, valid for 2 minutes |
-| `POST /auth/register` | nothing | `{email, password, nonce, signature, device, signupCode?}` | `AuthResult` with `recoveryCodes`, shown only once |
-| `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending`. `code_needed`: the password is right and the account has a second step; send it all again, with a new nonce and signature, and `code` (authenticator app or recovery code) |
-| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token. `sign_in_again`: a browser has been signed in for a day; send it again with `password`, and `code` where asked |
-| `POST /pairing` | token | `{password}` | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
+| `POST /auth/proof` | nothing | `{email}` | `{salt}`; unknown emails get one too, always the same |
+| `POST /auth/proof` | nothing | `{email, start}` with `{nonce, signature, device}` to sign in, or `{deviceId, nonce, signature}` for a browser whose day is over | `{id, answer}`, the first half of a [proof](#the-password-is-proved-not-sent) |
+| `POST /auth/proof/device` | token | `{start}` | `{id, answer}` for calls that take a proof and have a token |
+| `POST /auth/enroll` | nothing | `{email, start, signupCode?}` | `{answer}` for the record of a new account |
+| `POST /auth/register` | nothing | `{email, record, salt, nonce, signature, device, signupCode?}` | `AuthResult`. Ask for recovery codes right after it |
+| `POST /auth/login` | nothing | proof with `{publicKey, code?}` | `AuthResult`; a new device is `pending`. `code_needed`: the password is right and the account has a second step; start again with a new proof, and `code` (authenticator app or recovery code) |
+| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token. `sign_in_again`: a browser has been signed in for a day; send it again with a proof, and `code` in it where asked |
+| `POST /pairing` | token | proof | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
 | `GET /me` | token, pending allowed | | `Me` |
 | `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
-| `POST /auth/password` | token | `{current, next, code?}` | `{ok}` |
-| `POST /auth/second` | token | `{password}` | `{secret, uri}` for an authenticator app. Nothing is on yet |
+| `POST /auth/password/start` | token | proof with `{start, key, code?}` | sealed `{answer}`. `key`: 32 new random bytes for the next call |
+| `POST /auth/password` | token | `{sealed}`: `{record, salt}` under that `key` | `{ok}` |
+| `POST /auth/second` | token | proof | sealed `{secret, uri}` for an authenticator app. Nothing is on yet |
 | `POST /auth/second/on` | token | `{code}` | `{ok}`; the code proves that the app has the secret |
-| `POST /auth/second/off` | token | `{password, code}` | `{ok}`; a recovery code will do |
-| `POST /auth/recovery-codes` | token | `{password, code?}` | `{recoveryCodes}`; all old codes stop working |
+| `POST /auth/second/off` | token | proof with `{code}` | `{ok}`; a recovery code will do |
+| `POST /auth/recovery-codes` | token | proof with `{code?}` | sealed `{recoveryCodes}`; all old codes stop working |
 | `GET /devices` | token | | `DeviceView[]`, including revoked ones |
-| `POST /devices/:id/approve` | token | `{signature, password}` | 204 |
-| `POST /devices/:id/revoke` | token | `{password, cascade: true}` or `{password, keep: [ids]}` | 204. `also_let_in` (409): the device has let in others that `keep` does not name |
+| `POST /devices/:id/approve` | token | proof with `{signature}` | 204 |
+| `POST /devices/:id/revoke` | token | proof with `{cascade: true}` or `{keep: [ids]}` | 204. `also_let_in` (409): the device has let in others that `keep` does not name |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
 | `DELETE /devices/:id` | token | | 204. Turns away a pending device, or signs oneself out |
 | `GET /history` | token | | `HistoryItem[]`: the latest 200, and the latest 50 lines about sign-ins apart. `count`: failures of one day and address, joined. `place`: address, and country where known |
@@ -85,9 +90,21 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `proof_gone` (too slow; ask for the password again), `old_server`, `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
 
-Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code the length in an interface.
+### The password is proved, not sent
+
+Since 0.1.19. The server never gets the password, and neither does whoever carries the messages. It is OPAQUE (RFC 9807), from the library `@serenity-kit/opaque`; `proof.ts` in `@lremote/protocol` is the only place that uses it, and `LRemoteClient` does everything below by itself.
+
+1. Get the account's `salt`. `stretch(password, salt)` is Argon2id (19 MiB, 2 passes) of the password in Unicode NFC. That, not the password, goes into OPAQUE.
+2. `prover().start` goes to `/auth/proof` or `/auth/proof/device`, which counts it as one try and answers `{id, answer}`.
+3. `prover().finish(answer)` gives `finish` and a `key`, or null when the password is wrong. Send it within 60 seconds, also when it is wrong, with an empty `finish`: a proof without its second half counts as a wrong password.
+
+A call that takes a **proof** has the body `{proof: {id, finish}, sealed}`. `sealed` holds what the table lists, encrypted with AES-256-GCM under a key made from `key` by HKDF, one for each direction, and tied to the method and path, so nobody on the way can move it to another request. **Sealed** answers come as `{sealed}` in the same way. Errors are not encrypted.
+
+Requests with `password` in place of a proof, as apps before 0.1.19 send them, are still answered, with the same fields unencrypted. An app of 0.1.19 or later never falls back to them: it refuses an older server with `old_server`.
+
+Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. The server cannot check a password it never sees, so the app has to. Never hard-code the length in an interface.
 
 ## 5. Keys and signatures
 
@@ -203,6 +220,8 @@ The receiver never uses a name as a path: `safeFileName()` first, then a new fil
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.19: the password is proved, not sent, see section 4. Update the server first: **an app of 0.1.19 cannot sign in or change the account on an older server** (`old_server`), but goes on working with it otherwise. Older apps work with a new server as before.
+  - A viewer that hears `host_offline` within 15 seconds of starting asks again every second, with the same session id: the other machine may only be coming back. `open` and `request` may therefore arrive more than once.
 - v1, desktop 0.1.18: account changes need the password. **Apps before 0.1.18 can no longer approve, revoke or let devices in** (`password_needed`); everything else goes on working for them, sessions included.
   - `password` for approving, revoking and `/pairing`; `POST /devices/:id/revoke` in place of `DELETE` for other people's devices; the second step; `sign_in_again`; `alert`; `place` and `count` in the history. ▸ Ask for the password, show `code_needed`, `signInAgain` and `alert`.
   - `isTrusted()` refuses a chain through a revoked device; `vouchFor()` takes one approval only.

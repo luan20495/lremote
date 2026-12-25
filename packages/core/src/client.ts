@@ -143,7 +143,7 @@ export class LRemoteClient extends Emitter<Events> {
     }
     this.identity = {
       serverUrl, accountId: r.me.accountId, email: r.me.email, deviceId: r.me.device.id,
-      privateKey: key.privateKey, publicKey: key.publicKey, anchors: {}, revoked: [],
+      privateKey: key.privateKey, publicKey: key.publicKey, anchors: {}, revoked: [], fresh: true,
     };
     this.accept(r);
     await this.opts.store.save(this.identity);
@@ -316,6 +316,8 @@ export class LRemoteClient extends Emitter<Events> {
     const gone = list.filter((d) => d.status === 'revoked' && !id.revoked.includes(d.id)).map((d) => d.id);
     const approved = list.filter((d) => d.status === 'approved').map((d) => d.id).sort();
     const news = approved.join() !== id.seen?.join();
+    // A device that has just joined has kept nobody, so it has nothing to ask about.
+    const caughtUp = id.strict || id.fresh;
     if (!Object.keys(id.anchors).length || (!gone.length && id.strict && !news)) return;
     const [before, after] = [new Set(id.revoked), new Set([...id.revoked, ...gone])];
     for (const d of list) {
@@ -324,12 +326,13 @@ export class LRemoteClient extends Emitter<Events> {
       const known = await isTrusted(id.accountId, d.id, list, id.anchors, before, !id.strict);
       if (known && !(await isTrusted(id.accountId, d.id, list, id.anchors, after))) {
         id.anchors[d.id] = d.publicKey;
-        if (!id.strict) id.review = [...(id.review ?? []), d.id];
+        if (!caughtUp) id.review = [...(id.review ?? []), d.id];
       }
     }
     id.seen = approved;
     id.revoked = [...after];
     id.strict = true;
+    delete id.fresh;
     await this.opts.store.save(id);
   }
 
@@ -558,7 +561,8 @@ export class LRemoteClient extends Emitter<Events> {
     if (!this.wanted) return;
     this.setLink('connecting');
     clearTimeout(this.retryTimer);
-    const wait = Math.min(30_000, 500 * 2 ** this.retry++) * (0.7 + Math.random() * 0.6);
+    // A restart or an update of the server takes a while, and people wait for it. After some minutes it is something else.
+    const wait = Math.min(this.retry > 40 ? 30_000 : 8000, 500 * 2 ** this.retry++) * (0.7 + Math.random() * 0.6);
     this.retryTimer = setTimeout(() => void this.open(), wait);
   }
 

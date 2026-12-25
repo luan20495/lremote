@@ -71,6 +71,7 @@ function App() {
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     desktop.onStatus(setS);
+    desktop.onResume(() => client.probe());
     void desktop.status().then(setS);
     const load = () => client.restore().then((m) => { setMe(m); setOffline(false); }, () => {
       if (!client.identity) return setMe(null);

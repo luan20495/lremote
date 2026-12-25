@@ -370,8 +370,8 @@ try {
     await until('beside the first', () => existsSync(join(folder('A'), 'ảnh chụp (2).png')));
     for (const f of ['ảnh chụp.png', 'ảnh chụp (2).png']) assert.ok(readFileSync(join(folder('A'), f)).equals(data), f);
     await panel.getByRole('button', { name: 'Lấy file từ máy kia' }).click();
-    await until('here', () => existsSync(join(folder('B'), 'báo cáo.pdf')));
-    assert.ok(readFileSync(join(folder('B'), 'báo cáo.pdf')).equals(data.subarray(5)));
+    // The name is there a moment before what is in it.
+    await until('here', () => readFileSync(join(folder('B'), 'báo cáo.pdf')).equals(data.subarray(5)));
     await shot(remote, '06b-files');
     // Dropped on the window, large and slow enough to be stopped half way.
     await remote.evaluate(() => {

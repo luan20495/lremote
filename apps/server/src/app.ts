@@ -134,6 +134,7 @@ export async function start(config: Config): Promise<Running> {
   }
   await app.get(RateLimiter).load();
   await app.get(Passwords).load();
+  void app.get(TurnService).endOld();
   const gateway = app.get(Gateway);
   gateway.start();
   gateway.listen(app.getHttpServer());
@@ -162,6 +163,7 @@ export async function start(config: Config): Promise<Running> {
       app.get(Passwords).close();
       await app.close();
       await app.get(RateLimiter).settled();
+      await app.get(TurnService).close();
       await db.close();
     },
   };

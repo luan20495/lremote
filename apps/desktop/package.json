@@ -1,7 +1,7 @@
 {
   "name": "@lremote/desktop",
   "productName": "LRemote",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "type": "module",
   "description": "LRemote for Mac and Windows",

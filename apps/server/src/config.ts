@@ -35,6 +35,8 @@ export interface Config {
   localTries: number;
   /** How long Cloudflare's credentials are handed out again before new ones are asked for. Changed only by tests. */
   turnKeepMs: number;
+  /** When to ask again after Cloudflare has not confirmed that credentials ended. Changed only by tests. */
+  turnRetryMs: number;
   /** How long a browser stays signed in. Changed only by tests. */
   webSignInMs: number;
   /** How long the code of the second step may take before the devices hear that someone has the password. Changed only by tests. */
@@ -84,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedOrigins: ['app://lremote', 'app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     sessionGraceMs: 45_000,
     turnKeepMs: 3_600_000,
+    turnRetryMs: 60_000,
     strangerTries: 100,
     localTries: 100,
     webSignInMs: 86_400_000,

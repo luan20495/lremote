@@ -176,23 +176,28 @@ test('knows which texts fit one message', () => {
   assert.equal(fitsOneMessage('a'.repeat(66_000), null), false);
 });
 
-test('files come in only after a question, one answer to each, and not long afterwards', (t) => {
+test('files come in only after a question, one answer to each, and not long afterwards', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const w = new WantedFiles();
+  const sink = { write: async () => {}, finish: async () => {}, abort() {} };
+  const take = () => w.take(async () => sink);
   w.answered(5);
-  assert.equal(w.take(false), false, 'nobody asked');
+  assert.equal(await take(), null, 'nobody asked');
   w.asked();
   w.answered(1000);
-  assert.equal(w.take(false), true);
+  await (await take()).finish();
   w.answered(5);
-  assert.equal(w.take(false), false, 'a second answer to the same question takes the rest away');
+  assert.equal(await take(), null, 'a second answer to the same question takes the rest away');
   w.asked();
-  w.answered(3);
-  assert.equal(w.take(false), true);
-  // A big file on its way for ten minutes: the next one may still come.
+  w.answered(6);
+  const big = await take();
+  assert.equal(await take(), null, 'one after the other');
+  // It takes ten minutes, and the next one may still come.
   t.mock.timers.tick(600_000);
-  assert.equal(w.take(true), true);
-  w.rested();
+  await big.finish();
+  t.mock.timers.tick(59_000);
+  (await take()).abort();
+  await assert.rejects(w.take(async () => { throw new Error('disk full'); }));
   t.mock.timers.tick(61_000);
-  assert.equal(w.take(false), false, 'the last one was not used in time');
+  assert.equal(await take(), null, 'the last one was not used in time');
 });

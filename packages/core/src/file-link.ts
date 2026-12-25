@@ -41,8 +41,7 @@ export interface FileRules {
   files(): Promise<boolean> | boolean;
   /** Before a file is offered or taken: null, or the reason against it. */
   refuse?(size: number, out: boolean): FileProblem | null;
-  /** `more`: something else is on its way at the same time. */
-  accept(name: string, size: number, more: boolean): Promise<FileSink>;
+  accept(name: string, size: number): Promise<FileSink>;
   /** Long texts are part of the shared clipboard. */
   texts(): Promise<boolean> | boolean;
 }
@@ -340,7 +339,7 @@ export class FileLink extends Emitter<Events> {
       } else {
         const why = !(await this.rules.files()) ? 'off' : isTrickyFile(m.name) ? 'kind' : (this.rules.refuse?.(m.size, false) ?? null);
         if (why) throw new FileRefusal(why);
-        i.sink = await this.rules.accept(m.name, m.size, this.incoming.size > 1 || this.outgoing.length > 0);
+        i.sink = await this.rules.accept(m.name, m.size);
         this.list(i);
       }
       // Stopped in the meantime.
@@ -482,6 +481,8 @@ export class WantedFiles {
   private open = false;
   private left = 0;
   private until = 0;
+  /** Until the one on its way has ended. */
+  private coming: Promise<void> | null = null;
 
   asked(): void {
     this.open = true;
@@ -489,16 +490,36 @@ export class WantedFiles {
   answered(count: number): void {
     this.left = this.open ? Math.min(count, MOST_FILES) : 0;
     this.open = false;
-    this.rested();
-  }
-  /** Nothing is on its way any more. */
-  rested(): void {
     this.until = Date.now() + BETWEEN_FILES_MS;
   }
-  /** Whether one more file may come. `busy`: something else is on its way. */
-  take(busy: boolean): boolean {
-    if (this.left <= 0 || !(busy || Date.now() < this.until)) return false;
+  /**
+   * Null when no file may come. Machines send one after the other, so the next one has a minute from the end of the last, and
+   * nothing else, a long text for example, keeps the way open.
+   */
+  async take(sink: () => Promise<FileSink>): Promise<FileSink | null> {
+    if (this.left <= 0 || (!this.coming && Date.now() >= this.until)) return null;
     this.left--;
-    return true;
+    // One that was just stopped may still be writing its last piece.
+    if (this.coming) await Promise.race([this.coming, new Promise((r) => setTimeout(r, 1000))]);
+    if (this.coming) return null;
+    let done = () => {};
+    this.coming = new Promise((r) => (done = r));
+    const over = () => {
+      this.coming = null;
+      this.until = Date.now() + BETWEEN_FILES_MS;
+      done();
+    };
+    try {
+      const s = await sink();
+      return {
+        write: (d) => s.write(d),
+        finish: () => s.finish().then(over),
+        abort: () => (over(), s.abort()),
+        ...(s.show ? { show: () => s.show!() } : {}),
+      };
+    } catch (e) {
+      over();
+      throw e;
+    }
   }
 }

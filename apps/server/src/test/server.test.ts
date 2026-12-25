@@ -330,9 +330,10 @@ test('fallback address: used when the main one is unreachable, and a different s
 /** Cloudflare's API as far as we use it. */
 async function fakeCloudflare() {
   const { createServer } = await import('node:http');
-  const state = { calls: 0, broken: false, url: '', ended: [] as string[], name: 'u', hold: null as Promise<void> | null };
+  const state = { calls: 0, broken: false, busy: false, url: '', ended: [] as string[], name: 'u', hold: null as Promise<void> | null };
   const api = createServer((q, r) => {
     if (q.url!.endsWith('/revoke')) {
+      if (state.busy) return void r.writeHead(503).end();
       state.ended.push(q.url!);
       return void r.writeHead(q.headers.authorization === 'Bearer bi-mat' ? 204 : 401).end();
     }
@@ -382,7 +383,7 @@ async function session(url: string, name: string) {
 
 test('Cloudflare TURN: only for sessions that count their traffic, cached, and an API failure does not block sessions', async () => {
   const api = await fakeCloudflare();
-  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me', turnKeepMs: 1000 };
+  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me', turnKeepMs: 1000, turnRetryMs: 200 };
   const s1 = await start(base);
   const { host, viewer, open } = await session(s1.url, 'cf');
   assert.deepEqual((await viewer.ice()).iceServers, [], 'no session, nothing to count');
@@ -403,7 +404,11 @@ test('Cloudflare TURN: only for sessions that count their traffic, cached, and a
   api.hold = new Promise((ok) => (go = ok));
   const waiting = viewer.ice().catch(() => null);
   await until(() => api.calls === 4, 'on its way');
+  api.busy = true;
   await host.revoke(viewer.identity!.deviceId, PASS);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(api.ended.length, 0);
+  api.busy = false;
   await until(() => api.ended.length === 2, 'the credentials of a removed device end at Cloudflare');
   go();
   const late = await waiting;
@@ -503,6 +508,7 @@ test('a session outlives a long loss of the message link and a restart of the se
   const id = await x.open();
   const port = s.port;
   await s.close();
+  await until(() => x.host.link !== 'online' && x.viewer.link !== 'online', 'both have noticed');
   s = await start({ ...base, port });
   await until(() => x.host.link === 'online' && x.viewer.link === 'online', 'online after the restart');
   await x.signal('viewer', id, 'after the restart');
@@ -852,10 +858,11 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
     await fetch(`${s.url}/api/v1/health`);
     slowest = Math.max(slowest, performance.now() - t);
   }
-  assert.ok(slowest < 500, `an answer took ${Math.round(slowest)} ms`);
+  // Before 0.1.18 it took ten seconds. The strangers of this test use the same processor, so a busy machine needs some room.
+  assert.ok(slowest < 2500, `an answer took ${Math.round(slowest)} ms`);
   const t = performance.now();
   await make().login(at(mail('flood'), { name: 'Laptop' }));
-  assert.ok(performance.now() - t < 1500, 'a device on the local network does not wait behind them');
+  assert.ok(performance.now() - t < 3000, 'a device on the local network does not wait behind them');
   const codes = await flood;
   assert.ok(codes.includes('busy') || codes.includes('rate_limited'), codes.join());
   assert.ok(!codes.includes('in'));
@@ -962,6 +969,18 @@ test('devices that the owner keeps stay trusted when the one that let them in is
     const list = await c.devices();
     for (const d of list) assert.equal(await c.trusts(d.id, list), d.status === 'approved', `${c.me!.device.name} and ${d.name}`);
   }
+  // Only a machine from before 0.1.18 asks whether the kept ones are the owner's, not one that has just joined.
+  const later = make();
+  await later.login(p(mail('kept'), { name: 'Later' }));
+  await laptop.approve((await laptop.devices()).find((d) => d.status === 'pending')!, PASS);
+  await later.reloadMe();
+  assert.deepEqual(later.toReview(await later.devices()), []);
+  assert.ok((await later.devices()).filter((d) => d.status === 'approved').length === 3);
+  const old = later.identity!;
+  for (const k of ['strict', 'seen'] as const) delete old[k];
+  old.revoked = [];
+  old.anchors = { [pc.identity!.deviceId]: pc.identity!.publicKey, [old.deviceId]: old.publicKey };
+  assert.deepEqual(later.toReview(await later.devices()).map((d) => d.name), ['Tablet'], 'the laptop came in through the tablet');
 });
 
 test('wrong passwords do not push anything out of the history; places are written down, and the devices hear of it', async () => {

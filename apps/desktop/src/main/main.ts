@@ -57,7 +57,18 @@ const host = new HostControl({
 });
 
 const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), admin: adminInput(), autostart: app.getLoginItemSettings().openAtLogin });
-const broadcast = () => ui?.webContents.send('status', status());
+/** Every window looks at its link to the server now, instead of waiting for its next try. */
+const wake = () => {
+  agent?.webContents.send('host:resume');
+  for (const w of [ui, ...remotes]) w?.webContents.send('app:resume');
+};
+let serverUp = false;
+const broadcast = () => {
+  const up = !!localServer();
+  if (up && !serverUp) wake();
+  serverUp = up;
+  ui?.webContents.send('status', status());
+};
 
 // --- Windows ---
 
@@ -442,10 +453,7 @@ else {
       });
     }
     // Awake after sleep: the old link is dead, so reopen it at once instead of waiting.
-    powerMonitor.on('resume', () => {
-      agent?.webContents.send('host:resume');
-      for (const w of [ui, ...remotes]) w?.webContents.send('app:resume');
-    });
+    powerMonitor.on('resume', wake);
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
       const file = u.pathname.slice(1);
