@@ -170,7 +170,8 @@ try {
     await press(A, 'Cài đặt');
     await press(A, 'Bật tự chạy');
     await both((s) => s.service.on && s.server?.service);
-    await press(A, 'Bật cho 1 thiết bị của tôi');
+    // From 0.1.17 on the app asks for it by itself, right after B was approved.
+    if (minor === 1 && patch < 17) await press(A, 'Bật cho 1 thiết bị của tôi');
     await both((s) => s.admin.on);
     await press(A, 'Thiết bị');
     await online(B);

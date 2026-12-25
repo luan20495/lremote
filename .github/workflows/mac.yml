@@ -21,7 +21,7 @@ jobs:
       - name: Package
         working-directory: apps/desktop
         # Signed like the packages that tools/pack-linux.sh makes: ad hoc, without the hardened runtime.
-        run: npx electron-builder --mac dir --arm64 -c.mac.hardenedRuntime=false -c.npmRebuild=false
+        run: npx electron-builder --mac dir --arm64 -c.mac.hardenedRuntime=false -c.npmRebuild=false -c.electronVersion="$(node -p "require('../../node_modules/electron/package.json').version")"
       - run: |
           codesign --verify --deep --strict apps/desktop/release/mac-arm64/LRemote.app
           node e2e/mac-package.e2e.mjs apps/desktop/release/mac-arm64/LRemote.app
