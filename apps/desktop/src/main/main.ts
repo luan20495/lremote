@@ -6,7 +6,7 @@ import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
-import { adminInput, changeAdminInput } from './admin-input.js';
+import { adminInput, changeAdminInput, listedDevices } from './admin-input.js';
 import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer, withService } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
 import { chooseFiles } from './choose-files.js';
@@ -369,7 +369,7 @@ handleFile('files:show', (_o, id: string) => {
   const path = files.path(id);
   if (path) shell.showItemInFolder(path);
 });
-handle(fromAgent, 'host:admin-devices', () => adminInput().devices);
+handle(fromAgent, 'host:admin-devices', listedDevices);
 handle(fromAgent, 'host:files-enabled', () => settings().files);
 handle(fromAgent, 'host:pick-files', async (id: string, name: unknown) => {
   if (!agent || !settings().files || !host.controlledBy) return [];
