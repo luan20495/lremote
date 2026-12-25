@@ -79,6 +79,14 @@ const MIGRATIONS: string[] = [
     reset bigint not null
   );
   `,
+  `
+  alter table accounts add column record text;
+  alter table accounts add column salt text;
+  create table kept (
+    name text primary key,
+    value text not null
+  );
+  `,
 ];
 
 async function migrate(db: Db, exec: (sql: string) => Promise<unknown>): Promise<void> {

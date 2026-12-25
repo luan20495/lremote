@@ -90,6 +90,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /** The server's own secret, generated once, used to hash recovery codes. */
+/** Injects what serverSecret() gives. */
+export const SECRET = Symbol('SECRET');
 export function serverSecret(dataDir: string): string {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const file = join(dataDir, 'server.key');

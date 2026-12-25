@@ -1,6 +1,6 @@
 import {
-  APP_NAME, approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
-  type Alert, type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type ServerMessage,
+  APP_NAME, approvalMessage, enroller, findRoot, generateDeviceKey, isTrusted, loginMessage, newSalt, passwordProblem, PROTOCOL_VERSION, prover, seal, sign, stretch, toBase64Url, tokenMessage, unseal,
+  type Alert, type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type Proof, type ProofAnswer, type ServerMessage,
 } from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 import { HttpChannel } from './http-channel.js';
@@ -94,7 +94,9 @@ export class LRemoteClient extends Emitter<Events> {
    */
   async signInAgain(password: string, code?: string): Promise<Me> {
     await this.refreshing?.catch(() => undefined);
-    await this.refresh({ password, ...(code ? { code } : {}) });
+    const id = this.need();
+    const { proof, sealed } = await this.prove(id.serverUrl, id.email, password, 'POST /auth/token', { code }, async (start) => ['/auth/proof', { email: id.email, start, ...(await this.signFor(id)) }]);
+    await this.refresh({ proof, sealed });
     this.probe();
     return this.me!;
   }
@@ -109,7 +111,8 @@ export class LRemoteClient extends Emitter<Events> {
 
   async register(p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; signupCode?: string }): Promise<{ me: Me; recoveryCodes: string[] }> {
     const r = await this.enroll('register', p);
-    return { me: r.me, recoveryCodes: r.recoveryCodes ?? [] };
+    // Asked for apart from the rest, because only then is there a key to encrypt them with.
+    return { me: r.me, recoveryCodes: await this.renewRecoveryCodes(p.password) };
   }
 
   /**
@@ -124,12 +127,20 @@ export class LRemoteClient extends Emitter<Events> {
     const serverUrl = LRemoteClient.normalizeUrl(p.serverUrl);
     const email = p.email.trim().toLowerCase();
     const key = await generateDeviceKey();
-    const { nonce } = await this.raw<{ nonce: string }>(serverUrl, 'POST', '/auth/nonce', {});
-    const r = await this.raw<AuthResult>(serverUrl, 'POST', `/auth/${kind}`, {
-      email, password: p.password, nonce, signature: await sign(key.privateKey, loginMessage(nonce, email)),
-      device: { name: p.name, platform: p.platform, canHost: p.canHost, publicKey: key.publicKey },
-      ...(p.signupCode ? { signupCode: p.signupCode } : {}), ...(p.code ? { code: p.code } : {}),
-    });
+    const device = { name: p.name, platform: p.platform, canHost: p.canHost, publicKey: key.publicKey };
+    const signed = async () => {
+      const { nonce } = await this.raw<{ nonce: string }>(serverUrl, 'POST', '/auth/nonce', {});
+      return { email, device, nonce, signature: await sign(key.privateKey, loginMessage(nonce, email)) };
+    };
+    let r: AuthResult;
+    if (kind === 'register') {
+      const signupCode = p.signupCode ? { signupCode: p.signupCode } : {};
+      const kept = await this.newRecord(p.password, (start) => this.raw<{ answer: string }>(serverUrl, 'POST', '/auth/enroll', { email, start, ...signupCode }));
+      r = await this.raw<AuthResult>(serverUrl, 'POST', '/auth/register', { ...(await signed()), ...kept, ...signupCode });
+    } else {
+      const { proof, sealed } = await this.prove(serverUrl, email, p.password, 'POST /auth/login', { publicKey: key.publicKey, code: p.code }, async (start) => ['/auth/proof', { ...(await signed()), start }]);
+      r = await this.raw<AuthResult>(serverUrl, 'POST', '/auth/login', { proof, sealed });
+    }
     this.identity = {
       serverUrl, accountId: r.me.accountId, email: r.me.email, deviceId: r.me.device.id,
       privateKey: key.privateKey, publicKey: key.publicKey, anchors: {}, revoked: [],
@@ -140,20 +151,61 @@ export class LRemoteClient extends Emitter<Events> {
     return r;
   }
 
+  // --- The password never leaves this device. See proof.ts in the protocol package. ---
+
+  /**
+   * Proves the password to the server, and encrypts `body` with the key that comes out of it. `first`: where the first half goes.
+   * `about` names the request that this is for.
+   */
+  private async prove(serverUrl: string, email: string, password: string, about: string, body: object, first: (start: string) => Promise<[path: string, body: object, token?: string]>): Promise<{ proof: Proof; sealed: string; key: string | null }> {
+    let salt: string;
+    try {
+      ({ salt } = await this.raw<{ salt: string }>(serverUrl, 'POST', '/auth/proof', { email }));
+    } catch (e) {
+      // Sending the password itself instead would let whoever answers like an old server have it.
+      if (e instanceof ApiError && e.status === 404) throw new ApiError(404, 'old_server', `Máy chủ đang chạy bản ${APP_NAME} cũ. Cập nhật app trên máy làm máy chủ trước, rồi thử lại.`);
+      throw e;
+    }
+    const p = await prover(await stretch(password, salt));
+    const { id, answer } = await this.raw<ProofAnswer>(serverUrl, 'POST', ...(await first(p.start)));
+    const done = p.finish(answer);
+    // Sent even when the password is wrong, so that the server can count it and say so.
+    return { proof: { id, finish: done?.finish ?? '' }, sealed: done ? await seal(done.key, 'server', about, body) : '', key: done?.key ?? null };
+  }
+  /** A request by this device that needs the password with it. The answer comes back encrypted where it holds a secret. */
+  private async confirmed<T = void>(path: string, password: string, body: object = {}): Promise<T> {
+    const about = `POST ${path}`;
+    if (!this.token || this.token.expiresAt - Date.now() < 30_000) await this.refresh();
+    const id = this.need();
+    const { proof, sealed, key } = await this.prove(id.serverUrl, id.email, password, about, body, (start) => Promise.resolve(['/auth/proof/device', { start }, this.token!.value]));
+    const r = await this.call<T | { sealed: string }>('POST', path, { proof, sealed });
+    return r && typeof r === 'object' && 'sealed' in r ? unseal<T>(key!, 'client', about, r.sealed) : (r as T);
+  }
+  /** What the server keeps for a new password. */
+  private async newRecord(password: string, ask: (start: string) => Promise<{ answer: string }>): Promise<{ record: string; salt: string }> {
+    // The server never sees the password, so it cannot refuse a weak one.
+    const weak = passwordProblem(password);
+    if (weak) throw new ApiError(400, 'weak_password', weak);
+    const salt = newSalt();
+    const e = await enroller(await stretch(password, salt));
+    return { salt, record: e.finish((await ask(e.start)).answer) };
+  }
+  private async signFor(id: Identity): Promise<{ deviceId: string; nonce: string; signature: string }> {
+    const { nonce } = await this.raw<{ nonce: string }>(id.serverUrl, 'POST', '/auth/nonce', {});
+    return { deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)) };
+  }
+
   private accept(r: AuthResult): void {
     this.token = { value: r.token, expiresAt: r.expiresAt };
     this.me = r.me;
   }
 
   /** Gets a new token by signing with the device key; no password or refresh token is ever stored. */
-  private refresh(again?: { password: string; code?: string }): Promise<void> {
+  private refresh(again?: { proof: Proof; sealed: string }): Promise<void> {
     return (this.refreshing ??= (async () => {
       const id = this.need();
       try {
-        const { nonce } = await this.raw<{ nonce: string }>(id.serverUrl, 'POST', '/auth/nonce', {});
-        this.accept(await this.raw<AuthResult>(id.serverUrl, 'POST', '/auth/token', {
-          deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)), ...again,
-        }));
+        this.accept(await this.raw<AuthResult>(id.serverUrl, 'POST', '/auth/token', { ...(await this.signFor(id)), ...again }));
       } catch (e) {
         if (e instanceof ApiError && e.code === 'sign_in_again') this.emit('signInAgain', undefined);
         if (e instanceof ApiError && e.code === 'revoked') await this.forget();
@@ -211,21 +263,25 @@ export class LRemoteClient extends Emitter<Events> {
     await this.opts.store.save(id);
   }
   /** Lets one new device sign in from the internet within ten minutes, after too many wrong passwords from there have closed that way. */
-  allowNewDevice = async (password: string) => new Date((await this.call<{ until: string }>('POST', '/pairing', { password })).until);
+  allowNewDevice = async (password: string) => new Date((await this.confirmed<{ until: string }>('/pairing', password)).until);
 
   // `code`: from the authenticator app, needed only where the second step is on (`me.secondStep`).
   /** Cancels all old recovery codes and creates 8 new ones. */
-  renewRecoveryCodes = async (password: string, code?: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password, code })).recoveryCodes;
-  changePassword = (current: string, next: string, code?: string) => this.call('POST', '/auth/password', { current, next, code });
+  renewRecoveryCodes = async (password: string, code?: string) => (await this.confirmed<{ recoveryCodes: string[] }>('/auth/recovery-codes', password, { code })).recoveryCodes;
+  changePassword = async (current: string, next: string, code?: string): Promise<void> => {
+    const key = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const kept = await this.newRecord(next, (start) => this.confirmed<{ answer: string }>('/auth/password/start', current, { start, key, code }));
+    await this.call('POST', '/auth/password', { sealed: await seal(key, 'server', 'POST /auth/password', kept) });
+  };
 
   /** The second step for new devices: first the secret for an authenticator app, then a code that proves the app has it. */
-  offerSecondStep = (password: string) => this.call<{ secret: string; uri: string }>('POST', '/auth/second', { password });
+  offerSecondStep = (password: string) => this.confirmed<{ secret: string; uri: string }>('/auth/second', password);
   turnOnSecondStep = async (code: string): Promise<Me> => {
     await this.call('POST', '/auth/second/on', { code });
     return this.reloadMe();
   };
   turnOffSecondStep = async (password: string, code: string): Promise<Me> => {
-    await this.call('POST', '/auth/second/off', { password, code });
+    await this.confirmed('/auth/second/off', password, { code });
     return this.reloadMe();
   };
 
@@ -304,13 +360,13 @@ export class LRemoteClient extends Emitter<Events> {
   async approve(d: DeviceView, password: string): Promise<void> {
     const id = this.need();
     const signature = await sign(id.privateKey, approvalMessage(id.accountId, d.id, d.publicKey));
-    await this.call('POST', `/devices/${d.id}/approve`, { signature, password });
+    await this.confirmed(`/devices/${d.id}/approve`, password, { signature });
   }
   /**
    * Takes an approved device out of the account. `others`: what becomes of the devices that it has let in, directly or
    * through others. 'too': they go as well. A list: exactly these stay; if there are more by now, the server refuses.
    */
-  revoke = (deviceId: string, password: string, others: 'too' | readonly string[] = 'too') => this.call('POST', `/devices/${deviceId}/revoke`, { password, ...(others === 'too' ? { cascade: true } : { keep: others }) });
+  revoke = (deviceId: string, password: string, others: 'too' | readonly string[] = 'too') => this.confirmed(`/devices/${deviceId}/revoke`, password, { ...(others === 'too' ? { cascade: true } : { keep: others }) });
   /** Turns away a device that waits for approval. */
   reject = (deviceId: string) => this.call('DELETE', `/devices/${deviceId}`);
   rename = (deviceId: string, name: string) => this.call('PATCH', `/devices/${deviceId}`, { name });
@@ -360,6 +416,7 @@ export class LRemoteClient extends Emitter<Events> {
     } catch {
       throw new ApiError(r.status, 'bad_response', `Địa chỉ này không phải máy chủ ${APP_NAME}.`);
     }
+    if (r.status === 404 && !data?.code) throw new ApiError(404, 'no_such_call', data?.message ?? 'Lỗi 404');
     if (!r.ok) throw new ApiError(r.status, data?.code ?? 'error', data?.message ?? `Lỗi ${r.status}`);
     return data as T;
   }

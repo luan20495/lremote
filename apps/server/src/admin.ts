@@ -1,8 +1,8 @@
 /** Admin command, run on the server itself. With PGlite, stop the server first. */
 import { randomBytes } from 'node:crypto';
-import { loadConfig } from './config.js';
+import { loadConfig, serverSecret } from './config.js';
 import { openDb } from './db.js';
-import { hash } from './password.js';
+import { Passwords } from './password.js';
 
 const [cmd, mail] = process.argv.slice(2);
 if (cmd !== 'reset-password' || !mail) {
@@ -12,6 +12,10 @@ if (cmd !== 'reset-password' || !mail) {
 const config = loadConfig();
 const db = await openDb(config.databaseUrl, config.dataDir);
 const password = randomBytes(15).toString('base64url');
-const done = await db.query('update accounts set password_hash = $2, second_secret = null where email = $1 returning id', [mail.toLowerCase(), await hash(password)]);
+const passwords = new Passwords(db, serverSecret(config.dataDir));
+await passwords.load();
+const user = mail.toLowerCase();
+const { record, salt } = await passwords.make(user, password);
+const done = await db.query('update accounts set record = $2, salt = $3, second_secret = null where email = $1 returning id', [user, record, salt]);
 console.log(done.length ? `Temporary password: ${password}\nSign in and change it right away.` : 'No such account.');
 await db.close();

@@ -32,16 +32,15 @@ export class DeviceController {
   /** Lets a device the server does not know sign in from the internet: once, within ten minutes. */
   @Post('pairing')
   async pair(@Who() who: Principal, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
-    await this.auth.confirm(who, b ?? {});
+    await this.auth.confirm(who, b ?? {}, 'POST /pairing');
     await this.devices.notable(who.accountId, who.device.id, 'pairing.opened', null, this.place(q));
     return { until: new Date(this.pairing.open(who.accountId)).toISOString() };
   }
   @Post('devices/:id/approve')
   @HttpCode(204)
   async approve(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
-    const signature = str(b?.['signature'], 'signature', 200);
-    await this.auth.confirm(who, b ?? {});
-    await this.devices.approve(who.accountId, who.device, uuid(id), signature, this.place(q));
+    const { body } = await this.auth.confirm(who, b ?? {}, `POST /devices/${uuid(id)}/approve`);
+    await this.devices.approve(who.accountId, who.device, uuid(id), str(body['signature'], 'signature', 200), this.place(q));
   }
   @Patch('devices/:id')
   @HttpCode(204)
@@ -53,9 +52,9 @@ export class DeviceController {
   @HttpCode(204)
   async takeOut(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
     const target = uuid(id);
-    await this.auth.confirm(who, b ?? {});
-    const cascade = b?.['cascade'] === true;
-    const keep = Array.isArray(b?.['keep']) ? (b['keep'] as unknown[]) : [];
+    const { body } = await this.auth.confirm(who, b ?? {}, `POST /devices/${target}/revoke`);
+    const cascade = body['cascade'] === true;
+    const keep = Array.isArray(body['keep']) ? (body['keep'] as unknown[]) : [];
     // Whoever takes out a stolen device has to see what else came in through it.
     const others = cascade ? [] : letInBy(target, await this.devices.list(who.accountId)).filter((d) => !keep.includes(d.id));
     if (others.length) throw fail(409, 'also_let_in', `Thiết bị này đã duyệt thêm: ${others.map((d) => d.name).join(', ')}. Tải lại danh sách rồi chọn có thu hồi chúng không.`);
@@ -70,7 +69,7 @@ export class DeviceController {
     const self = target === who.device.id;
     if (who.device.status !== 'approved' && !self) throw notApproved();
     // Older apps end up here for every device; the answer tells them to update.
-    if (!self && (await this.devices.row(who.accountId, target))?.status === 'approved') await this.auth.confirm(who, {});
+    if (!self && (await this.devices.row(who.accountId, target))?.status === 'approved') await this.auth.confirm(who, {}, '');
     await this.devices.revoke(who.accountId, who.device, target, false, this.place(q));
   }
   @Get('history')
