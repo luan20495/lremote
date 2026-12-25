@@ -1,6 +1,6 @@
 import { chosenFile, saveFile, type FileCalls } from './files.js';
 import { SecureScreen, type Picture } from './secure-screen.js';
-import { alertText, HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
+import { alertText, ApiError, HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
 
 type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostSeat['watchCursor']>>[0], null>>[0];
 /** See cursor-process.ts. */
@@ -190,16 +190,21 @@ client.on('alert', (a) => {
   native.alert(title, body);
 });
 
+let tries = 0;
 async function boot(): Promise<void> {
   try {
     const me = await client.restore();
     if (me?.device.status === 'approved') client.connect();
+    // Approved from another device, while no window of this app was there to notice.
+    else if (me) setTimeout(() => void boot(), 30_000);
     report();
   } catch (e) {
     report();
-    // Offline at start-up: keep trying until it works.
-    if (client.identity) setTimeout(() => void boot(), 5000);
-    else console.warn(e);
+    console.warn('start:', e instanceof Error ? e.message : e);
+    // Offline at start-up, or the store is still held by the version that is just being closed: keep trying until it
+    // works. Only a key that was refused is gone for good, and then the window signs in again and starts this anew.
+    // After two minutes it is something else than a restart or an update, so ask less often.
+    if (!(e instanceof ApiError && e.code === 'revoked')) setTimeout(() => void boot(), ++tries > 24 ? 30_000 : 5000);
   }
 }
 void boot();

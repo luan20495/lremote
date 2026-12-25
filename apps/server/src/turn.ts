@@ -15,6 +15,9 @@ export class TurnService {
   /** By device, so that taking one out can end its credentials and nobody else's. */
   private readonly cache = new Map<string, { at: number; servers: IceServer[] }>();
   private readonly asking = new Map<string, Promise<IceServer[]>>();
+  private ending = Promise.resolve();
+  private again: NodeJS.Timeout | undefined;
+  private closed = false;
 
   constructor(@Inject(CONFIG) private readonly config: Config, @Inject(Db) private readonly db: Db) {}
 
@@ -33,17 +36,39 @@ export class TurnService {
   }
 
   /** A device that was taken out could go on relaying its own traffic for hours, on the owner's account. */
-  async drop(deviceId: string): Promise<void> {
-    const { cloudflareTurn } = this.config;
+  drop(deviceId: string): Promise<void> {
     this.cache.delete(deviceId);
-    if (!cloudflareTurn) return;
-    // Written down, because new ones are made every hour and each lasts for twelve, a restart of the server included.
-    for (const { name: username } of await this.db.query('delete from relay_names where device_id = $1 returning name, until', [deviceId])) {
-      const r = await fetch(`${this.config.cloudflareUrl}/v1/turn/keys/${cloudflareTurn.keyId}/credentials/${encodeURIComponent(username)}/revoke`, {
+    return this.endOld();
+  }
+  /**
+   * Ends what removed devices still hold at Cloudflare, and tries again until Cloudflare says so. The names are written down,
+   * because new ones are made every hour and each lasts for twelve, a restart of the server included.
+   */
+  endOld(): Promise<void> {
+    return (this.ending = this.ending.then(() => this.endNow()).catch((e: Error) => console.error('TURN Cloudflare:', e.message)));
+  }
+  private async endNow(): Promise<void> {
+    const { cloudflareTurn } = this.config;
+    if (!cloudflareTurn || this.closed) return;
+    clearTimeout(this.again);
+    let left = false;
+    for (const { name } of await this.db.query("select name from relay_names r where until > $1 and not exists (select 1 from devices d where d.id = r.device_id and d.status = 'approved')", [Date.now()])) {
+      const r = await fetch(`${this.config.cloudflareUrl}/v1/turn/keys/${cloudflareTurn.keyId}/credentials/${encodeURIComponent(name)}/revoke`, {
         method: 'POST', headers: { authorization: `Bearer ${cloudflareTurn.apiToken}` }, signal: AbortSignal.timeout(5000),
       }).catch(() => null);
-      if (!r?.ok) console.error('TURN Cloudflare: could not end the credentials of a removed device', r?.status ?? '');
+      // 404: Cloudflare no longer knows it.
+      if (r?.ok || r?.status === 404) await this.db.query('delete from relay_names where name = $1', [name]);
+      else {
+        left = true;
+        console.error('TURN Cloudflare: could not end the credentials of a removed device yet', r?.status ?? '');
+      }
     }
+    if (left && !this.closed) this.again = setTimeout(() => void this.endOld(), this.config.turnRetryMs).unref();
+  }
+  close(): Promise<void> {
+    this.closed = true;
+    clearTimeout(this.again);
+    return this.ending;
   }
 
   private async cloudflare(deviceId: string): Promise<IceServer[]> {

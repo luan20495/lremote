@@ -20,6 +20,7 @@ const PORT = String(20000 + (process.pid % 20000));
 const TUNNEL = String(Number(PORT) + 20000);
 const EMAIL = 'minh@example.test';
 const PASS = 'a rather long password 2026';
+const NEXT = 'the next long password 2026';
 const tmp = mkdtempSync(join(tmpdir(), 'lremote-upgrade-'));
 const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -207,6 +208,19 @@ try {
     await online(B.ui);
     await control(B, 'PC A');
     await control(A, 'PC B');
+  });
+  await step('the apps advise a new password in place of the old one, and stop once it is changed', async () => {
+    await A.ui.getByText('Nên đổi mật khẩu một lần').waitFor();
+    await A.ui.locator('.card.warn').getByRole('button', { name: 'Đổi mật khẩu' }).click();
+    const form = A.ui.locator('form.card', { hasText: 'Đổi mật khẩu' });
+    await form.locator('input[type=password]').nth(0).fill(PASS);
+    await form.locator('input[type=password]').nth(1).fill(NEXT);
+    await form.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+    await A.ui.getByText('Đã đổi mật khẩu.').waitFor();
+    await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
+    await row(A.ui, 'PC A').waitFor();
+    assert.equal(await A.ui.getByText('Nên đổi mật khẩu một lần').count(), 0);
+    await control(B, 'PC A');
   });
   await step('restarting the updated A does not copy again or sign out', async () => {
     await quit(A.app);

@@ -38,7 +38,8 @@
     "bench:files": "node e2e/net/files.mjs",
     "bench:rest": "node e2e/net/rest.mjs",
     "bench:viewers": "node e2e/viewers.bench.mjs",
-    "e2e:routers": "node e2e/net/routers.mjs"
+    "e2e:routers": "node e2e/net/routers.mjs",
+    "e2e:listen": "node e2e/net/listen.mjs"
   },
   "repository": {
     "type": "git",

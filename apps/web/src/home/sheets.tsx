@@ -148,7 +148,7 @@ export function History({ client, onClose }: { client: LRemoteClient; onClose: (
   );
 }
 
-export function Password({ client, second, onClose }: { client: LRemoteClient; second: boolean; onClose: () => void }) {
+export function Password({ client, second, onMe, onClose }: { client: LRemoteClient; second: boolean; onMe: (me: Me) => void; onClose: () => void }) {
   const [code, setCode] = useState('');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -161,6 +161,7 @@ export function Password({ client, second, onClose }: { client: LRemoteClient; s
       if (weak) throw new ApiError(0, 'weak_password', weak);
       await client.changePassword(current, next, code.trim() || undefined);
       setOk(true);
+      void client.reloadMe().then(onMe, () => undefined);
     })}>
       <Group note={`Mật khẩu mới có ít nhất ${PASSWORD_MIN} ký tự.`}>
         <PasswordField label="Mật khẩu hiện tại" short="Hiện tại" value={current} onChange={setCurrent} />

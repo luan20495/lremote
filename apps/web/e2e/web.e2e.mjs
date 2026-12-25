@@ -115,6 +115,7 @@ const confirmWith = (password) => page.locator('dialog').getByLabel('Mật khẩ
 const approve = async () => {
   await confirmWith(PASS);
   await button('Mã khớp, duyệt').click();
+  await page.locator('dialog').waitFor({ state: 'detached' });
 };
 const pixel = () => page.evaluate(() => {
   const v = document.querySelector('video');

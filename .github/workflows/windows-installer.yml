@@ -45,6 +45,7 @@ jobs:
           $env:E2E_OLD_VERSION = (Get-Content ../old/apps/desktop/package.json -Raw | ConvertFrom-Json).version
           $old = (Get-ChildItem ../old/apps/desktop/release/LRemote-*-win-x64.exe).FullName
           $new = (Get-ChildItem apps/desktop/release/LRemote-*-win-x64.exe).FullName
+          $env:E2E_OLD_APP = '../old'
           node e2e/windows-installer.e2e.mjs $old $new
           exit $LASTEXITCODE
       - if: always()

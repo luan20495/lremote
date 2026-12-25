@@ -10,9 +10,10 @@ import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { APP_NAME } from '@lremote/protocol';
 import { generate } from 'selfsigned';
-import { AuthController, AuthGuard, AuthService, CONFIG, SECRET } from './auth.js';
+import { AuthController, AuthGuard, AuthService, CONFIG } from './auth.js';
+import { Passwords } from './password.js';
 import { ChannelController } from './channel.controller.js';
-import { serverSecret, type Config } from './config.js';
+import { SECRET, serverSecret, type Config } from './config.js';
 import { Db, openDb } from './db.js';
 import { DeviceController } from './devices.controller.js';
 import { DeviceService } from './devices.js';
@@ -94,7 +95,7 @@ export async function start(config: Config): Promise<Running> {
     controllers: [AuthController, ChannelController, DeviceController],
     providers: [
       { provide: Db, useValue: db }, { provide: CONFIG, useValue: config }, { provide: SECRET, useValue: secret },
-      Presence, TokenStore, RateLimiter, Pairing, DeviceService, AuthService, AuthGuard, RelayMeter, TurnService, Gateway,
+      Presence, TokenStore, RateLimiter, Pairing, DeviceService, Passwords, AuthService, AuthGuard, RelayMeter, TurnService, Gateway,
     ],
   })
   class AppModule {}
@@ -112,7 +113,7 @@ export async function start(config: Config): Promise<Running> {
     r.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     r.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
     r.setHeader('Content-Security-Policy',
-      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     // Not with a self-signed certificate: HSTS would stop browsers from letting people past the warning.
     if ((config.trustProxy && !config.tls) || isOutside(q, config.trustProxy)) r.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
@@ -132,6 +133,8 @@ export async function start(config: Config): Promise<Running> {
       q.method === 'GET' && !q.path.startsWith('/api') && q.accepts('html') ? r.sendFile(join(dir, 'index.html')) : next());
   }
   await app.get(RateLimiter).load();
+  await app.get(Passwords).load();
+  void app.get(TurnService).endOld();
   const gateway = app.get(Gateway);
   gateway.start();
   gateway.listen(app.getHttpServer());
@@ -157,8 +160,10 @@ export async function start(config: Config): Promise<Running> {
       tunnel?.close();
       tunnel?.closeAllConnections();
       gateway.close();
+      app.get(Passwords).close();
       await app.close();
       await app.get(RateLimiter).settled();
+      await app.get(TurnService).close();
       await db.close();
     },
   };

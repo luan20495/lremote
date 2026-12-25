@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { approveIn, openDoorIn } from './viewer.mjs';
@@ -31,7 +31,9 @@ const until = async (what, fn, ms = 40_000) => {
   for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) { try { const v = await soon(what, fn()); if (v) return v; } catch (e) { last = e; } }
   throw new Error(`Timed out: ${what} ${last?.message.split('\n')[0] ?? ''}`);
 };
-const step = async (name, fn) => { const t = Date.now(); const note = await fn(); console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`); };
+let since = Date.now();
+const took = (what) => { console.log(`     ${what}: ${Date.now() - since} ms`); since = Date.now(); };
+const step = async (name, fn) => { const t = (since = Date.now()); const note = await fn(); console.log(`ok   ${name}${note ? `: ${note}` : ''} (${Date.now() - t} ms)`); };
 setTimeout(() => { console.log('FAILED: more than 12 minutes'); process.exit(1); }, 720_000).unref();
 const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE'));
 // B reaches the server at this machine's own address, which must not go through a proxy.
@@ -93,6 +95,15 @@ const quit = async (it) => {
   await soon('closing the app', gone, 20_000);
   await sleep(1000);
 };
+/** The second machine has the older app too at first, because a newer one cannot always sign in to an older server. It is updated right after the server. */
+const OLD_APP = process.env.E2E_OLD_APP ? resolve(process.env.E2E_OLD_APP) : root;
+const startB = (from) => start({ executablePath: electronPath, args: [...(WINDOWS ? [] : ['--no-sandbox']), join(from, 'apps/desktop'), `--data=${join(tmp, 'B')}`], env: base });
+const updateB = async () => {
+  if (OLD_APP === root) return;
+  await quit(B);
+  B = await startB(root);
+  await online(B);
+};
 const status = (it) => soon('status', it.ui.evaluate(() => desktop.status()));
 const online = (it) => until('online', () => it.ui.getByText('Đã nối máy chủ').isVisible(), 90_000);
 const press = (it, name, exact = true) => it.ui.getByRole('button', { name, exact }).click();
@@ -105,9 +116,24 @@ const control = async (from, name, administrator = false) => {
   await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
   await row.getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
-  await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000).catch(async (e) => {
-    throw new Error(`${e.message}; the window says: ${await remote.evaluate(() => `${window.session?.state} ${window.session?.reason ?? ''} ${document.querySelector('video')?.videoWidth} ${document.body.innerText}`)}; ${name} says: ${await A.ui.locator('body').innerText()}`);
-  });
+  const at = Date.now();
+  const seen = [];
+  const note = (who) => (m) => seen.push(`${Date.now() - at} ms ${who}: ${m.text()}`);
+  const agent = A.app.windows().find((w) => !w.isClosed() && w.url().includes('/agent.html'));
+  const [here, there] = [note('viewer'), note('host')];
+  remote.on('console', here);
+  agent?.on('console', there);
+  let last;
+  const look = async () => {
+    const [state, width, pc] = await remote.evaluate(() => [window.session?.state, document.querySelector('video')?.videoWidth, ((c) => c && `${c.connectionState} ${c.iceConnectionState} ${c.signalingState}`)(window.session?.pc)]);
+    const now = `${state}, ${pc}, picture ${width}`;
+    if (now !== last) seen.push(`${Date.now() - at} ms ${(last = now)}`);
+    return state === 'connected' && width > 0;
+  };
+  await until(`a picture of ${name}`, look, 60_000).catch(async (e) => {
+    throw new Error(`${e.message}\n${seen.join('\n')}\nviewer: ${await remote.evaluate(() => document.body.innerText)}\nhost: ${await A.ui.locator('body').innerText()}`);
+  }).finally(() => agent?.off('console', there));
+  if (Date.now() - at > 5000) console.log(`slow, ${Date.now() - at} ms until the picture:\n${seen.join('\n')}`);
   if (administrator) await until('the helper accepts the device', () => remote.evaluate(() => window.session.reachesAdministrator), 20_000);
   await remote.evaluate(() => window.session.end());
   await sleep(500);
@@ -136,7 +162,7 @@ try {
   });
   await step('a second machine signs in over the network, is approved and controls the PC', async () => {
     const address = (await status(A)).server.addresses[0];
-    B = await start({ executablePath: electronPath, args: [...(WINDOWS ? [] : ['--no-sandbox']), join(root, 'apps/desktop'), `--data=${join(tmp, 'B')}`], env: base });
+    B = await startB(OLD_APP);
     await B.ui.getByLabel('Máy chủ').fill(address);
     await B.ui.getByLabel('Email').fill(EMAIL);
     await B.ui.getByLabel('Mật khẩu').fill(PASS);
@@ -172,12 +198,16 @@ try {
     await press(A, 'Cài đặt');
     await press(A, 'Bật tự chạy');
     await both((s) => s.service.on && s.server?.service);
+    took('service');
     // From 0.1.17 on the app asks for it by itself, right after B was approved.
     if (minor === 1 && patch < 17) await press(A, 'Bật cho 1 thiết bị của tôi');
     await both((s) => s.admin.on);
+    took('helper');
     await press(A, 'Thiết bị');
     await online(B);
+    took('both online');
     await control(B, 'PC A', true);
+    took('session');
   });
 
   await step('updated: signed in, same server, B gets back by itself', async () => {
@@ -193,11 +223,15 @@ try {
     await shot(A, '0-asks-after-the-update');
     if (!hadHelper) await press(A, 'Để sau');
     await online(B);
-    if (!hadHelper) await control(B, 'PC A');
+    if (!hadHelper) {
+      await updateB();
+      await control(B, 'PC A');
+    }
   });
   if (hadHelper) await step('one yes, asked for by itself, brings the server and the helper to the new version', async () => {
     const before = await status(A);
-    assert.deepEqual([before.service.outdated, before.admin.outdated], [true, true]);
+    // The helper itself is the same program in some versions.
+    assert.equal(before.service.outdated, true);
     assert.match(await dialog().innerText(), /Cập nhật quyền điều khiển đầy đủ/);
     await press(A, 'Tiếp tục');
     await both((s) => s.service.on && !s.service.outdated && s.admin.on && !s.admin.outdated && s.server?.service);
@@ -205,6 +239,7 @@ try {
     assert.equal((await status(A)).server.code, code);
     await online(A);
     await online(B);
+    await updateB();
     await control(B, 'PC A', true);
     await press(A, 'Cài đặt');
     await press(A, 'Tắt');

@@ -4,10 +4,12 @@
  * BENCH_ID=<n> lets several run side by side.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { createServer as createTlsServer } from 'node:tls';
 
 const root = join(import.meta.dirname, '../..');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,8 +23,56 @@ async function serverWorker() {
   spawn('turnserver', ['-n', '--listening-ip=10.9.3.2', '--relay-ip=10.9.3.2', '-p', '3478', '--use-auth-secret', `--static-auth-secret=${SECRET}`, '--realm=nd', '--no-cli', '--no-tls', '--no-dtls', '--allow-loopback-peers', `--pidfile=${process.env.TURN_PID}`, '--log-file=/dev/null'], { stdio: 'ignore' });
   // A second one, STUN only: a router that uses another port for each address called shows only when two of them are asked.
   spawn('turnserver', ['-n', '--stun-only', '--listening-ip=10.9.3.2', '-p', '3479', '--no-cli', '--no-tls', '--no-dtls', `--pidfile=${process.env.TURN_PID}2`, '--log-file=/dev/null'], { stdio: 'ignore' });
-  await start({ ...loadConfig({ PORT: '8787', TLS: 'self', TURN_URLS: 'turn:10.9.3.2:3478?transport=udp', STUN_URLS: 'stun:10.9.3.2:3478,stun:10.9.3.2:3479', TURN_SECRET: SECRET }), dataDir: process.env.DATA, ipLimitScale: 100 });
+  // `edge`: something in front of the server ends the encryption of the web, as Cloudflare does, and writes down what it can read.
+  const edge = process.env.LAB_EDGE;
+  if (edge) await readingEdge(edge);
+  await start({ ...loadConfig({ ...(edge ? { PORT: '8786' } : { PORT: '8787', TLS: 'self' }), TURN_URLS: 'turn:10.9.3.2:3478?transport=udp', STUN_URLS: 'stun:10.9.3.2:3478,stun:10.9.3.2:3479', TURN_SECRET: SECRET }), dataDir: process.env.DATA, ipLimitScale: 100 });
   console.log('READY');
+}
+
+/** What a browser sends over a WebSocket is masked (RFC 6455), so it has to be opened before anyone can look for words in it. */
+function unmasked(write) {
+  let [open, rest] = [false, Buffer.alloc(0)];
+  return (d) => {
+    if (!open) {
+      write(d);
+      rest = Buffer.concat([rest, d]);
+      const ask = rest.toString('latin1').search(/^upgrade: *websocket/im);
+      const end = ask < 0 ? -1 : rest.indexOf('\r\n\r\n', ask);
+      if (end < 0) return;
+      open = true;
+      d = rest.subarray(end + 4);
+      rest = Buffer.alloc(0);
+    }
+    rest = Buffer.concat([rest, d]);
+    while (rest.length >= 2) {
+      const short = rest[1] & 127;
+      const at = short === 126 ? 4 : short === 127 ? 10 : 2;
+      if (rest.length < at + 4) return;
+      const length = short === 126 ? rest.readUInt16BE(2) : short === 127 ? Number(rest.readBigUInt64BE(2)) : short;
+      const mask = rest.subarray(at, at + 4);
+      if (rest.length < at + 4 + length) return;
+      if (!(rest[1] & 128)) throw new Error('a frame of a client that is not masked');
+      if (rest[0] & 64) throw new Error('a compressed frame, which this listener cannot read');
+      write(rest.subarray(at + 4, at + 4 + length).map((b, i) => b ^ mask[i % 4]));
+      rest = rest.subarray(at + 4 + length);
+    }
+  };
+}
+
+async function readingEdge(file) {
+  const { generate } = await import('selfsigned');
+  const { private: key, cert } = await generate([{ name: 'commonName', value: 'edge' }], { keyType: 'ec', algorithm: 'sha256' });
+  const log = createWriteStream(file);
+  createTlsServer({ key, cert }, (c) => {
+    const s = connect(8786, '127.0.0.1');
+    for (const [from, to] of [[c, s], [s, c]]) {
+      const read = from === c ? unmasked((d) => log.write(d)) : (d) => log.write(d);
+      from.on('data', read);
+      from.on('error', () => to.destroy());
+      from.pipe(to);
+    }
+  }).listen(8787, '10.9.3.2');
 }
 
 /** Each app lives in its own network, so Playwright has to run inside that network too. */
@@ -50,9 +100,10 @@ async function worker(name, data, ...extra) {
 
 /**
  * Starts everything and signs the viewer in as window.c. Machines: 1 the host, 2 the viewer, 3 the server with the relay.
+ * `packets`, `edge`: files for every packet between the machines, and for what whoever ends the encryption of the web can read.
  * `routers`: puts the host and the viewer each behind a router of its own, 'steady' or 'shifting', see Reach in route.ts.
  */
-export async function openLab({ ipv6 = false, routers = null } = {}) {
+export async function openLab({ ipv6 = false, routers = null, packets = '', edge = '' } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'nd-net-'));
   const id = process.env.BENCH_ID ?? '';
   const NS = ['ndA', 'ndB', 'ndS'].map((n) => n + id);
@@ -70,7 +121,7 @@ export async function openLab({ ipv6 = false, routers = null } = {}) {
   try {
     sh('gcc', ['-O2', '-o', join(tmp, 'netsim'), join(import.meta.dirname, 'netsim.c')]);
     for (const n of NS) sh('ip', ['netns', 'add', n]);
-    const sim = spawn(join(tmp, 'netsim'), NS, { stdio: ['pipe', 'pipe', 'inherit'] });
+    const sim = spawn(join(tmp, 'netsim'), NS, { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...(packets ? { NETSIM_OUT: packets } : {}) } });
     procs.push(sim);
     await new Promise((r) => sim.stdout.once('data', r));
     const link = (a, b, p) => sim.stdin.write(`${a} ${b} ${p.delay} ${p.jitter ?? 0} ${p.loss ?? 0} ${p.kbit ?? 0} ${p.queue ?? 150} ${Number(p.block ?? 0)}\n`);
@@ -104,7 +155,7 @@ export async function openLab({ ipv6 = false, routers = null } = {}) {
         wait.get(m.id)?.[m.e ? 1 : 0](m.e ? new Error(m.e) : m.v);
       });
     });
-    await start(NS[2], ['server'], { DATA: join(tmp, 'srv'), TURN_PID: pid });
+    await start(NS[2], ['server'], { DATA: join(tmp, 'srv'), TURN_PID: pid, ...(edge ? { LAB_EDGE: edge } : {}) });
     const extra = process.env.BENCH_ARG ?? '';
     const host = await start(homes[0] ?? NS[0], ['worker', 'sim', join(tmp, 'sim'), extra], { DISPLAY: DA });
     const until = async (what, fn, ms = 15_000) => {

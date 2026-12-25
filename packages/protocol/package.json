@@ -4,5 +4,6 @@
   "private": true,
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "scripts": { "build": "tsc -p tsconfig.json", "test": "node --test dist/*.test.js" }
+  "scripts": { "build": "tsc -p tsconfig.json", "test": "node --test dist/*.test.js" },
+  "dependencies": { "@serenity-kit/opaque": "^1.1.0", "hash-wasm": "^4.13.0" }
 }

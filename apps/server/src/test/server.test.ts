@@ -1,10 +1,16 @@
-import { ApiError, MemoryStore, LRemoteClient, approvalMessage, generateDeviceKey, loginMessage, sign, tokenMessage, type ServerMessage } from '@lremote/core';
+import { ApiError, MemoryStore, LRemoteClient, approvalMessage, enroller, generateDeviceKey, loginMessage, newSalt, prover, seal, sign, stretch, tokenMessage, type ServerMessage } from '@lremote/core';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { argon2id } from 'hash-wasm';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
+import { openDb } from '../db.js';
 import { isOutside, isPrivate, limitKey, upgradeAddress } from '../origin.js';
 import { codeAt, stepAt } from '../second.js';
 
@@ -83,6 +89,55 @@ test('sign up, sign in, approve, revoke', async () => {
   await assert.rejects(b.devices(), code('revoked'));
   assert.equal(b.identity, null, 'the key on a revoked machine must be erased');
   assert.ok((await a.history()).some((h) => h.kind === 'device.revoked'));
+});
+
+test('a revoked device says so also when its key cannot be erased', async () => {
+  const { a, b } = await pair('stuck-key');
+  let told = 0;
+  b.on('signedOut', () => told++);
+  b.store.clear = () => Promise.reject(new Error('the store is broken'));
+  await a.revoke(b.identity!.deviceId, PASS);
+  await assert.rejects(b.devices(), code('revoked'));
+  assert.equal(b.identity, null);
+  // The key is still in the store. The next start is told the same.
+  await assert.rejects(b.restore(), code('revoked'));
+  assert.equal(told, 2);
+});
+
+test('signing out fails out loud when neither the server hears of it nor the key can be erased', async () => {
+  const { a, b } = await pair('sign-out');
+  let told = 0;
+  b.on('signedOut', () => told++);
+  const { serverUrl } = b.identity!;
+  b.store.clear = () => Promise.reject(new Error('the store is broken'));
+  b.identity!.serverUrl = 'http://localhost:1';
+  await assert.rejects(b.signOut(), /the store is broken/);
+  assert.ok(b.identity, 'still signed in, and says so');
+  assert.equal(told, 0);
+  // The server hears of it: the key is worth nothing then, erased or not.
+  b.identity!.serverUrl = serverUrl;
+  await b.signOut();
+  assert.equal(b.identity, null);
+  assert.equal(told, 1);
+  assert.equal((await a.devices()).filter((d) => d.status === 'approved').length, 1);
+  // Without the server it is enough that the key is gone.
+  const c = make('ui');
+  await c.login(p(mail('sign-out'), { name: 'Tablet', platform: 'ios' }));
+  c.identity!.serverUrl = 'http://localhost:1';
+  await c.signOut();
+  assert.equal(await c.store.load(), null);
+});
+
+test('an account whose recovery codes did not arrive is still there, with this device in it', async () => {
+  let cut = true;
+  const store = new MemoryStore();
+  const c = new LRemoteClient({ store, fetch: async (u, o) => { if (cut && String(u).endsWith('/recovery-codes')) throw new TypeError('offline'); return fetch(u, o); } });
+  clients.push(c);
+  const { me, recoveryCodes } = await c.register(p(mail('no-codes')));
+  assert.deepEqual([me.device.status, recoveryCodes], ['approved', []]);
+  assert.ok(await store.load());
+  cut = false;
+  assert.equal((await c.renewRecoveryCodes(PASS)).length, 8);
 });
 
 test('new tokens come from the device key, without a password', async () => {
@@ -324,9 +379,10 @@ test('fallback address: used when the main one is unreachable, and a different s
 /** Cloudflare's API as far as we use it. */
 async function fakeCloudflare() {
   const { createServer } = await import('node:http');
-  const state = { calls: 0, broken: false, url: '', ended: [] as string[], name: 'u', hold: null as Promise<void> | null };
+  const state = { calls: 0, broken: false, busy: false, url: '', ended: [] as string[], name: 'u', hold: null as Promise<void> | null };
   const api = createServer((q, r) => {
     if (q.url!.endsWith('/revoke')) {
+      if (state.busy) return void r.writeHead(503).end();
       state.ended.push(q.url!);
       return void r.writeHead(q.headers.authorization === 'Bearer bi-mat' ? 204 : 401).end();
     }
@@ -376,7 +432,7 @@ async function session(url: string, name: string) {
 
 test('Cloudflare TURN: only for sessions that count their traffic, cached, and an API failure does not block sessions', async () => {
   const api = await fakeCloudflare();
-  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me', turnKeepMs: 1000 };
+  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me', turnKeepMs: 1000, turnRetryMs: 200 };
   const s1 = await start(base);
   const { host, viewer, open } = await session(s1.url, 'cf');
   assert.deepEqual((await viewer.ice()).iceServers, [], 'no session, nothing to count');
@@ -397,7 +453,11 @@ test('Cloudflare TURN: only for sessions that count their traffic, cached, and a
   api.hold = new Promise((ok) => (go = ok));
   const waiting = viewer.ice().catch(() => null);
   await until(() => api.calls === 4, 'on its way');
+  api.busy = true;
   await host.revoke(viewer.identity!.deviceId, PASS);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(api.ended.length, 0);
+  api.busy = false;
   await until(() => api.ended.length === 2, 'the credentials of a removed device end at Cloudflare');
   go();
   const late = await waiting;
@@ -437,9 +497,6 @@ test('a host that does not count its traffic gets no Cloudflare TURN', async () 
 });
 
 test('traffic through Cloudflare stops at the limit, also after a restart, and direct sessions go on', async () => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const dataDir = mkdtempSync(join(tmpdir(), 'relay-'));
   const api = await fakeCloudflare();
   const base = { ...loadConfig({ PORT: '0', ...CF, RELAY_LIMIT_GB: '0,001' }), dataDir, cloudflareUrl: api.url };
@@ -476,9 +533,6 @@ test('traffic through Cloudflare stops at the limit, also after a restart, and d
 });
 
 test('a session outlives a long loss of the message link and a restart of the server, but not a revoked device', async () => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const dataDir = mkdtempSync(join(tmpdir(), 'grace-'));
   const base = { ...loadConfig({ PORT: '0' }), dataDir, sessionGraceMs: 100 };
   let s = await start(base);
@@ -503,6 +557,7 @@ test('a session outlives a long loss of the message link and a restart of the se
   const id = await x.open();
   const port = s.port;
   await s.close();
+  await until(() => x.host.link !== 'online' && x.viewer.link !== 'online', 'both have noticed');
   s = await start({ ...base, port });
   await until(() => x.host.link === 'online' && x.viewer.link === 'online', 'online after the restart');
   await x.signal('viewer', id, 'after the restart');
@@ -790,7 +845,7 @@ test('texts signed under the new name are accepted as well as the old one', asyn
   const forged = await sign(second.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
   assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged, password: PASS }, a.body!['token'])).status, 400);
   const good = await sign(first.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
-  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good, password: PASS }, a.body!['token'])).status, 204);
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good, password: PASS }, a.body!['token'])).status, 200);
 });
 
 test('a stranger cannot stop the server with a broken address, or fill its memory before signing in', async () => {
@@ -834,7 +889,18 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
   const at = (email: string, extra = {}) => ({ ...p(email, extra), serverUrl: s.url });
   const owner = make();
   await owner.register(at(mail('flood')));
-  const flood = Promise.allSettled(Array.from({ length: 150 }, (_x, i) => fromOutside(`2001:db8:${i.toString(16)}::1`).login(at(`nobody${i}@example.test`))));
+  // The slow part of the new way runs on the stranger's own machine. Apps from before 0.1.19 leave it to the server.
+  const { start: half } = await prover(await stretch('a wrong password', newSalt()));
+  const strangers = (n: number, net: string, who: (i: number) => string) => Promise.all(Array.from({ length: n }, async (_x, i) => {
+    const email = who(i);
+    const key = await generateDeviceKey();
+    const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `${net}:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const { nonce } = await post('/auth/nonce', {});
+    const signed = { email, nonce, signature: await sign(key.privateKey, loginMessage(nonce!, email)), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey } };
+    const r = i % 2 ? await post('/auth/login', { ...signed, password: `guess number ${i}` }) : await post('/auth/proof', { ...signed, start: half });
+    return r['code'] ?? (r['answer'] ? 'answer' : 'in');
+  }));
+  const flood = strangers(300, '2001:db8', (i) => `nobody${i}@example.test`);
   await new Promise((r) => setTimeout(r, 150));
   let slowest = 0;
   for (let i = 0; i < 10; i++) {
@@ -842,22 +908,23 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
     await fetch(`${s.url}/api/v1/health`);
     slowest = Math.max(slowest, performance.now() - t);
   }
-  assert.ok(slowest < 500, `an answer took ${Math.round(slowest)} ms`);
+  // Before 0.1.18 it took ten seconds. The strangers of this test use the same processor, so a busy machine needs some room.
+  assert.ok(slowest < 2500, `an answer took ${Math.round(slowest)} ms`);
   const t = performance.now();
   await make().login(at(mail('flood'), { name: 'Laptop' }));
-  assert.ok(performance.now() - t < 1500, 'a device on the local network does not wait behind them');
-  const codes = (await flood).map((x) => (x.status === 'rejected' ? (x.reason as ApiError).code : 'in'));
+  assert.ok(performance.now() - t < 3000, 'a device on the local network does not wait behind them');
+  const codes = await flood;
   assert.ok(codes.includes('busy') || codes.includes('rate_limited'), codes.join());
   assert.ok(!codes.includes('in'));
 
   // While an approved device lets a new one in, strangers who try the same email still wait behind everyone.
   await owner.allowNewDevice(PASS);
-  const door = Promise.allSettled(Array.from({ length: 100 }, (_x, i) => fromOutside(`2001:db9:${i.toString(16)}::1`).login(at(mail('flood'), { password: `guess number ${i}` }))));
+  const door = strangers(100, '2001:db9', () => mail('flood'));
   await new Promise((r) => setTimeout(r, 300));
   const u = performance.now();
   await owner.renewRecoveryCodes(PASS);
   assert.ok(performance.now() - u < 1500, 'the owner does not wait for them');
-  await door;
+  assert.ok(!(await door).includes('in'));
   await s.close();
 });
 
@@ -952,6 +1019,18 @@ test('devices that the owner keeps stay trusted when the one that let them in is
     const list = await c.devices();
     for (const d of list) assert.equal(await c.trusts(d.id, list), d.status === 'approved', `${c.me!.device.name} and ${d.name}`);
   }
+  // Only a machine from before 0.1.18 asks whether the kept ones are the owner's, not one that has just joined.
+  const later = make();
+  await later.login(p(mail('kept'), { name: 'Later' }));
+  await laptop.approve((await laptop.devices()).find((d) => d.status === 'pending')!, PASS);
+  await later.reloadMe();
+  assert.deepEqual(later.toReview(await later.devices()), []);
+  assert.ok((await later.devices()).filter((d) => d.status === 'approved').length === 3);
+  const old = later.identity!;
+  for (const k of ['strict', 'seen'] as const) delete old[k];
+  old.revoked = [];
+  old.anchors = { [pc.identity!.deviceId]: pc.identity!.publicKey, [old.deviceId]: old.publicKey };
+  assert.deepEqual(later.toReview(await later.devices()).map((d) => d.name), ['Tablet'], 'the laptop came in through the tablet');
 });
 
 test('wrong passwords do not push anything out of the history; places are written down, and the devices hear of it', async () => {
@@ -978,9 +1057,6 @@ test('wrong passwords do not push anything out of the history; places are writte
 });
 
 test('counters outlive a restart', async () => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const dataDir = mkdtempSync(join(tmpdir(), 'limits-'));
   let s = await start(settings({ dataDir }));
   await make().register({ ...p(mail('count')), serverUrl: s.url });
@@ -1094,4 +1170,298 @@ test('a browser signs in again every day and keeps its approval; apps do not', a
   await pc.changePassword(PASS, 'another long password 2026');
   await assert.rejects(make('ui', web.store).restore(), code('sign_in_again'));
   await s.close();
+});
+
+// --- The password stays on the device ---
+
+test('neither the password nor any code or secret can be read by whoever carries the messages', async () => {
+  const s = await start(settings({ webSignInMs: 1500 }));
+  const seen: string[] = [];
+  const spy: typeof fetch = async (u, o) => {
+    const r = await fetch(u, o);
+    seen.push(String(u), JSON.stringify(o?.headers ?? {}), String(o?.body ?? ''), await r.clone().text());
+    return r;
+  };
+  const dev = () => { const c = new LRemoteClient({ store: new MemoryStore(), fetch: spy }); clients.push(c); return c; };
+  const at = (extra = {}) => ({ ...p(mail('wire'), extra), serverUrl: s.url });
+  const next = 'mật khẩu thứ hai 2026';
+  const pc = dev();
+  const { recoveryCodes } = await pc.register(at());
+  assert.equal(recoveryCodes.length, 8);
+  const web = dev();
+  await assert.rejects(dev().login(at({ password: 'sai mật khẩu rồi' })), code('bad_credentials'));
+  await web.login(at({ name: 'Browser', platform: 'web', canHost: false }));
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!, PASS);
+  const { secret } = await pc.offerSecondStep(PASS);
+  const now = stepAt(Date.now());
+  const code6 = (key: string, by = 0) => codeAt(key, now + by);
+  await pc.turnOnSecondStep(code6(secret, -1));
+  await pc.changePassword(PASS, next, code6(secret));
+  await new Promise((r) => setTimeout(r, 1600));
+  const last = code6(secret, 1);
+  const again = new LRemoteClient({ store: (web as unknown as { opts: { store: MemoryStore } }).opts.store, fetch: spy });
+  await assert.rejects(again.restore(), code('sign_in_again'));
+  assert.equal((await again.signInAgain(next, last)).device.status, 'approved');
+  const tablet = dev();
+  await tablet.login(at({ password: next, code: recoveryCodes[0], name: 'Tablet', platform: 'ios', canHost: false }));
+  await pc.revoke((await pc.devices()).find((d) => d.platform === 'web')!.id, next);
+  const all = seen.join('\n');
+  assert.ok(all.includes(mail('wire')), 'the spy works');
+  const hidden = [PASS, next, 'sai mật khẩu rồi', secret, last, ...recoveryCodes];
+  for (const x of hidden) for (const form of [x, x.normalize('NFD'), encodeURIComponent(x), JSON.stringify(x).slice(1, -1), Buffer.from(x).toString('base64').slice(0, -3), Buffer.from(x).toString('hex')]) assert.ok(!all.includes(form), `on the wire: ${form}`);
+  await s.close();
+});
+
+test('an answer that whoever carries the messages made up is refused, wherever a password was asked for', async () => {
+  const s = await start(settings({ webSignInMs: 1500 }));
+  /** What the edge answers in place of the server. Null: hand on what the server says. */
+  let lie: ((path: string) => unknown) | null = null;
+  const lying: typeof fetch = async (u, o) => {
+    const path = new URL(String(u)).pathname.slice('/api/v1'.length);
+    const made = path === '/auth/token' && !String(o?.body).includes('proof') ? null : lie?.(path);
+    return made === undefined || made === null ? fetch(u, o) : new Response(made === '' ? null : JSON.stringify(made), { status: made === '' ? 204 : 200 });
+  };
+  const dev = (store = new MemoryStore()) => { const c = new LRemoteClient({ store, fetch: lying }); clients.push(c); return c; };
+  const at = (extra = {}) => ({ ...p(mail('liar'), extra), serverUrl: s.url });
+  const pc = dev();
+  await pc.register(at());
+  const webStore = new MemoryStore();
+  await dev(webStore).login(at({ name: 'Browser', platform: 'web', canHost: false }));
+  const web = (await pc.devices()).find((d) => d.status === 'pending')!;
+  const { secret } = await pc.offerSecondStep(PASS);
+  const step = stepAt(Date.now());
+  await pc.turnOnSecondStep(codeAt(secret, step - 1));
+  const { answer } = await prover(await stretch(PASS, newSalt())).then(async (h) => ({ answer: h.start }));
+  const session = { token: 'x', expiresAt: new Date(Date.now() + 900_000).toISOString(), me: { accountId: randomUUID(), email: mail('liar'), device: web } };
+  const calls: [string, unknown, () => Promise<unknown>][] = [
+    ['/pairing', { until: new Date(Date.now() + 600_000).toISOString() }, () => pc.allowNewDevice(PASS)],
+    ['/auth/recovery-codes', { recoveryCodes: ['FAKE-FAKE-FAKE-FAKE'] }, () => pc.renewRecoveryCodes(PASS)],
+    ['/auth/second', { secret: 'A'.repeat(32), uri: 'otpauth://totp/x' }, () => pc.offerSecondStep(PASS)],
+    ['/auth/second/off', { ok: true }, () => pc.turnOffSecondStep(PASS, '000000')],
+    ['/auth/password/start', { answer }, () => pc.changePassword(PASS, 'the next long password 2026')],
+    [`/devices/${web.id}/approve`, { ok: true }, () => pc.approve(web, PASS)],
+    [`/devices/${web.id}/revoke`, { ok: true }, () => pc.revoke(web.id, PASS)],
+    ['/auth/login', session, () => dev().login(at({ name: 'Phone', platform: 'ios' }))],
+    ['/auth/token', session, async () => { await pc.approve(web, PASS); await new Promise((r) => setTimeout(r, 1600)); const again = dev(webStore); await assert.rejects(again.restore(), code('sign_in_again')); return again.signInAgain(PASS); }],
+  ];
+  for (const [path, plain, act] of calls) {
+    for (const said of [plain, '', { sealed: 'AAAA' }]) {
+      if (path === '/auth/token' && said !== plain) continue;
+      let asked = 0;
+      lie = (x) => (x === path ? (asked++, said) : null);
+      await assert.rejects(act(), (e) => code('bad_response')(e) || assert.fail(`${path} answered ${JSON.stringify(said)}: ${String(e)}`));
+      assert.equal(asked, 1, path);
+      // Proofs that the edge swallowed count as wrong passwords until a right one comes.
+      lie = null;
+      if (path !== '/auth/token') await pc.allowNewDevice(PASS);
+    }
+  }
+  // The new password is on its way, and the edge says that all went well.
+  lie = (x) => (x === '/auth/password' ? { ok: true } : null);
+  await assert.rejects(pc.changePassword(PASS, 'the next long password 2026', codeAt(secret, step)), code('bad_response'));
+  // None of it reached the server, so the password is what it was.
+  lie = null;
+  assert.ok((await pc.allowNewDevice(PASS)).getTime() > Date.now());
+  await s.close();
+});
+
+test('strangers who start proofs and leave them take no place of those the server knows', async () => {
+  const s = await start(settings({ ipLimitScale: 100 }));
+  const at = (extra = {}) => ({ ...p(mail('begun'), extra), serverUrl: s.url });
+  const owner = make();
+  await owner.register(at());
+  await owner.allowNewDevice(PASS);
+  const { start: half } = await prover(await stretch('a wrong password', newSalt()));
+  const begin = async (i: number, email: string) => {
+    const key = await generateDeviceKey();
+    const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `2001:db8:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const { nonce } = await post('/auth/nonce', {});
+    const r = await post('/auth/proof', { email, nonce, signature: await sign(key.privateKey, loginMessage(nonce!, email)), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey }, start: half });
+    return r['answer'] ? 'answer' : r['code']!;
+  };
+  const all = async (from: number, email: (i: number) => string) => {
+    const said: string[] = [];
+    for (let i = 0; i < 160; i += 40) said.push(...(await Promise.all(Array.from({ length: 40 }, (_x, n) => begin(from + i + n, email(i + n))))));
+    return said;
+  };
+  // Whoever does not know the email takes nothing from the door that is open for the owner's new phone.
+  const nobody = await all(1, (i) => `nobody${i}@example.test`);
+  assert.equal(nobody.filter((x) => x === 'answer').length, 100);
+  assert.equal(await begin(0x900, mail('begun')), 'answer');
+  const door = await all(0x1000, () => mail('begun'));
+  assert.equal(door.filter((x) => x === 'answer').length, 99);
+  assert.ok([...nobody, ...door].every((x) => x === 'answer' || x === 'busy'), 'nothing else is said');
+  // Whom the server knows, and the local network, notice nothing.
+  assert.equal((await owner.renewRecoveryCodes(PASS)).length, 8);
+  assert.equal((await make().login(at({ name: 'Laptop' }))).device.status, 'pending');
+  await s.close();
+  // And all of them together get only so many tries a minute.
+  const small = await start(settings({ ipLimitScale: 1 }));
+  const host = make();
+  await host.register({ ...at(), serverUrl: small.url });
+  await host.allowNewDevice(PASS);
+  const tries: string[] = [];
+  for (let i = 0; i < 70; i++) {
+    const key = await generateDeviceKey();
+    const post = async (path: string, body: object) => (await fetch(`${small.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `2001:db8:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const { nonce } = await post('/auth/nonce', {});
+    const r = await post('/auth/proof', { email: mail('begun'), nonce, signature: await sign(key.privateKey, loginMessage(nonce!, mail('begun'))), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey }, start: half });
+    tries.push(r['answer'] ? 'answer' : r['code']!);
+  }
+  assert.equal(tries.filter((x) => x === 'answer').length, 60);
+  assert.ok(tries.slice(60).every((x) => x === 'rate_limited'));
+  assert.equal((await host.renewRecoveryCodes(PASS)).length, 8);
+  await small.close();
+});
+
+test('without its key file the server still runs, and a password set on the machine puts things right', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-key-'));
+  const config = () => settings({ dataDir: dir });
+  const at = (url: string, extra = {}) => ({ ...p(mail('key'), extra), serverUrl: url });
+  let s = await start(config());
+  const pc = make();
+  await pc.register(at(s.url));
+  await s.close();
+  const file = join(dir, 'server.key');
+  const kept = readFileSync(file);
+  rmSync(file);
+  s = await start(config());
+  await pc.setServer(s.url, 'main');
+  assert.equal((await pc.restore())!.device.status, 'approved', 'known devices go on');
+  await assert.rejects(pc.allowNewDevice(PASS), code('server_key'));
+  await assert.rejects(make().login(at(s.url)), code('server_key'));
+  await s.close();
+  // The old file back: all as before.
+  writeFileSync(file, kept);
+  s = await start(config());
+  await pc.setServer(s.url, 'main');
+  await pc.allowNewDevice(PASS);
+  await s.close();
+  rmSync(file);
+  s = await start(config());
+  await assert.rejects(s.resetPassword(mail('nobody'), 'the next long password 2026'), /tài khoản/);
+  await s.resetPassword(mail('key'), 'the next long password 2026');
+  await pc.setServer(s.url, 'main');
+  await assert.rejects(pc.allowNewDevice(PASS), /không đúng/);
+  await pc.allowNewDevice('the next long password 2026');
+  assert.equal((await make().login(at(s.url, { password: 'the next long password 2026' }))).device.status, 'pending');
+  await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a machine is back within seconds after its server was away, also with a token that the server has forgotten', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-back-'));
+  let s = await start(settings({ dataDir: dir }));
+  const port = Number(new URL(s.url).port);
+  const store = new MemoryStore();
+  const window = make('ui', store);
+  await window.register({ ...p(mail('back')), serverUrl: s.url });
+  const host = make('host', store);
+  await host.restore();
+  host.connect();
+  await until(() => host.link === 'online', 'online');
+  await s.close();
+  await new Promise((r) => setTimeout(r, 9000));
+  s = await start(settings({ dataDir: dir, port }));
+  const t = Date.now();
+  while (host.link !== 'online' && Date.now() - t < 30_000) await new Promise((r) => setTimeout(r, 50));
+  // 8 seconds at most between two tries, give or take 30 %, and then no second wait for the forgotten token.
+  assert.ok(Date.now() - t < 12_500, `back after ${Date.now() - t} ms`);
+  host.disconnect();
+  await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a proof is good for one request, one device and one minute; unfinished ones count as guesses', async () => {
+  const s = await start(settings());
+  const at = (extra = {}) => ({ ...p(mail('proof'), extra), serverUrl: s.url });
+  const post = async (path: string, body: object, token?: string) => { const r = await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }); const t = await r.text(); return { status: r.status, ...(t ? JSON.parse(t) as Record<string, any> : {}) } as Record<string, any>; };
+  const pc = make();
+  await pc.register(at());
+  const token = (pc as unknown as { token: { value: string } }).token.value;
+  const { salt } = await post('/auth/proof', { email: mail('proof') });
+  const stretched = await stretch(PASS, salt);
+  const proof = async () => { const h = await prover(stretched); const { id, answer } = await post('/auth/proof/device', { start: h.start }, token); const d = h.finish(answer)!; return { proof: { id, finish: d.finish }, key: d.key }; };
+  // Encrypted for one request, so it does not open another.
+  const a = await proof();
+  assert.equal((await post('/auth/recovery-codes', { proof: a.proof, sealed: await seal(a.key, 'server', 'POST /pairing', {}) }, token))['code'], 'invalid');
+  assert.equal((await post('/pairing', { proof: a.proof, sealed: await seal(a.key, 'server', 'POST /pairing', {}) }, token))['code'], 'proof_gone', 'once only');
+  const b = await proof();
+  assert.equal((await post('/pairing', { proof: b.proof, sealed: 'AAAA' }, token))['code'], 'invalid');
+  const c = await proof();
+  assert.ok((await post('/pairing', { proof: c.proof, sealed: await seal(c.key, 'server', 'POST /pairing', {}) }, token))['sealed']);
+  // Someone on the way signs in with a device of their own in place of the person's.
+  const [mine, theirs] = [await generateDeviceKey(), await generateDeviceKey()];
+  const { nonce } = await post('/auth/nonce', {});
+  const h = await prover(stretched);
+  const r = await post('/auth/proof', { email: mail('proof'), start: h.start, nonce, signature: await sign(theirs.privateKey, loginMessage(nonce, mail('proof'))), device: { name: 'Swapped', platform: 'mac', canHost: true, publicKey: theirs.publicKey } });
+  const d = h.finish(r['answer'])!;
+  assert.equal((await post('/auth/login', { proof: { id: r['id'], finish: d.finish }, sealed: await seal(d.key, 'server', 'POST /auth/login', { publicKey: mine.publicKey }) }))['code'], 'bad_signature');
+  assert.equal((await pc.devices()).length, 1);
+  // A sign-up answer for an account that exists would let people guess without being counted.
+  assert.match((await post('/auth/enroll', { email: mail('proof'), start: (await enroller(stretched)).start, signupCode: 'invite-me' }))['code'], /email_taken/);
+  // Ten starts, none finished: the eleventh is refused.
+  for (let i = 0; i < 10; i++) await post('/auth/proof/device', { start: h.start }, token);
+  assert.equal((await post('/auth/proof/device', { start: h.start }, token))['code'], 'rate_limited');
+  // An email without an account looks like one with.
+  const [x, y] = [await post('/auth/proof', { email: 'nobody@example.test' }), await post('/auth/proof', { email: 'nobody@example.test' })];
+  assert.equal(x['salt'], y['salt']);
+  assert.equal(x['salt'].length, salt.length);
+  await s.close();
+});
+
+test('accounts from before 0.1.19 move over by themselves, and apps from before still sign in', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-move-'));
+  const config = () => settings({ dataDir: dir });
+  const at = (url: string, extra = {}) => ({ ...p(mail('old'), extra), serverUrl: url });
+  let s = await start(config());
+  await make().register(at(s.url));
+  await s.close();
+  const db = await openDb(null, dir);
+  const old = await argon2id({ password: PASS.normalize('NFC'), salt: randomBytes(16), parallelism: 1, iterations: 2, memorySize: 19_456, hashLength: 32, outputType: 'encoded' });
+  await db.query('update accounts set password_hash = $1, record = null, salt = null', [old]);
+  await db.close();
+  s = await start(config());
+  const phone = make();
+  const me = await phone.login(at(s.url, { name: 'Phone', platform: 'ios' }));
+  assert.equal(me.device.status, 'pending');
+  assert.equal(me.oldPassword, true, 'worth a new one');
+  await assert.rejects(make().login(at(s.url, { password: 'not this one' })), code('bad_credentials'));
+  const key = await generateDeviceKey();
+  const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  const send = async (password: string) => { const { nonce } = await post('/auth/nonce', {}); return post('/auth/login', { email: mail('old'), password, nonce, signature: await sign(key.privateKey, loginMessage(nonce, mail('old'))), device: { name: 'Old app', platform: 'mac', canHost: true, publicKey: key.publicKey } }); };
+  assert.equal((await send('not this one'))['code'], 'bad_credentials');
+  assert.equal((await send(PASS))['me'].device.status, 'pending');
+  await s.resetPassword(mail('old'), 'the next long password 2026');
+  assert.equal((await phone.reloadMe()).oldPassword, false);
+  await s.close();
+  const after = await openDb(null, dir);
+  const row = (await after.query('select password_hash, record, salt from accounts'))[0]!;
+  assert.equal(row['password_hash'], '');
+  assert.ok(row['record'].length > 200 && row['salt'].length === 22);
+  // Back to 0.1.18 for a while, where the person set a password on the server machine: that one counts from now on.
+  const [salt, back] = [randomBytes(16), 'set on the way back 2026'];
+  await after.query('update accounts set password_hash = $1', [await argon2id({ password: back, salt, parallelism: 1, iterations: 2, memorySize: 19_456, hashLength: 32, outputType: 'encoded' })]);
+  await after.close();
+  s = await start(config());
+  await assert.rejects(make().login(at(s.url, { password: 'the next long password 2026' })), code('bad_credentials'));
+  assert.equal((await make().login(at(s.url, { password: back, name: 'Laptop' }))).device.status, 'pending');
+  await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('never falls back to sending the password when the server claims to be an old one', async () => {
+  const bodies: string[] = [];
+  const old = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d)).on('end', () => {
+      bodies.push(body);
+      const known = req.url!.endsWith('/auth/nonce');
+      res.writeHead(known ? 201 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(known ? { nonce: 'n'.repeat(32) } : { statusCode: 404, message: 'Cannot POST' }));
+    });
+  });
+  await new Promise<void>((ok) => old.listen(0, '127.0.0.1', ok));
+  await assert.rejects(make().login({ ...p(mail('claims')), serverUrl: `http://127.0.0.1:${(old.address() as { port: number }).port}` }), code('old_server'));
+  assert.ok(!bodies.join().includes(PASS));
+  old.close();
 });

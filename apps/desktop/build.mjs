@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 process.chdir(import.meta.dirname);
+rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 const common = { bundle: true, sourcemap: true, logLevel: 'warning', legalComments: 'linked' };
 const node = { ...common, platform: 'node', target: 'node24', format: 'esm', outExtension: { '.js': '.mjs' }, outdir: 'dist', external: ['electron', 'koffi'] };
@@ -18,7 +19,7 @@ await Promise.all([
   // Preload scripts run in the sandbox, so they must be single-file CommonJS.
   build({ ...common, platform: 'node', format: 'cjs', outExtension: { '.js': '.cjs' }, outdir: 'dist', external: ['electron'], entryPoints: { 'preload-ui': 'src/preload/ui.ts', 'preload-agent': 'src/preload/agent.ts', 'preload-prompt': 'src/preload/prompt.ts' } }),
   build({
-    ...common, format: 'esm', target: 'chrome150', outdir: 'dist', jsx: 'automatic', minify: true,
+    ...common, format: 'esm', splitting: true, chunkNames: 'part-[hash]', target: 'chrome150', outdir: 'dist', jsx: 'automatic', minify: true,
     define: { 'process.env.NODE_ENV': '"production"', DEFAULT_SERVER: JSON.stringify(process.env.LREMOTE_SERVER ?? '') },
     entryPoints: { ui: 'src/renderer/ui.tsx', remote: 'src/renderer/remote.tsx', agent: 'src/renderer/agent.ts', consent: 'src/renderer/consent.ts', banner: 'src/renderer/banner.ts' },
   }),

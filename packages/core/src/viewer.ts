@@ -50,6 +50,9 @@ export interface CursorShape {
   scale: number;
 }
 
+/** How long to go on asking for a machine that is off the link. */
+const COMING_BACK_MS = 15_000;
+
 /** One control session, seen from the controlling side. */
 export class ViewerSession extends Emitter<Events> {
   readonly id = crypto.randomUUID();
@@ -126,7 +129,12 @@ export class ViewerSession extends Emitter<Events> {
     this.offNet = this.client.on('network', () => this.reroute());
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.keepPace);
     this.emit('state', { state: 'waiting' });
-    this.client.send({ t: 'session.open', sessionId: this.id, hostId: host.id });
+    this.startedAt = performance.now();
+    await this.ask();
+  }
+  private startedAt = 0;
+  private async ask(): Promise<void> {
+    this.client.send({ t: 'session.open', sessionId: this.id, hostId: this.host.id });
     await this.signal({ kind: 'request', name: this.client.me?.device.name ?? '' });
   }
 
@@ -136,7 +144,12 @@ export class ViewerSession extends Emitter<Events> {
 
   private async onMessage(m: ServerMessage): Promise<void> {
     if (this.state === 'ended' || !('sessionId' in m) || m.sessionId !== this.id) return;
-    if (m.t === 'error') return this.finish(m.code);
+    if (m.t === 'error') {
+      // It is probably on its way back, after a restart of its app or of the server for example, or nobody could have pressed the button.
+      if (m.code !== 'host_offline' || this.pc || performance.now() - this.startedAt > COMING_BACK_MS) return this.finish(m.code);
+      setTimeout(() => void (this.state !== 'ended' && this.ask().catch(() => undefined)), 1000);
+      return;
+    }
     if (m.t === 'session.ended') {
       // Losing the server link does not end a session that runs directly between the two machines.
       if (m.reason === 'disconnected' && this.pc?.connectionState === 'connected') return;
@@ -223,13 +236,13 @@ export class ViewerSession extends Emitter<Events> {
         files: () => !!take,
         texts: () => true,
         // Only what this side asked for, so that a machine that was taken over cannot leave files here.
-        accept: (name, size, more) => {
-          if (!take || !this.wanted.take(more)) throw new FileRefusal('unwanted');
-          return take(name, size);
+        accept: async (name, size) => {
+          const sink = take && (await this.wanted.take(() => take(name, size)));
+          if (!sink) throw new FileRefusal('unwanted');
+          return sink;
         },
       }));
       files.on('answer', (a) => this.wanted.answered(a.count));
-      files.on('busy', (on) => !on && this.wanted.rested());
       files.on('text', (t) => this.emit('clipboard', t));
       this.emit('files', files);
     } else if (ch.label === 'control') {
