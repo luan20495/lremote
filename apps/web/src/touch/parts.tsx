@@ -45,21 +45,15 @@ export function FloatingButtons({ onKeyboard, onOpen }: { onKeyboard: (() => voi
   );
 }
 
-export const FullIcon = ({ on }: { on: boolean }) => (
-  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={on ? 'M7 2v5H2M13 2v5h5M7 18v-5H2M13 18v-5h5' : 'M2 7V2h5M18 7V2h-5M2 13v5h5M18 13v5h-5'} />
-  </svg>
-);
-
 export function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => void; onClose: () => void }) {
   return (
     <div className="panel" role="group" aria-label="Cách điều khiển bằng ngón tay">
-      <div className="pick">
-        <button aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chế độ chuột</button>
-        <button aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Chế độ cảm ứng</button>
+      <div className="segments">
+        <button aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chuột</button>
+        <button aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Cảm ứng</button>
       </div>
       <dl className="guide">{GESTURES[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
-      <button className="primary" onClick={onClose}>Bắt đầu</button>
+      <button className="primary big" onClick={onClose}>Bắt đầu</button>
     </div>
   );
 }

@@ -33,6 +33,19 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 | `icon-192.png`, `icon-512.png` | Web app manifest |
 | `icon-maskable-512.png` | Web app manifest, maskable |
 
+## Look and layout
+
+The owner asked for a minimal, professional interface to Apple's standard (25 December 2026). The rules below come from Apple's Human Interface Guidelines; keep to them when you add a screen.
+
+- **One tap to work:** the whole row of a ready computer starts the session. Ready computers come first, and among them the one used last. Never put a step in front of this.
+- **Progressive disclosure:** the list shows computers. Browsers and phones sit behind **Thiết bị khác**, renaming and revoking behind the info button, password and sign-out behind the account button.
+- **Destructive actions** are red text, never the prominent button, and ask first with the way out at the bottom.
+- **Prominent buttons:** one per view. The only exception is a wide window, where each ready computer shows its own button.
+- **Building blocks** in `src/ui.tsx`: `Group` for rows on a card, `Sheet` for a view on top (from the bottom on a phone, in the middle elsewhere), `Ask` for a question. Do not add a fourth kind.
+- **Sizes and colours:** targets of at least 44 px, text contrast of at least 4.5 to 1 in light and dark, no sideways scrolling from 320 px. The e2e checks all three.
+- **Colours** are the variables at the top of `src/styles.css`. Do not write a colour anywhere else, except on the on-screen keyboard.
+- **Icons** in `src/icons.tsx` are drawn for this app, and text uses the system font. SF Symbols and the San Francisco font files are licensed for Apple platforms only, so never copy them here.
+
 ## Touch control
 
 - **Mouse mode:** the finger moves the remote pointer like a trackpad. A tap clicks where the pointer is. Default on phones.
@@ -40,6 +53,7 @@ The logo is the symbol alone, never a wordmark. The files come from `brand` at t
 - **Both modes:** two fingers scroll, a pinch zooms, three fingers pan.
 - **Pointer:** drawn locally, 14 to 20 px tall depending on the zoom, with its tip on the click point. It flashes yellow whenever a click is sent, so a flash with no effect points to the remote machine.
 - **Keyboard:** the page draws its own keyboard; see "On-screen keyboard" below.
+- **Toolbar:** icon and word for each button, at the bottom when upright and on the right when sideways. Settings that are rarely changed are under **Thêm**, or **Tuỳ chọn** with a mouse.
 - **Full screen:** the picture fills the page and only a small floating group remains, with the keyboard and toolbar buttons. Rotating a phone to landscape turns it on.
 - **Home Screen:** iPhone browsers keep their own bars. Adding the page to the Home Screen opens it without them.
 
@@ -66,7 +80,7 @@ Gestures, zoom, typing with the phone's keyboard and the key names live in `@lre
 
 ## New devices from the internet
 
-A server at home refuses unknown devices from the internet with `pairing_closed`. **Thêm thiết bị** on an approved device lets one new device sign in within ten minutes; it still needs approval. Nothing changes on the local network.
+A new device signs in from anywhere and waits for approval. Only after strangers have used up the day's password tries does a server at home refuse unknown devices from the internet with `pairing_closed`. The way out is under the question in **Thêm thiết bị**: it lets one new device sign in within ten minutes, and that device still needs approval. The server's message names the button there, so its words must stay the same in both places.
 
 ## Tests
 
@@ -80,11 +94,11 @@ E2E_ENGINE=firefox npm run e2e -w @lremote/web             # needs Playwright's 
 
 The test starts its own server and simulated host. `E2E_SHOTS=<folder>` saves screenshots. The touch steps measure timing, so run nothing heavy beside them.
 
-All of these passed on Linux on 24 December 2026 in headless Chromium 158 and Electron (Chromium 156). Touch ran on an emulated iPhone and iPad in Chromium, with WebSocket blocked so that the HTTPS channel was used. Not tested: the on-screen keyboard on a real iPhone or iPad, or against a real Windows or macOS input method; Home Screen, safe areas, Safari, Firefox, Edge, and system keys in full screen.
+All of these passed on Linux on 25 December 2026 in headless Chromium 158 and Electron (Chromium 156). Touch ran on an emulated iPhone and iPad in Chromium, with WebSocket blocked so that the HTTPS channel was used. Not tested: the on-screen keyboard on a real iPhone or iPad, or against a real Windows or macOS input method; Home Screen, safe areas, Safari, Firefox, Edge, and system keys in full screen.
 
 ## Browser limits
 
-- **System keys:** Alt+Tab, the Windows key and Ctrl+W only reach the remote machine in full screen on desktop Chrome or Edge. Elsewhere use the **Phím** button.
+- **System keys:** Alt+Tab, the Windows key and Ctrl+W only reach the remote machine in full screen on desktop Chrome or Edge. Elsewhere use the **Phím tắt** button.
 - **Clipboard:** Ctrl+V or Cmd+V sends the text first and then pastes, with no permission prompt. If the browser refuses to write the clipboard, a **Chép về máy này** button appears. Text only.
 - **Ctrl+Alt+Del:** no button, because Windows ignores it from SendInput.
 - **macOS media keys:** brightness and volume are not sent. F1 to F12 arrive as plain function keys.
