@@ -4,7 +4,7 @@ import { readWheel } from '../dist/keyboard-mouse.js';
 import { RelayCount } from '../dist/relay-count.js';
 import { RestingScreen } from '../dist/resting-screen.js';
 import { videoPlan } from '../dist/video-plan.js';
-import { mayReconnect, reasonText } from '../dist/viewer.js';
+import { mayReconnect, reasonText } from '../dist/reasons.js';
 
 test('a wheel step counts the same at any zoom or display scaling, and a trackpad keeps its pixels', () => {
   const at = (deltaY, wheelDeltaY, deltaX = 0, wheelDeltaX = 0) => readWheel({ deltaX, deltaY, deltaMode: 0, wheelDeltaX, wheelDeltaY });

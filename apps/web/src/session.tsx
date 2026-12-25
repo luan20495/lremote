@@ -1,41 +1,20 @@
 import {
-  APP_NAME, attachKeyboardMouse, MAX_CLIPBOARD, reasonText, SHORTCUTS, ViewerSession,
+  attachKeyboardMouse, ViewerSession,
   type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
 } from '@lremote/core';
 import type { Mode } from '@lremote/core/touch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from './env.js';
 import { attachPaste } from './paste.js';
-import { shortcuts } from './touch/shortcuts.js';
-import { Arrow, FloatingButtons, FullIcon, Guide, guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen, useTouch } from './touch/layer.js';
-
-const REASONS: Record<string, string> = {
-  'link-lost': 'Mất kết nối tới máy chủ trong lúc chờ. Kiểm tra mạng rồi kết nối lại.',
-  device_pending: 'Trình duyệt này chưa được duyệt.',
-  timeout: 'Máy kia không trả lời hoặc không ai bấm đồng ý.',
-};
-const why = (r: string) => REASONS[r] ?? reasonText(r);
-const HINTS: Record<string, string> = {
-  denied: 'Nếu bấm nhầm, bạn có thể gửi lại yêu cầu.',
-  'no-permission': `Mở ${APP_NAME} trên máy đó và cấp quyền ghi màn hình.`,
-};
-/** Longest wait for someone at the host. The desktop app reports its own timeout sooner. */
-const WAIT_MS = 120_000;
-/** Give up if the server is lost for longer than this while waiting. For shorter gaps the core reconnects and resumes the session. */
-const LINK_MS = 20_000;
-/** Reconnect automatically on wake-up after sleep or a dropped network; any other reason is left to the user. */
-const RETRY = new Set(['link-failed', 'disconnected']);
+import { useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
+import { HOME_TEXT, KeysPanel, Stats, TextPanel } from './session/panels.js';
+import { HINTS, LINK_MS, RETRY, WAIT_MS, why } from './session/reasons.js';
+import { useTouch } from './touch/layer.js';
+import { Arrow, FloatingButtons, FullIcon, Guide } from './touch/parts.js';
+import { guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen } from './touch/prefs.js';
 
 interface KeyboardLock { lock?(codes?: string[]): Promise<void>; unlock?(): void }
 const keyboard = (navigator as { keyboard?: KeyboardLock }).keyboard;
-
-/** Shortcuts the local browser always keeps for itself, added to the shared list in the core. */
-const TAKEN = {
-  windows: [{ label: 'Đóng thẻ (Ctrl + W)', codes: ['ControlLeft', 'KeyW'] }, { label: 'Thẻ mới (Ctrl + T)', codes: ['ControlLeft', 'KeyT'] }],
-  mac: [{ label: 'Đóng cửa sổ (⌘ W)', codes: ['MetaLeft', 'KeyW'] }, { label: 'Thẻ mới (⌘ T)', codes: ['MetaLeft', 'KeyT'] }],
-};
-
-const HOME_TEXT = `Muốn ẩn cả thanh của trình duyệt: bấm Chia sẻ, chọn Thêm vào Màn hình chính, rồi mở ${APP_NAME} từ biểu tượng. Lần đầu có thể phải đăng nhập và duyệt lại.`;
 
 type Panel = 'keys' | 'text' | 'more' | 'guide' | null;
 
@@ -72,7 +51,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const [syncClip, setSyncClip] = useState(true);
   const [swap, setSwap] = useState(savedSwap);
   const [incoming, setIncoming] = useState<string | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, say] = useToast();
   const [full, setFull] = useState(false);
   const [barOpen, setBarOpen] = useState(true);
   const [touch, setTouch] = useState(touchFirst);
@@ -82,7 +61,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const [wide, setWide] = useState(false);
   const [peek, setPeek] = useState(false);
   const [homeHint, setHomeHint] = useState(() => needsHomeScreen && !homeHintSeen());
-  const [slow, setSlow] = useState(false);
+  const slow = useSlow(state === 'waiting');
   const touchNow = useRef(touch);
   touchNow.current = touch;
 
@@ -102,73 +81,17 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const { api, typing, keyboard: softKeyboard } = useTouch({ on: touch && state !== 'ended', session, mode, mac: hostIsMac, size, stage, surface, video, arrow });
 
   const focus = useCallback(() => surface.current?.focus({ preventScroll: true }), []);
-  const say = useCallback((t: string) => setToast(t), []);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(''), 3500);
-    return () => clearTimeout(t);
-  }, [toast]);
   useEffect(() => {
     if (blocked) say('Bấm Ngắt khi muốn rời phiên');
   }, [blocked, say]);
 
-  // The iPhone keyboard covers the page without resizing it, so fit the frame to the part still visible.
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!touch || !vv) return;
-    const fit = () => {
-      const el = root.current;
-      if (!el) return;
-      el.style.height = `${vv.height}px`;
-      el.style.top = `${vv.offsetTop}px`;
-    };
-    fit();
-    vv.addEventListener('resize', fit);
-    vv.addEventListener('scroll', fit);
-    return () => {
-      vv.removeEventListener('resize', fit);
-      vv.removeEventListener('scroll', fit);
-    };
-  }, [touch]);
-
-  // Rotating a phone to landscape means the user wants a large picture, so enter full screen; portrait brings the toolbar back.
-  useEffect(() => {
-    if (!touch) return;
-    const flat = matchMedia('(orientation: landscape) and (max-height: 500px)');
-    const turn = () => {
-      setWide(flat.matches);
-      setPeek(false);
-    };
-    turn();
-    flat.addEventListener('change', turn);
-    return () => flat.removeEventListener('change', turn);
-  }, [touch]);
-
-  // Most hosts let the session in without asking; mention a prompt only when the host does not answer right away.
-  useEffect(() => {
-    if (state !== 'waiting') return;
-    const t = setTimeout(() => setSlow(true), 2500);
-    return () => clearTimeout(t);
-  }, [state]);
-
-  // Keep the screen on during a session. The browser drops the lock when the page is hidden, so request it again when visible.
   const running = state === 'connected' || state === 'unstable';
-  useEffect(() => {
-    if (!running || !touch) return;
-    let lock: WakeLockSentinel | null = null;
-    let over = false;
-    const ask = () => {
-      if (document.hidden) return;
-      navigator.wakeLock?.request('screen').then((l) => { if (over) void l.release(); else lock = l; }, () => undefined);
-    };
-    ask();
-    document.addEventListener('visibilitychange', ask);
-    return () => {
-      over = true;
-      document.removeEventListener('visibilitychange', ask);
-      void lock?.release();
-    };
-  }, [running, touch]);
+  useVisibleHeight(root, touch);
+  useWakeLock(running && touch);
+  useSideways(touch, useCallback((flat: boolean) => {
+    setWide(flat);
+    setPeek(false);
+  }, []));
 
   useEffect(() => {
     const v = video.current!;
@@ -369,14 +292,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       )}
 
       {panel === 'keys' && (
-        <div className="panel" role="group" aria-label="Gửi phím">
-          <div className="grid">{touch
-            ? shortcuts(hostIsMac).map((k) => <button key={k.label} onClick={() => { api.tapKeys(k.codes); setPanel(null); }}>{k.label}<small>{k.hint}</small></button>)
-            : [...SHORTCUTS[hostIsMac ? 'mac' : 'windows'], ...TAKEN[hostIsMac ? 'mac' : 'windows']].map(({ label, codes }) => <button key={label} onClick={() => combo(codes)}>{label}</button>)}</div>
-          {info && viewerIsMac !== hostIsMac && (
-            <label className="check"><input type="checkbox" checked={swap} onChange={(e) => { setSwap(e.target.checked); saveSwap(e.target.checked); session.swapModifiers = e.target.checked; }} />Bàn phím rời: đổi Cmd và Ctrl cho khớp máy kia</label>
-          )}
-        </div>
+        <KeysPanel touch={touch} mac={hostIsMac} onTouchKeys={(codes) => { api.tapKeys(codes); setPanel(null); }} onKeys={combo}
+          swap={info && viewerIsMac !== hostIsMac ? swap : null} onSwap={(on) => { setSwap(on); saveSwap(on); session.swapModifiers = on; }} />
       )}
       {panel === 'text' && (
         <TextPanel canType={info?.canInput !== false} canClip={info?.clipboard === true} sync={syncClip} onSync={setSyncClip}
@@ -436,33 +353,6 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       </div>
       {touch && live && wide && !peek && !typing && <FloatingButtons onKeyboard={info?.canInput === false ? null : () => { setPanel(null); api.openKeyboard(); }} onOpen={() => setPeek(true)} />}
       {softKeyboard}
-    </div>
-  );
-}
-
-function Stats({ stats }: { stats: LinkStats | null }) {
-  if (!stats) return <span className="stats" />;
-  const parts = [stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
-  const more = [stats.width && `${stats.width}×${stats.height}`, stats.codec, stats.kbps !== null && `${stats.kbps} kbps`, stats.latencyMs !== null && `trễ hình khoảng ${stats.latencyMs} ms`].filter(Boolean);
-  return <span className="stats" title={more.join(', ')}>{parts.join(', ')}</span>;
-}
-
-function TextPanel({ canType, canClip, sync, onSync, onType, onClip }: {
-  canType: boolean; canClip: boolean; sync: boolean; onSync: (v: boolean) => void; onType: (t: string) => void; onClip: (t: string) => void;
-}) {
-  const [text, setText] = useState('');
-  return (
-    <div className="panel" role="group" aria-label="Gửi văn bản">
-      <label>Soạn ở đây rồi gửi sang máy kia
-        <textarea autoFocus rows={4} maxLength={MAX_CLIPBOARD} value={text} onChange={(e) => setText(e.target.value)} />
-      </label>
-      <div className="buttons">
-        <button disabled={!text || !canClip} onClick={() => onClip(text)}>Đưa vào clipboard</button>
-        <button className="primary" disabled={!text || !canType} onClick={() => onType(text)}>Gõ vào máy kia</button>
-      </div>
-      {canClip
-        ? <label className="check"><input type="checkbox" checked={sync} onChange={(e) => onSync(e.target.checked)} />Đồng bộ clipboard khi sao chép và dán</label>
-        : <p className="quiet">Máy kia đang tắt chia sẻ clipboard.</p>}
     </div>
   );
 }

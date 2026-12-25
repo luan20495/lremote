@@ -1,3 +1,5 @@
+import type { StatsReport } from './rtc-stats.js';
+
 /** TURN, UDP and IPv6 headers around each packet. Cloudflare bills them too, so count the largest they can be. */
 const PER_PACKET = 60;
 const EVERY_MS = 10_000;
@@ -13,8 +15,8 @@ export class RelayCount {
   private at = -Infinity;
 
   /** Takes a full report of RTCPeerConnection.getStats(). Counts every relayed route, both ways, also the ones not in use now. */
-  read(all: ReadonlyMap<string, any>): void {
-    all.forEach((s: any, id: string) => {
+  read(all: StatsReport): void {
+    all.forEach((s, id) => {
       if (s.type !== 'candidate-pair' || (all.get(s.localCandidateId)?.candidateType !== 'relay' && all.get(s.remoteCandidateId)?.candidateType !== 'relay')) return;
       const n = (v: unknown) => (typeof v === 'number' ? v : 0);
       const total = n(s.bytesSent) + n(s.bytesReceived) + PER_PACKET * (n(s.packetsSent) + n(s.packetsReceived));
