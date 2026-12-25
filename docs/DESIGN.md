@@ -78,7 +78,7 @@ Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (rea
 | One hour through TURN, measured with software encoding at 1920×1080 | GB |
 |---|---|
 | Nearly still page | 0.05 |
-| Text that scrolls without a pause | 1.7 to 1.8 |
+| Text that scrolls without a pause | 1.8 to 2.1 |
 | Film in a window | up to 3.6 |
 | At rest: nobody has touched it for 5 or 10 minutes | 0.04 still, 0.2 to 0.7 with movement |
 | Window hidden | 0.005 |
