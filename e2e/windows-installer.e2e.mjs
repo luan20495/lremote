@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { approveIn, openDoorIn } from './viewer.mjs';
@@ -95,6 +95,15 @@ const quit = async (it) => {
   await soon('closing the app', gone, 20_000);
   await sleep(1000);
 };
+/** The second machine has the older app too at first, because a newer one cannot always sign in to an older server. It is updated right after the server. */
+const OLD_APP = process.env.E2E_OLD_APP ? resolve(process.env.E2E_OLD_APP) : root;
+const startB = (from) => start({ executablePath: electronPath, args: [...(WINDOWS ? [] : ['--no-sandbox']), join(from, 'apps/desktop'), `--data=${join(tmp, 'B')}`], env: base });
+const updateB = async () => {
+  if (OLD_APP === root) return;
+  await quit(B);
+  B = await startB(root);
+  await online(B);
+};
 const status = (it) => soon('status', it.ui.evaluate(() => desktop.status()));
 const online = (it) => until('online', () => it.ui.getByText('Đã nối máy chủ').isVisible(), 90_000);
 const press = (it, name, exact = true) => it.ui.getByRole('button', { name, exact }).click();
@@ -153,7 +162,7 @@ try {
   });
   await step('a second machine signs in over the network, is approved and controls the PC', async () => {
     const address = (await status(A)).server.addresses[0];
-    B = await start({ executablePath: electronPath, args: [...(WINDOWS ? [] : ['--no-sandbox']), join(root, 'apps/desktop'), `--data=${join(tmp, 'B')}`], env: base });
+    B = await startB(OLD_APP);
     await B.ui.getByLabel('Máy chủ').fill(address);
     await B.ui.getByLabel('Email').fill(EMAIL);
     await B.ui.getByLabel('Mật khẩu').fill(PASS);
@@ -214,7 +223,10 @@ try {
     await shot(A, '0-asks-after-the-update');
     if (!hadHelper) await press(A, 'Để sau');
     await online(B);
-    if (!hadHelper) await control(B, 'PC A');
+    if (!hadHelper) {
+      await updateB();
+      await control(B, 'PC A');
+    }
   });
   if (hadHelper) await step('one yes, asked for by itself, brings the server and the helper to the new version', async () => {
     const before = await status(A);
@@ -226,6 +238,7 @@ try {
     assert.equal((await status(A)).server.code, code);
     await online(A);
     await online(B);
+    await updateB();
     await control(B, 'PC A', true);
     await press(A, 'Cài đặt');
     await press(A, 'Tắt');
