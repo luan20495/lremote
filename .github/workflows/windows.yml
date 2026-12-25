@@ -7,6 +7,7 @@ on:
       compare: { type: string, default: '', description: 'Also test this older commit, full 40-character id (its failures do not fail the run)' }
       only: { type: string, default: '', description: 'Only steps whose name matches this pattern' }
       probe: { type: boolean, default: false, description: 'Only run tools/lock-probe: can a LocalSystem helper see and use the lock screen here' }
+      cover: { type: boolean, default: false, description: 'Only run tools/cover-probe: what can hide the screen here' }
 permissions:
   contents: read
 jobs:
@@ -34,8 +35,27 @@ jobs:
             (New-Object Drawing.Bitmap $b, 640, 480).Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
             "PICTURE $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
           }
+  cover:
+    if: ${{ inputs.cover }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          cd tools/cover-probe
+          gcc -O2 -municode -DUNICODE -D_UNICODE -static probe.c -o probe.exe -ld3d11 -ldxgi -lgdi32 -luser32 -lshell32
+          ./probe.exe
+      - shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem C:\cover-*.bmp) {
+            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream
+            (New-Object Drawing.Bitmap $b, 512, 384).Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+            "PICTURE $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
+          }
   setup:
-    if: ${{ !inputs.probe }}
+    if: ${{ !inputs.probe && !inputs.cover }}
     runs-on: ubuntu-latest
     outputs: { refs: '${{ steps.refs.outputs.refs }}' }
     steps:
