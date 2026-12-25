@@ -80,7 +80,7 @@ Before releasing, change `appId` in `capacitor.config.ts`, `PRODUCT_BUNDLE_IDENT
 ## 4. Tests
 
 ```bash
-npm test -w @lremote/mobile                                    # gestures, typing, zoom, key tables
+npm test -w @lremote/mobile                                    # shortcuts; gestures, typing and zoom are tested in packages/core
 npm run build && npm run e2e -w @lremote/mobile                # real server and simulated host, iOS origin
 ORIGIN=https://localhost npm run e2e -w @lremote/mobile        # same, Android origin
 ```

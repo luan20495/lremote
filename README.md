@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-25, desktop version 0.1.13. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.13, built from commit `f01dd77`. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -59,7 +59,7 @@ The server handles accounts and introductions only. A running session does not n
 | Folder | Contents | Owner |
 |---|---|---|
 | `packages/protocol` | Data types, signatures, trust chain, key tables, password rules | Core |
-| `packages/core` | Client, viewer session and host session, shared by every app | Core |
+| `packages/core` | Client, viewer session and host session, shared by every app. `@lremote/core/touch`: finger control and typing with a phone's keyboard, shared by the web and phone apps | Core |
 | `apps/server` | Accounts, devices, handshake relay, TURN credentials | Core |
 | `apps/desktop` | Mac and Windows app | Core |
 | `apps/web` | Browser controller | Web |
@@ -99,9 +99,11 @@ Packaging, release steps, all test options and what has never been run are in [d
 
 **Commits.** [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, in the imperative, up to 72 characters. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Scopes: `protocol`, `core`, `server`, `desktop`, `web`, `mobile`. Example: `fix(core): release held keys when focus is lost`. Never rewrite history that has been pushed without the owner's word.
 
+**Checks.** `npm run lint` must pass. The `Check` workflow runs it with the types and unit tests for every pull request and every push to `main`, on Linux only. The end-to-end tests and all Windows and Mac workflows are started by hand, because Windows minutes count double and Mac minutes ten times.
+
 **Pull requests.** One topic each. Describe the behaviour before and after, how it works, and what was tested and where. Refactors change no behaviour. Merge by squashing once the checks pass.
 
-**Code** (the core team's proposal, not yet confirmed by the owner)**.** Strict TypeScript, ES modules, 2 spaces, single quotes. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
+**Code** (the core team's proposal, not yet confirmed by the owner)**.** Strict TypeScript, ES modules, 2 spaces, single quotes; [eslint.config.mjs](eslint.config.mjs) enforces most of it. Give a reason beside every rule you switch off. Keep a file to one job and split it before it passes about 400 lines. What two apps need goes into `packages/core`, never copied. Prefer the platform and existing helpers to new dependencies. Comments explain why, not what. Validate everything that arrives from the network.
 
 **Tests before merging.** Run `npm test` and the end-to-end test of whatever you touched. A bug fix comes with a test that failed before it. State measured numbers with the machine they came from, and never describe an untested part as working.
 
@@ -138,6 +140,7 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Cloudflare must never cost money: relayed traffic stops at 900 GB in 31 days, and direct routes go on |
 | 2026-12-24 | The right password always gets a new device as far as the waiting list, from the internet too. One approval, with the codes compared, lasts for good |
 | 2026-12-24 | Remote control works on every window, administrator ones included, through the Windows service. Then administrator prompts and the lock screen. All behind one switch that someone at the PC turns on (0.1.12) |
+| 2026-12-25 | The code is cleaned up and everything up to 0.1.13 is on `main`: shared touch code, shorter files, a linter |
 | 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
 ## Running the server
