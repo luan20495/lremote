@@ -14,6 +14,8 @@ export interface Identity {
   anchors: Anchors;
   /** Devices this machine has seen revoked. */
   revoked: string[];
+  /** Approvals by revoked devices no longer count here; see LRemoteClient.learn(). */
+  strict?: boolean;
 }
 
 export interface IdentityStore {

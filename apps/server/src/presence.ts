@@ -10,6 +10,10 @@ export interface Conn {
   wantsHost: boolean;
   /** It counts its TURN traffic. */
   meters: boolean;
+  /** The device was approved when it connected, or has been since. */
+  approved: boolean;
+  /** Where it connects from, for the history. */
+  place: string | null;
   send(m: ServerMessage): void;
   close(code: number, reason: string): void;
 }
@@ -28,7 +32,11 @@ export class Presence {
   }
   /** Just approved: allow control at once, without reconnecting. */
   promote(deviceId: string): void {
-    for (const c of this.conns.values()) if (c.deviceId === deviceId && c.wantsHost) c.role = 'host';
+    for (const c of this.conns.values()) {
+      if (c.deviceId !== deviceId) continue;
+      c.approved = true;
+      if (c.wantsHost) c.role = 'host';
+    }
   }
   remove(id: number): void {
     this.conns.delete(id);
@@ -53,6 +61,10 @@ export class Presence {
   }
   toAccount(accountId: string, m: ServerMessage): void {
     for (const c of this.conns.values()) if (c.accountId === accountId) c.send(m);
+  }
+  /** Not to devices that still wait for approval, nor to the one that did it. */
+  alert(accountId: string, except: string | null, m: ServerMessage): void {
+    for (const c of this.conns.values()) if (c.accountId === accountId && c.approved && c.deviceId !== except) c.send(m);
   }
   toDevice(deviceId: string, m: ServerMessage): void {
     for (const c of this.conns.values()) if (c.deviceId === deviceId) c.send(m);

@@ -68,6 +68,17 @@ const MIGRATIONS: string[] = [
     bytes bigint not null
   );
   `,
+  `
+  alter table events add column place text;
+  alter table devices add column signed_in_at timestamptz not null default now();
+  alter table accounts add column second_secret text;
+  alter table accounts add column second_step bigint not null default 0;
+  create table limits (
+    key text primary key,
+    count int not null,
+    reset bigint not null
+  );
+  `,
 ];
 
 async function migrate(db: Db, exec: (sql: string) => Promise<unknown>): Promise<void> {

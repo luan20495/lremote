@@ -12,6 +12,6 @@ if (cmd !== 'reset-password' || !mail) {
 const config = loadConfig();
 const db = await openDb(config.databaseUrl, config.dataDir);
 const password = randomBytes(15).toString('base64url');
-const done = await db.query('update accounts set password_hash = $2 where email = $1 returning id', [mail.toLowerCase(), await hash(password)]);
+const done = await db.query('update accounts set password_hash = $2, second_secret = null where email = $1 returning id', [mail.toLowerCase(), await hash(password)]);
 console.log(done.length ? `Temporary password: ${password}\nSign in and change it right away.` : 'No such account.');
 await db.close();

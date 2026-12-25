@@ -196,7 +196,9 @@ test('guarded input: a device that one on the list approved is accepted too, but
   const way = (id: string, all = certs, listed = [mac.publicKey]) => vouchFor('acc', id, all, listed, pc.publicKey);
   assert.equal(way('mac'), null, 'on the list already');
   assert.equal(await attempt(phone, way('phone')), true);
-  assert.equal(await attempt(tablet, way('tablet')), true, 'through two approvals');
+  assert.equal(way('tablet'), null, 'only a device on the list itself brings one in');
+  assert.equal(await attempt(tablet, ['acc', mac.publicKey, 'phone', phone.publicKey, PHONE.approvalSig, 'tablet', tablet.publicKey, TABLET.approvalSig].join('\n')), false, 'said by force');
+  assert.equal(vouchFor('acc', 'phone', [PC, { ...MAC, status: 'revoked' }, { ...PHONE, status: 'approved' }], [mac.publicKey], pc.publicKey), null, 'by a device that was taken out');
   assert.equal(await attempt(phone, null), false);
   assert.equal(await attempt(thief, way('phone')), false, 'somebody else with those approvals');
   assert.equal(way('phone', [PC, MAC, await cert('phone', phone, 'pc', pc)]), null, 'approved on the machine itself');

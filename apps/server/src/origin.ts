@@ -23,6 +23,13 @@ export function isOutside(req: IncomingMessage, hosted: boolean): boolean {
   return !isPrivate(req.socket.remoteAddress);
 }
 
+/** What the history says about where something came from: the address, and the country when the tunnel names one. */
+export function placeOf(address: string | undefined, req: IncomingMessage, outside: boolean): string {
+  const ip = (address ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '').slice(0, 45);
+  const country = outside ? String(req.headers['cf-ipcountry'] ?? '') : '';
+  return /^[A-Z][A-Z0-9]$/.test(country) && country !== 'XX' ? `${ip} ${country}` : ip;
+}
+
 /** Key for per-address limits. One IPv6 customer holds at least a /64, so count that as one address. */
 export function limitKey(address: string | undefined): string {
   const ip = (address ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');

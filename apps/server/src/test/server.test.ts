@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { lanAddresses, start, type Running } from '../app.js';
 import { loadConfig } from '../config.js';
 import { isOutside, isPrivate, limitKey, upgradeAddress } from '../origin.js';
+import { codeAt, stepAt } from '../second.js';
 
 /** TEST_DATABASE_URL: run the same tests against a real PostgreSQL. */
 const DATABASE_URL = process.env['TEST_DATABASE_URL'] ?? '';
@@ -50,7 +51,7 @@ async function pair(name: string) {
   await a.register(p(mail(name)));
   const b = make();
   await b.login(p(mail(name), { name: 'Phone', platform: 'ios' }));
-  await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
+  await a.approve((await a.devices()).find((d) => d.status === 'pending')!, PASS);
   await b.reloadMe();
   return { a, b };
 }
@@ -66,19 +67,19 @@ test('sign up, sign in, approve, revoke', async () => {
   await assert.rejects(b.devices(), code('device_pending'));
   await assert.rejects(b.ice(), code('device_pending'));
   await assert.rejects(b.history(), code('device_pending'));
-  await assert.rejects(b.revoke(me.device.id), code('device_pending'));
+  await assert.rejects(b.revoke(me.device.id, PASS), code('device_pending'));
 
   const list = await a.devices();
   const pending = list.find((d) => d.status === 'pending')!;
   assert.equal(pending.canHost, false, 'an iPad cannot claim to be controllable');
   assert.equal(await a.trusts(pending.id, list), false);
-  await a.approve(pending);
+  await a.approve(pending, PASS);
   await b.reloadMe();
   const after = await a.devices();
   assert.equal(await a.trusts(pending.id, after), true);
   assert.equal(await b.trusts(me.device.id, await b.devices()), true);
 
-  await a.revoke(pending.id);
+  await a.revoke(pending.id, PASS);
   await assert.rejects(b.devices(), code('revoked'));
   assert.equal(b.identity, null, 'the key on a revoked machine must be erased');
   assert.ok((await a.history()).some((h) => h.kind === 'device.revoked'));
@@ -129,8 +130,8 @@ test("one account cannot touch another account's devices", async () => {
   const z = make();
   await z.login(p(mail('iso2'), { name: 'pending one', platform: 'web' }));
   const pending = (await x.devices()).find((d) => d.status === 'pending')!;
-  await assert.rejects(a.approve(pending), code('not_pending'));
-  await assert.rejects(a.revoke(y.identity!.deviceId), code('not_found'));
+  await assert.rejects(a.approve(pending, PASS), code('not_pending'));
+  await assert.rejects(a.revoke(y.identity!.deviceId, PASS), code('not_found'));
   await a.rename(y.identity!.deviceId, 'renamed');
   assert.ok((await x.devices()).every((d) => d.name !== 'renamed'));
   assert.ok((await a.devices()).every((d) => d.id !== y.identity!.deviceId));
@@ -143,7 +144,7 @@ test('the server rejects a forged approval signature', async () => {
   const pending = (await a.devices()).find((d) => d.status === 'pending')!;
   const real = a.identity!.privateKey;
   a.identity!.privateKey = b.identity!.privateKey;
-  await assert.rejects(a.approve(pending), code('bad_signature'));
+  await assert.rejects(a.approve(pending, PASS), code('bad_signature'));
   a.identity!.privateKey = real;
   assert.ok(approvalMessage('a', 'b', 'c').includes('b'));
 });
@@ -186,10 +187,10 @@ test('revoking can cascade to the devices it approved', async () => {
   const { a, b } = await pair('cas');
   const c = make();
   await c.login(p(mail('cas'), { name: 'approved by B', platform: 'web' }));
-  await b.approve((await b.devices()).find((d) => d.status === 'pending')!);
+  await b.approve((await b.devices()).find((d) => d.status === 'pending')!, PASS);
   await c.reloadMe();
   assert.equal(await a.trusts(c.identity!.deviceId, await a.devices()), true);
-  await a.revoke(b.identity!.deviceId, true);
+  await a.revoke(b.identity!.deviceId, PASS, 'too');
   const list = await a.devices();
   assert.equal(list.filter((d) => d.status === 'revoked').length, 2);
 });
@@ -223,7 +224,7 @@ test('message link: presence, handshake relay, end notice, cut on revocation', a
 
   b.send({ t: 'session.open', sessionId: randomUUID(), hostId });
   await until(() => got.b.some((m) => m.t === 'error' && m.code === 'device_pending'), 'pending device refused');
-  await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
+  await a.approve((await a.devices()).find((d) => d.status === 'pending')!, PASS);
   await b.reloadMe();
   assert.equal((await b.devices()).find((d) => d.id === hostId)!.hosting, true);
 
@@ -245,7 +246,7 @@ test('message link: presence, handshake relay, end notice, cut on revocation', a
   await until(() => xs.some((m) => m.t === 'error' && m.code === 'host_offline'), 'x refused');
   assert.ok(!got.a.some((m) => (m.t === 'signal' && m.body === 'chen ngang') || m.t === 'session.ended'));
 
-  await a.revoke(b.identity!.deviceId);
+  await a.revoke(b.identity!.deviceId, PASS);
   await until(() => got.a.some((m) => m.t === 'session.ended' && m.reason === 'revoked'), 'session cut');
   await until(() => b.identity === null, 'b signed out');
 });
@@ -260,7 +261,7 @@ test('a machine that was just approved can be controlled at once, without reconn
     await until(() => h.link === 'online', 'online');
     const find = async () => (await a.devices()).find((d) => d.id === h.identity!.deviceId)!;
     assert.equal((await find()).hosting, false);
-    if (how === 'approve') await a.approve(await find());
+    if (how === 'approve') await a.approve(await find(), PASS);
     else await h.recover(recoveryCodes[0]!);
     assert.equal((await find()).hosting, true, how);
   }
@@ -269,7 +270,7 @@ test('a machine that was just approved can be controlled at once, without reconn
   await w.login(p(mail('promote'), { name: 'web', platform: 'web' }));
   w.connect();
   await until(() => w.link === 'online', 'online');
-  await a.approve((await a.devices()).find((d) => d.id === w.identity!.deviceId)!);
+  await a.approve((await a.devices()).find((d) => d.id === w.identity!.deviceId)!, PASS);
   assert.equal((await a.devices()).find((d) => d.id === w.identity!.deviceId)!.hosting, false);
 });
 
@@ -278,10 +279,10 @@ test('link lost mid-session: reconnecting brings back the session and missed mes
   await a.register(p(mail('resume')));
   const b = make();
   await b.login(p(mail('resume'), { name: 'b', platform: 'web' }));
-  await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
+  await a.approve((await a.devices()).find((d) => d.status === 'pending')!, PASS);
   const c = make();
   await c.login(p(mail('resume'), { name: 'c', platform: 'web' }));
-  await a.approve((await a.devices()).find((d) => d.status === 'pending')!);
+  await a.approve((await a.devices()).find((d) => d.status === 'pending')!, PASS);
   for (const x of [a, b, c]) x.connect();
   await until(() => [a, b, c].every((x) => x.link === 'online'), 'online');
   const got: ServerMessage[] = [];
@@ -323,8 +324,12 @@ test('fallback address: used when the main one is unreachable, and a different s
 /** Cloudflare's API as far as we use it. */
 async function fakeCloudflare() {
   const { createServer } = await import('node:http');
-  const state = { calls: 0, broken: false, url: '' };
+  const state = { calls: 0, broken: false, url: '', ended: [] as string[] };
   const api = createServer((q, r) => {
+    if (q.url!.endsWith('/revoke')) {
+      state.ended.push(q.url!);
+      return void r.writeHead(q.headers.authorization === 'Bearer bi-mat' ? 204 : 401).end();
+    }
     state.calls++;
     let body = '';
     q.on('data', (d) => (body += d)).on('end', () => {
@@ -345,7 +350,7 @@ async function session(url: string, name: string) {
   await host.register({ ...p(mail(name)), serverUrl: url });
   const viewer = make();
   await viewer.login({ ...p(mail(name), { name: 'v', platform: 'web' }), serverUrl: url });
-  await host.approve((await host.devices()).find((d) => d.status === 'pending')!);
+  await host.approve((await host.devices()).find((d) => d.status === 'pending')!, PASS);
   const [toHost, toViewer]: [ServerMessage[], ServerMessage[]] = [[], []];
   host.on('message', (m) => toHost.push(m));
   viewer.on('message', (m) => toViewer.push(m));
@@ -378,7 +383,12 @@ test('Cloudflare TURN: only for sessions that count their traffic, cached, and a
   const want = [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'c' }];
   assert.deepEqual(await viewer.ice(), { iceServers: want, relayLeft: 900e9 });
   assert.deepEqual((await host.ice()).iceServers, want);
-  assert.equal(api.calls, 1);
+  assert.equal(api.calls, 2);
+  await viewer.ice();
+  assert.equal(api.calls, 2, 'cached, by device');
+  await host.revoke(viewer.identity!.deviceId, PASS);
+  await until(() => api.ended.length === 1, 'the credentials of a removed device end at Cloudflare');
+  assert.deepEqual(api.ended, ['/v1/turn/keys/keykeykey/credentials/u/revoke']);
   await s1.close();
   api.broken = true;
   const s2 = await start(base);
@@ -485,7 +495,7 @@ test('a session outlives a long loss of the message link and a restart of the se
   // Revoked while off the message link: the other side hears it at once, and the session cannot come back.
   x.viewer.disconnect();
   await until(async () => !(await x.host.devices()).find((d) => d.id === x.viewer.identity!.deviceId)!.online, 'viewer off the link');
-  await x.host.revoke(x.viewer.identity!.deviceId);
+  await x.host.revoke(x.viewer.identity!.deviceId, PASS);
   await until(() => x.ended(x.toHost, id).includes('revoked') || x.ended(x.toHost, id).includes('disconnected'), 'host told');
   x.host.send({ t: 'session.resume', sessionId: id });
   const before = x.ended(x.toHost, id).length;
@@ -569,7 +579,7 @@ test('a browser without WebSocket can still control through the HTTPS channel', 
   web.connect();
   await until(() => web.link === 'online', 'HTTPS channel open');
   const seen = changed;
-  await h.approve((await h.devices()).find((d) => d.status === 'pending')!);
+  await h.approve((await h.devices()).find((d) => d.status === 'pending')!, PASS);
   await until(() => changed > seen, 'told about the approval');
 
   const atHost: ServerMessage[] = [];
@@ -588,7 +598,7 @@ test('a browser without WebSocket can still control through the HTTPS channel', 
 
   let out = false;
   web.on('signedOut', () => (out = true));
-  await h.revoke(web.identity!.deviceId);
+  await h.revoke(web.identity!.deviceId, PASS);
   await until(() => atHost.some((m) => m.t === 'session.ended'), 'session ends on revocation');
   await until(() => out || web.link !== 'online', 'browser disconnected');
 
@@ -680,7 +690,7 @@ test('a home server reached through a tunnel', async (t) => {
   const phone = fresh();
   assert.equal((await phone.login(reg(outside, { name: 'Phone', platform: 'ios' }))).device.status, 'pending');
   await assert.rejects(phone.devices(), code('device_pending'));
-  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!);
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!, PASS);
   assert.equal((await phone.reloadMe()).device.status, 'approved');
 
   // A stranger gets the same answers for an account that does not exist, and is stopped after ten tries.
@@ -691,7 +701,7 @@ test('a home server reached through a tunnel', async (t) => {
   // The guesses above did not lock out the local network.
   const tablet = fresh();
   await tablet.login(reg(home.url, { name: 'Tablet', platform: 'ios' }));
-  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!);
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!, PASS);
 
   // An approved device away from home keeps working and can sign in again with its own key.
   await tablet.setServer(outside, 'main');
@@ -712,7 +722,7 @@ test('a home server reached through a tunnel', async (t) => {
   // Nobody the owner knows is locked out: the local network, and a known device away from home, still sign in.
   assert.equal((await fresh().login(reg(home.url, { name: 'Laptop' }))).device.status, 'pending');
   // An approved device can let one new device in.
-  assert.ok((await tablet.allowNewDevice()).getTime() > Date.now() + 9 * 60_000);
+  assert.ok((await tablet.allowNewDevice(PASS)).getTime() > Date.now() + 9 * 60_000);
   assert.equal((await from('198.51.100.8').login(reg(outside, { name: 'Watch', platform: 'ios' }))).device.status, 'pending');
   await assert.rejects(from('198.51.100.9').login(reg(outside, { name: 'Another', platform: 'ios' })), code('pairing_closed'));
   // Changing the password throws out whoever is still waiting.
@@ -725,7 +735,7 @@ test('a pending device cannot open the door for others', async () => {
   await make().register(p(mail('door')));
   const b = make();
   await b.login(p(mail('door'), { name: 'Phone', platform: 'ios' }));
-  await assert.rejects(b.allowNewDevice(), code('device_pending'));
+  await assert.rejects(b.allowNewDevice(PASS), code('device_pending'));
 });
 
 test('texts signed under the new name are accepted as well as the old one', async () => {
@@ -746,9 +756,9 @@ test('texts signed under the new name are accepted as well as the old one', asyn
   n = await nonce();
   assert.equal((await post('/auth/token', { deviceId: me.id, nonce: n, signature: await sign(second.privateKey, tokenMessage(n, me.id, 'lremote')) })).status, 201);
   const forged = await sign(second.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
-  assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged }, a.body!['token'])).status, 400);
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged, password: PASS }, a.body!['token'])).status, 400);
   const good = await sign(first.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
-  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good }, a.body!['token'])).status, 204);
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good, password: PASS }, a.body!['token'])).status, 204);
 });
 
 test('a stranger cannot stop the server with a broken address, or fill its memory before signing in', async () => {
@@ -775,4 +785,226 @@ test('a stranger cannot stop the server with a broken address, or fill its memor
   assert.ok(Date.now() - t < 5000, 'both are cut off at once');
   process.off('uncaughtException', caught);
   assert.deepEqual(faults, []);
+});
+
+// --- What strangers and stolen devices must not be able to do ---
+
+const settings = (extra = {}) => ({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', signupCode: 'invite-me', ...extra });
+/** A client that the server takes for one on the internet, at this address. */
+const fromOutside = (address: string, store = new MemoryStore()) => {
+  const c = new LRemoteClient({ store, fetch: (u, o) => fetch(u, { ...o, headers: { ...(o?.headers as Record<string, string>), 'x-forwarded-for': address, 'cf-ipcountry': 'VN' } }) });
+  clients.push(c);
+  return c;
+};
+
+test('many sign-ins at once hold up neither the server nor the devices it knows', async () => {
+  const s = await start(settings({ ipLimitScale: 1 }));
+  const at = (email: string, extra = {}) => ({ ...p(email, extra), serverUrl: s.url });
+  const owner = make();
+  await owner.register(at(mail('flood')));
+  const flood = Promise.allSettled(Array.from({ length: 150 }, (_x, i) => fromOutside(`2001:db8:${i.toString(16)}::1`).login(at(`nobody${i}@example.test`))));
+  await new Promise((r) => setTimeout(r, 150));
+  let slowest = 0;
+  for (let i = 0; i < 10; i++) {
+    const t = performance.now();
+    await fetch(`${s.url}/api/v1/health`);
+    slowest = Math.max(slowest, performance.now() - t);
+  }
+  assert.ok(slowest < 500, `an answer took ${Math.round(slowest)} ms`);
+  const t = performance.now();
+  await make().login(at(mail('flood'), { name: 'Laptop' }));
+  assert.ok(performance.now() - t < 1500, 'a device on the local network does not wait behind them');
+  const codes = (await flood).map((x) => (x.status === 'rejected' ? (x.reason as ApiError).code : 'in'));
+  assert.ok(codes.includes('busy') || codes.includes('rate_limited'), codes.join());
+  assert.ok(!codes.includes('in'));
+  await s.close();
+});
+
+test('silent connections from one address leave room for everyone else, and do not stay', async () => {
+  const s = await start(settings({ ipLimitScale: 1 }));
+  const port = Number(new URL(s.url).port);
+  const dial = (address: string) => new Promise<{ status: string; socket: import('node:net').Socket }>((done) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write(`GET /ws HTTP/1.1\r\nHost: localhost:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nX-Forwarded-For: ${address}\r\n\r\n`));
+    socket.on('error', () => undefined);
+    socket.once('data', (d) => done({ status: String(d).split(' ')[1]!, socket }));
+  });
+  const many = await Promise.all(Array.from({ length: 200 }, () => dial('203.0.113.9')));
+  assert.equal(many.filter((x) => x.status === '101').length, 6);
+  const crowd = await Promise.all(Array.from({ length: 200 }, (_x, i) => dial(`198.51.100.${i}`)));
+  assert.equal(crowd.filter((x) => x.status === '101').length, 144, '150 in all from the internet');
+  // The local network keeps its places.
+  const { a } = await (async () => {
+    const a = make();
+    await a.register({ ...p(mail('room')), serverUrl: s.url });
+    a.connect();
+    await until(() => a.link === 'online', 'a device at home gets through');
+    return { a };
+  })();
+  const gone = many.find((x) => x.status === '101')!.socket;
+  await new Promise<void>((done) => gone.once('close', () => done()));
+  assert.equal((await dial('203.0.113.9')).status, '101', 'the places are free again after ten seconds');
+  for (const x of [...many, ...crowd]) x.socket.destroy();
+  a.disconnect();
+  await s.close();
+});
+
+test('taking out a device names what came in through it, wants the password, and its approvals count for nothing afterwards', async () => {
+  const { a: pc, b: phone } = await pair('stolen');
+  const evil = make();
+  await evil.login(p(mail('stolen'), { name: 'Evil', platform: 'web' }));
+  await phone.approve((await phone.devices()).find((d) => d.status === 'pending')!, PASS);
+  const { deviceId, privateKey } = phone.identity!;
+  await assert.rejects(phone.approve((await phone.devices())[0]!, 'a wrong password'), code('bad_credentials'));
+  await assert.rejects(phone.revoke(pc.identity!.deviceId, 'a wrong password'), code('bad_credentials'));
+  await assert.rejects(pc.revoke(deviceId, PASS, []), (e) => e instanceof ApiError && e.code === 'also_let_in' && e.message.includes('Evil'));
+  // An app from before 0.1.18.
+  await assert.rejects((pc as unknown as { call(m: string, path: string): Promise<void> }).call('DELETE', `/devices/${deviceId}`), code('password_needed'));
+  await pc.revoke(deviceId, PASS);
+  assert.deepEqual((await pc.devices()).map((d) => [d.name, d.status]), [['Machine A', 'approved'], ['Phone', 'revoked'], ['Evil', 'revoked']]);
+
+  // A server that was taken over shows one more device with a signature the phone made earlier.
+  const late = await generateDeviceKey();
+  const list = await pc.devices();
+  const id = randomUUID();
+  const signature = await sign(privateKey, approvalMessage(pc.identity!.accountId, id, late.publicKey));
+  const forged = { ...list[0]!, id, publicKey: late.publicKey, approvedBy: deviceId, approvalSig: signature, name: 'Late' };
+  assert.equal(await pc.trusts(id, [...list, forged]), false);
+});
+
+test('devices that the owner keeps stay trusted when the one that let them in is taken out, also for machines that were asleep', async () => {
+  const { a: pc, b: phone } = await pair('kept');
+  const tablet = make();
+  await tablet.login(p(mail('kept'), { name: 'Tablet', platform: 'ios' }));
+  await phone.approve((await phone.devices()).find((d) => d.status === 'pending')!, PASS);
+  const laptop = make();
+  await laptop.login(p(mail('kept'), { name: 'Laptop' }));
+  await tablet.reloadMe();
+  await tablet.approve((await tablet.devices()).find((d) => d.status === 'pending')!, PASS);
+  await laptop.reloadMe();
+  await pc.devices();
+  await pc.revoke(phone.identity!.deviceId, PASS, [tablet.identity!.deviceId, laptop.identity!.deviceId]);
+  for (const c of [pc, tablet, laptop]) {
+    const list = await c.devices();
+    for (const d of list) assert.equal(await c.trusts(d.id, list), d.name !== 'Phone', `${c.me!.device.name} and ${d.name}`);
+  }
+  // The first machine of the account can go as well.
+  await laptop.revoke(pc.identity!.deviceId, PASS, [tablet.identity!.deviceId, laptop.identity!.deviceId]);
+  for (const c of [tablet, laptop]) {
+    const list = await c.devices();
+    for (const d of list) assert.equal(await c.trusts(d.id, list), d.status === 'approved', `${c.me!.device.name} and ${d.name}`);
+  }
+});
+
+test('wrong passwords do not push anything out of the history; places are written down, and the devices hear of it', async () => {
+  const s = await start(settings());
+  const at = (extra = {}) => ({ ...p(mail('log')), serverUrl: s.url, ...extra });
+  const owner = make();
+  await owner.register(at());
+  const heard: string[] = [];
+  owner.on('alert', (x) => heard.push(`${x.kind} ${x.place}`));
+  owner.connect();
+  await until(() => owner.link === 'online', 'online');
+  for (let i = 0; i < 101; i++) await fromOutside(`198.51.100.${Math.floor(i / 9)}`).login(at({ password: `guess ${i}` })).catch(() => undefined);
+  const history = await owner.history();
+  assert.ok(history.some((h) => h.kind === 'account.created'));
+  assert.deepEqual(history.filter((h) => h.kind === 'login.failed').map((h) => [h.place, h.count]).slice(-2), [['198.51.100.1 VN', 9], ['198.51.100.0 VN', 9]]);
+  assert.equal(history.filter((h) => h.kind === 'login.refused').length, 1, 'tries after the limit leave a line too');
+  assert.deepEqual(heard, ['login.failed 198.51.100.0 VN', 'login.refused 198.51.100.11 VN']);
+  const door = await owner.allowNewDevice(PASS);
+  assert.ok(door);
+  const guest = fromOutside('203.0.113.77');
+  await guest.login(at({ name: 'New phone', platform: 'ios' }));
+  await until(() => heard.includes('device.requested 203.0.113.77 VN'), 'told about a new device');
+  await s.close();
+});
+
+test('counters outlive a restart', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dataDir = mkdtempSync(join(tmpdir(), 'limits-'));
+  let s = await start(settings({ dataDir }));
+  await make().register({ ...p(mail('count')), serverUrl: s.url });
+  const wrong = () => make().login({ ...p(mail('count'), { password: 'not this one' }), serverUrl: s.url });
+  for (let i = 0; i < 10; i++) await assert.rejects(wrong(), code('bad_credentials'));
+  await s.close();
+  s = await start(settings({ dataDir }));
+  await assert.rejects(wrong(), code('rate_limited'));
+  await s.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('the second step: a new device needs the code too, each code counts once, and a missing code raises the alarm', async () => {
+  const s = await start(settings({ codeWaitMs: 300 }));
+  const at = (extra = {}) => ({ ...p(mail('second')), serverUrl: s.url, ...extra });
+  const owner = make();
+  const { recoveryCodes } = await owner.register(at());
+  const heard: string[] = [];
+  owner.on('alert', (x) => heard.push(x.kind));
+  owner.connect();
+  await until(() => owner.link === 'online', 'online');
+  await assert.rejects(owner.offerSecondStep('a wrong password'), code('bad_credentials'));
+  const { secret, uri } = await owner.offerSecondStep(PASS);
+  assert.match(uri, /^otpauth:\/\/totp\/LRemote%3A.+\?secret=[A-Z2-7]{32}&issuer=LRemote$/);
+  const now = () => stepAt(Date.now());
+  await assert.rejects(owner.turnOnSecondStep('000000'), code('bad_code'));
+  assert.equal((await owner.reloadMe()).secondStep, false, 'nothing changes until a code proves that the app has the secret');
+  const first = now() - 1;
+  assert.equal((await owner.turnOnSecondStep(codeAt(secret, first))).secondStep, true);
+
+  await assert.rejects(make().login(at({ password: 'a wrong password' })), code('bad_credentials'), 'the code is not mentioned before the password is right');
+  await assert.rejects(make().login(at({ name: 'Thief' })), code('code_needed'));
+  await until(() => heard.includes('login.no-code'), 'told that somebody has the password');
+  await assert.rejects(make().login(at({ code: codeAt(secret, first) })), code('bad_code'), 'used already');
+  await assert.rejects(make().login(at({ code: codeAt(secret, first - 5) })), code('bad_code'), 'too old');
+  const good = codeAt(secret, now());
+  const both = await Promise.allSettled([make().login(at({ code: good })), make().login(at({ code: good }))]);
+  assert.equal(both.filter((x) => x.status === 'fulfilled').length, 1, 'two at the same moment: one of them');
+  assert.equal((await make().login(at({ code: recoveryCodes[0] }))).device.status, 'pending');
+  await assert.rejects(make().login(at({ code: recoveryCodes[0] })), code('bad_code'));
+
+  await assert.rejects(owner.changePassword(PASS, 'another long password'), code('code_needed'));
+  await assert.rejects(owner.renewRecoveryCodes(PASS), code('code_needed'));
+  await assert.rejects(owner.turnOffSecondStep(PASS, '123456'), code('bad_code'));
+  assert.equal((await owner.turnOffSecondStep(PASS, codeAt(secret, now() + 1))).secondStep, false);
+  await make().login(at({ name: 'Without a code' }));
+  // Lost the phone with the authenticator: whoever sits at the server resets the password, and the second step goes with it.
+  const again = await owner.offerSecondStep(PASS);
+  await owner.turnOnSecondStep(codeAt(again.secret, now()));
+  await s.resetPassword(mail('second'), 'a password set at the server');
+  await make().login(at({ password: 'a password set at the server', name: 'After the reset' }));
+  await s.close();
+});
+test('codes of the authenticator app follow RFC 6238', () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  for (const [time, want] of [[59, '287082'], [1111111109, '081804'], [1234567890, '005924'], [20000000000, '353130']] as const) assert.equal(codeAt(secret, stepAt(time * 1000)), want);
+});
+
+test('a browser signs in again every day and keeps its approval; apps do not', async () => {
+  const s = await start(settings({ webSignInMs: 1500 }));
+  const at = (extra = {}) => ({ ...p(mail('day')), serverUrl: s.url, ...extra });
+  const [pc, web] = [make('host'), make()];
+  await pc.register(at());
+  await web.login(at({ name: 'Browser', platform: 'web', canHost: false }));
+  await pc.approve((await pc.devices()).find((d) => d.status === 'pending')!, PASS);
+  await web.reloadMe();
+  pc.connect();
+  web.connect();
+  await until(() => pc.link === 'online' && web.link === 'online', 'online');
+  await new Promise((r) => setTimeout(r, 1600));
+  const errors: string[] = [];
+  web.on('message', (m) => m.t === 'error' && errors.push(m.code));
+  web.send({ t: 'session.open', sessionId: randomUUID(), hostId: pc.identity!.deviceId });
+  await until(() => errors.includes('sign_in_again'), 'no new session from an old page');
+  const later = make('ui', web.store);
+  let asked = 0;
+  later.on('signInAgain', () => asked++);
+  await assert.rejects(later.restore(), code('sign_in_again'));
+  assert.equal(asked, 1);
+  assert.equal(later.identity!.email, mail('day'));
+  await assert.rejects(later.signInAgain('a wrong password'), code('bad_credentials'));
+  assert.equal((await later.signInAgain(PASS)).device.status, 'approved');
+  assert.equal((await later.devices()).length, 2);
+  await make('host', pc.store).restore();
+  await s.close();
 });

@@ -12,6 +12,16 @@ export interface DeviceCert {
 }
 
 /** Device id -> public key pinned on this very machine. */
+/** The approved devices that `id` has let in, directly or through others. */
+export function letInBy<T extends DeviceCert & { status: string }>(id: string, all: readonly T[]): T[] {
+  const found = new Set([id]);
+  for (let more = true; more;) {
+    more = false;
+    for (const c of all) if (c.approvedBy && found.has(c.approvedBy) && !found.has(c.id)) more = !!found.add(c.id);
+  }
+  return all.filter((c) => c.id !== id && found.has(c.id) && c.status === 'approved');
+}
+
 export type Anchors = Record<string, string>;
 
 const MAX_DEPTH = 32;
@@ -23,12 +33,16 @@ export async function isTrusted(
   certs: DeviceCert[],
   anchors: Anchors,
   revoked: ReadonlySet<string> = new Set(),
+  /** Only to catch up with older versions: look at the device itself and not at those that approved it. */
+  onlyItself = false,
 ): Promise<boolean> {
   if (revoked.has(targetId)) return false;
   const byId = new Map(certs.map((c) => [c.id, c]));
   let cur = byId.get(targetId);
   const seen = new Set<string>();
   for (let i = 0; cur && i < MAX_DEPTH; i++) {
+    // What a removed device has signed counts for nothing, whenever it signed it.
+    if (!onlyItself && revoked.has(cur.id)) return false;
     if (Object.hasOwn(anchors, cur.id)) return anchors[cur.id] === cur.publicKey;
     if (seen.has(cur.id) || !cur.approvedBy || !cur.approvalSig) return false;
     seen.add(cur.id);

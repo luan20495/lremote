@@ -1,12 +1,62 @@
-import { HttpException, Injectable } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
+import { Db } from './db.js';
 
 export const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 
-/** Fixed-window counters in memory. Enough for one server; move to Redis when running several. */
+/**
+ * Fixed-window counters in memory. Enough for one server; move to Redis when running several. Those that guard passwords
+ * and codes are also written down, so that a restart gives nobody new tries.
+ */
 @Injectable()
 export class RateLimiter {
   private readonly hits = new Map<string, { count: number; reset: number }>();
+  /** One after the other, so that the last count is the one that stays. */
+  private saving: Promise<unknown> = Promise.resolve();
+
+  constructor(@Optional() @Inject(Db) private readonly db: Db | null = null) {}
+
+  /** Takes back what was written down. Call before the first request. */
+  async load(): Promise<void> {
+    if (!this.db) return;
+    await this.db.query('delete from limits where reset < $1', [Date.now()]);
+    for (const r of await this.db.query('select key, count, reset from limits')) this.hits.set(r['key'], { count: r['count'], reset: Number(r['reset']) });
+  }
+
+  /** Like hit(), and remembered across restarts. The names are stored as a hash only. */
+  hitForGood(key: string, max: number, windowMs: number): void {
+    const name = kept(key);
+    try {
+      this.hit(name, max, windowMs);
+    } finally {
+      const h = this.hits.get(name);
+      // Beyond the limit the exact number means nothing.
+      if (h && h.count <= max + 1) this.save('insert into limits(key, count, reset) values ($1,$2,$3) on conflict (key) do update set count = excluded.count, reset = excluded.reset', [name, h.count, h.reset]);
+    }
+  }
+  clearForGood(key: string): void {
+    this.hits.delete(kept(key));
+    this.save('delete from limits where key = $1', [kept(key)]);
+  }
+  private save(sql: string, params: unknown[]): void {
+    if (this.db) this.saving = this.saving.then(() => this.db!.query(sql, params)).catch((e: Error) => console.error('limits:', e.message));
+  }
+  /** Everything is written. */
+  settled(): Promise<unknown> {
+    return this.saving;
+  }
+
+  /** Whether hitForGood() with this limit would refuse now. */
+  has(key: string, max: number): boolean {
+    const h = this.hits.get(kept(key));
+    return !!h && h.reset > Date.now() && h.count > max;
+  }
+
+  /** Counts without a limit; returns how many it has been in this window. */
+  count(key: string, windowMs: number): number {
+    this.hit(key, Infinity, windowMs);
+    return this.hits.get(key)!.count;
+  }
 
   hit(key: string, max: number, windowMs: number): void {
     if (max < 1) throw fail(429, 'rate_limited', 'Thử quá nhiều lần. Đợi vài phút rồi thử lại.');
@@ -20,10 +70,8 @@ export class RateLimiter {
     if (++cur.count > max) throw fail(429, 'rate_limited', 'Thử quá nhiều lần. Đợi vài phút rồi thử lại.');
   }
 
-  clear(key: string): void {
-    this.hits.delete(key);
-  }
 }
+const kept = (key: string) => `kept:${createHash('sha256').update(key).digest('base64url')}`;
 
 /**
  * When strangers on the internet have used up an account's password tries for the day, an approved device can still
