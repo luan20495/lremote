@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, '..');
 export async function launchViewer({ data, env = {}, ...account }) {
   const app = await _electron.launch({
     executablePath: electronPath, env: { ...process.env, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '', ...env },
-    args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'tools/simulator'), '--viewer', `--data=${data}`],
+    args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'tools/simulator'), '--viewer', '--ignore-certificate-errors', `--data=${data}`],
   });
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.nd);

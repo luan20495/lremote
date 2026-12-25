@@ -280,28 +280,16 @@ const details = async () => {
     await sleep(500);
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
-  // Twenty times, and with patience: a slow runner may take longer than usual, but nothing may get lost.
+  // With patience: a slow runner may take longer than usual, but nothing may get lost. Not two at the same moment, as no
+  // hand can turn a wheel: on a fast runner Chromium then loses some, also when this process sends them itself.
   await probe.clear();
   const wheel = async () => (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
-  for (let i = 0; i < 20; i++) {
-    await remote.evaluate(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
-    await sleep(100);
+  for (let i = 0; i < 40; i++) {
+    await remote.evaluate(() => session.wheel(0, 100, true));
+    await sleep(40);
   }
   await until('forty steps', async () => (await wheel()) === -4800, 5000).catch(() => undefined);
   const steps = await wheel();
-  if (process.platform === 'win32' && steps !== -4800) {
-    // Whose fault is it? The same from this process, without LRemote in between.
-    const { default: koffi } = await import('koffi');
-    const send = koffi.load('user32.dll').func('unsigned int __stdcall SendInput(unsigned int n, const void *inputs, int size)');
-    const one = Buffer.alloc(40);
-    one.writeInt32LE(-120, 16);
-    one.writeUInt32LE(0x0800, 20);
-    const events = (await probe.log('wheel')).length;
-    await probe.clear();
-    for (let i = 0; i < 20; i++) { send(1, one, 40); send(1, one, 40); await sleep(100); }
-    await sleep(3000);
-    console.log(`     wheel: ${steps} in ${events} events; straight from this test: ${await wheel()} in ${(await probe.log('wheel')).length} events`);
-  }
   const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
   assert.equal(steps, -4800, 'forty steps of 120');
   // X11 knows only whole steps.
@@ -555,11 +543,12 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     // button instead of the prompt.
     const script = 'C:\\Users\\Public\\lremote-uac.ps1';
     writeFileSync(script, `$host.UI.RawUI.WindowTitle = 'lremote-uac'\nwhoami /groups > ${proof}.before\nStart-Sleep 6\nStart-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > ${proof}'\n`);
-    // It comes back only once the program that asks has ended, which is after the prompt.
-    let said = '';
-    const made = asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; $c = New-Object PSCredential('lremote-test', $s); Start-Process conhost.exe -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'`);
-    made.then((r) => { said = `${r.code} ${r.out}`; }, (e) => { said = e.message; });
-    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { console.log((await asAdministrator('powershell', '-NoProfile', '-Command', 'Get-Process -IncludeUserName | Where-Object UserName -like *lremote-test | Format-Table Id, ProcessName, SessionId, MainWindowTitle | Out-String; Get-WinEvent -LogName Application -MaxEvents 8 | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300')).out.slice(0, 5000)); await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
+    // Started through a program of its own, without the pipes of this one: a console that finds pipes opens no window.
+    const launcher = 'C:\\Users\\Public\\lremote-uac-start.ps1';
+    writeFileSync(launcher, `$ErrorActionPreference = 'Stop'\n$s = ConvertTo-SecureString '${password}' -AsPlainText -Force\nStart-Process conhost.exe -Credential (New-Object PSCredential('lremote-test', $s)) -WorkingDirectory C:\\Users\\Public -ArgumentList 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script}'\n`);
+    const made = await asAdministrator('powershell', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $s = ConvertTo-SecureString '${password}' -AsPlainText -Force; [void](New-LocalUser lremote-test -Password $s); Add-LocalGroupMember Administrators lremote-test; Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${launcher}'`);
+    const said = `${made.code} ${made.out}`;
+    const window = await until('the window that asks', async () => FindWindowW(null, 'lremote-uac'), 60_000).catch(async (e) => { await picture('uac-window'); throw new Error(`${e.message} ${existsSync(`${proof}.before`)} ${said}`); });
     const r = {};
     const RECT = koffi.struct({ left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     user32.func('__stdcall', 'GetWindowRect', 'int', ['intptr', koffi.out(koffi.pointer(RECT))])(window, r);
@@ -574,7 +563,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
     await until('it ran with administrator rights', async () => existsSync(proof) && /S-1-16-12288/.test(readFileSync(proof, 'utf8').replaceAll('\0', '')), 10_000);
     await until('B sees the ordinary desktop', async () => !(await signShown()), 8000);
     await arrives();
-    await made.catch(() => undefined);
+    rmSync(launcher, { force: true });
     await setting('ConsentPromptBehaviorAdmin', 0);
   });
 
