@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-25, desktop version 0.1.18. The packages of 0.1.17 were built from `main` at `262ded0`, those of 0.1.16 at `95aa0c7`. Earlier ones came from `f01dd77` (0.1.13), and from `7b64c59` (0.1.14) and `f159173` (0.1.15) on the branch `fix/relay-delay`, which `main` contains as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.18. The packages of 0.1.18 were built from `main` at `60729ab`, those of 0.1.17 at `262ded0` and of 0.1.16 at `95aa0c7`. Earlier ones came from `f01dd77` (0.1.13), and from `7b64c59` (0.1.14) and `f159173` (0.1.15) on the branch `fix/relay-delay`, which `main` contains as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -30,7 +30,7 @@ As of 2026-12-25, desktop version 0.1.18. The packages of 0.1.17 were built from
 | Web app | Controls a PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) and new interface (0.1.16) have run on an emulated iPhone and iPad only |
 | Several devices controlling one machine (0.1.16) | Nothing yet | Three apps on Linux and on GitHub's Windows Server 2025: typing, dragging, leaving, the sign, administrator windows and unlocking with two devices connected |
 | Files both ways, long clipboard text, full control asked once (0.1.17) | Nothing yet | Two apps on Linux and on GitHub's Windows Server 2025, the web app in Chromium; updating from 0.1.16 with the real installers. Not yet: a Mac, and the Windows prompt itself, which GitHub's machines answer by themselves |
-| Second step, password for account changes, notices, daily web sign-in (0.1.18) | Nothing yet | Apps on Linux, the web app in Chromium; the server alone against floods of sign-ins and silent connections |
+| Second step, password for account changes, notices, daily web sign-in (0.1.18) | Nothing yet | Apps on Linux, the web app in Chromium; the server alone against floods of sign-ins and silent connections; updating from 0.1.17 with the real installers on GitHub's Windows Server 2025; the packaged Mac app starts and signs in on GitHub's Mac (arm64). Not yet: controlling a Mac, and the Windows prompt itself |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
