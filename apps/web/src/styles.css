@@ -137,6 +137,35 @@ dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 .keys [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .keys .row { flex: 1; min-width: 0; display: flex; gap: .375rem; overflow-x: auto; scrollbar-width: none; }
 .touch .bar .icon { flex: 0 0 2.75rem; display: grid; place-items: center; }
+
+/* Our own keyboard. The buttons touch each other, so no tap falls between keys; the visible key is the span inside. */
+.kb { --h: 2.875rem; order: 4; display: flex; flex-direction: column; padding: .1875rem .125rem max(.1875rem, env(safe-area-inset-bottom)); background: #161b19; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.kr { display: flex; height: var(--h); }
+.kb .k { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; padding: .1875rem .125rem; border: 0; border-radius: 0; background: none; font-size: .8125rem; line-height: 1.1; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.kb .k > span { display: grid; place-content: center; justify-items: center; height: 100%; overflow: hidden; border-radius: 7px; background: #29322f; color: #dfe8e4; box-shadow: 0 1px 0 #060807; }
+.kb .k.char > span { background: #46514d; color: #fff; font-size: 1.25rem; }
+.kb .k small { color: #aebbb6; font-size: .625rem; line-height: 1.1; }
+.kb .k.char small { font-size: .75rem; }
+.kb .k.glyph > span { font-size: 1.1875rem; }
+.kb .k[data-down] > span { background: #6d7b76; }
+.kb .k[data-latch] > span { background: var(--accent); color: var(--on-accent); }
+.kb .k[data-latch] small { color: inherit; }
+.kb .k[data-latch=locked] > span { box-shadow: inset 0 -4px 0 var(--on-accent); }
+/* The finger covers the key, so show its character above it, as phone keyboards do. */
+.kb.compact .k.char[data-down][data-cap]::after { content: attr(data-cap); position: absolute; z-index: 3; left: 50%; bottom: calc(100% - .25rem); translate: -50% 0; display: grid; place-items: center; min-width: 3.25rem; height: 3.25rem; border-radius: 10px; background: #6d7b76; color: #fff; font-size: 1.875rem; pointer-events: none; }
+.kb.compact .kr:first-child { height: 2.625rem; }
+.kb.mac .k:not(.char, .glyph) > span { font-size: .75rem; }
+.kb.mac .k > .named { font-size: 1.0625rem; }
+.kb.full { --h: clamp(1.75rem, 6.6vw, 3.5rem); padding-inline: max(.125rem, env(safe-area-inset-left)) max(.125rem, env(safe-area-inset-right)); }
+.kb.full .k > span { border-radius: 5px; }
+.kb.full .k.char > span { font-size: 1rem; }
+.kb.full .kr:first-child { height: calc(var(--h) * .8); }
+.kb.full .two { grid-auto-flow: row; }
+.kb .head { align-items: center; justify-content: space-between; gap: .5rem; padding: .1875rem .25rem; }
+.kb .head button { min-height: 0; height: 100%; }
+.kb .cuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.25rem, 1fr)); gap: .375rem; height: calc(var(--h) * 4); padding: .25rem; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; }
+.kb .cuts button { min-height: 2.75rem; padding: .125rem .25rem; font-size: .8125rem; line-height: 1.2; white-space: normal; touch-action: pan-y; }
+.kb .cuts small { display: block; font-size: .6875rem; }
 /* Full screen: the toolbar overlays the picture when called, so the picture does not jump. */
 .immersive .stage { margin-bottom: env(safe-area-inset-bottom); }
 .immersive .bar { position: absolute; inset: auto 0 0; }
@@ -146,6 +175,11 @@ dialog h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 /* Phone in landscape: height is scarce, so the toolbar moves to the right. */
 @media (orientation: landscape) and (max-height: 500px) {
   .keys button { min-height: 2.25rem; }
+  .kb.full { --h: 1.875rem; }
+  .kb.full .k { padding: .125rem .125rem; font-size: .75rem; }
+  .kb.full .k.char > span { font-size: .9375rem; }
+  /* No room for two lines: the second legend moves beside the first. */
+  .kb.full .k > .two, .kb.full .k > .named { grid-auto-flow: column; gap: .3rem; align-items: center; }
   .touch:not(.typing) { flex-direction: row; }
   .touch:not(.typing) .bar { flex-direction: column; width: 6.25rem; padding-bottom: env(safe-area-inset-bottom); }
   .touch .bar button { flex: 0 1 2.75rem; min-height: 0; width: 100%; }

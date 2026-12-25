@@ -427,7 +427,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
             <button className="link" onClick={() => { setIncoming(null); focus(); }}>Bỏ qua</button>
           </div>
         )}
-        {wide && homeHint && live && picture && panel === null && incoming === null && !toast && (
+        {wide && homeHint && !typing && live && picture && panel === null && incoming === null && !toast && (
           <div className="float low" role="status">{HOME_TEXT}
             <button onClick={() => { setHomeHintSeen(); setHomeHint(false); }}>Đã hiểu</button>
           </div>

@@ -169,6 +169,32 @@ async function touchSteps() {
   const tap = async (...pts) => { await touch('touchStart', pts); await page.waitForTimeout(40); await touch('touchEnd', []); };
   const center = () => page.locator('.stage').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
   const sim = sims.main;
+  /** Finds keys by what a screen reader says; the middle of each. */
+  const keysOf = async (kb) => {
+    const all = await kb.evaluate((el) => Object.fromEntries([...el.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return [b.getAttribute('aria-label'), [r.x + r.width / 2, r.y + r.height / 2]]; })));
+    return (name) => all[name] ?? assert.fail(`no key ${name}`);
+  };
+  /** Key events as they reach the host. */
+  const inputLog = () => {
+    const list = [];
+    const on = (m) => { if (!m.text().startsWith('SIM input')) return; const e = JSON.parse(m.text().slice(10)); if (e.t === 'k') list.push(`${e.d ? '+' : '-'}${e.c}`); };
+    sims.now.page.on('console', on);
+    return { list, expect: async (what) => { const n = what.split(' ').length; await until(what, () => list.length >= n); assert.equal(list.splice(0).join(' '), what); }, take: () => list.splice(0).join(' '), has: (c) => list.includes(`+${c}`), stop: () => sims.now.page.off('console', on) };
+  };
+  const noField = () => page.evaluate(() => !document.activeElement.matches('input, textarea, select, [contenteditable]'));
+  /** The whole keyboard is on screen and no legend is cut off. */
+  const inside = async (kb) => {
+    const r = await kb.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const keys = [...el.querySelectorAll('[data-k]')];
+      return { height: Math.round(b.height), out: b.left < 0 || b.right > innerWidth + 0.5 || b.bottom > innerHeight + 0.5, narrow: Math.round(Math.min(...keys.map((k) => k.offsetWidth))),
+        cut: keys.filter((k) => { const s = k.firstElementChild; return s.scrollWidth > s.clientWidth || s.scrollHeight > s.clientHeight; }).map((k) => k.getAttribute('aria-label')) };
+    });
+    assert.ok(!r.out, 'the keyboard leaves the screen');
+    assert.deepEqual(r.cut, [], 'legends cut off');
+    return r;
+  };
+  sims.now = sim;
   const settle = () => page.waitForTimeout(700); // Lets the double-tap window expire between steps.
 
   await step('touch: device name, show password, accented password warning', async () => {
@@ -287,10 +313,153 @@ async function touchSteps() {
     return seen.join('; ');
   });
 
-  await step('touch: on-screen keyboard types Vietnamese, deletes, one-shot Ctrl', async () => {
+  await step('own keyboard, upright iPhone, Windows: no text field, every fast tap arrives, shortcuts, repeat', async () => {
+    const before = (await sim.state()).text;
+    const w0 = (await box()).w;
+    await button('Bàn phím').tap();
+    const kb = page.getByRole('group', { name: 'Bàn phím Windows' });
+    await kb.waitFor();
+    assert.ok(await noField(), 'a focused text field would open the phone keyboard and its strip');
+    await page.waitForTimeout(200);
+    assert.ok(Math.abs((await box()).w - w0) < 1, 'the picture keeps its size');
+    const h = await kb.evaluate((el) => el.offsetHeight);
+    await shot('40-iphone-windows');
+    const key = await keysOf(kb);
+    const log = inputLog();
+    // 60 taps, two thumbs overlapping: each key goes down before the previous one is up.
+    const words = 'thequickbrownfoxjumpsoverthelazydogpackmyboxwithfivedozenjugs';
+    const t0 = Date.now();
+    for (let i = 0; i < words.length; i += 2) {
+      const [a, b] = [key(words[i]), words[i + 1] && key(words[i + 1])];
+      await touch('touchStart', [a]);
+      if (b) await touch('touchStart', [a, b]);
+      await touch('touchEnd', []);
+    }
+    const per = (Date.now() - t0) / words.length;
+    await until('all letters', async () => (await sim.state()).text === before + words);
+    assert.deepEqual((await sim.state()).keys, []);
+    log.take();
+    // Between keys and beside a short row still counts for the nearest key.
+    const a = key('a');
+    await tap([3, a[1]]);
+    await log.expect('+KeyA -KeyA');
+    await tap(key('Ctrl'));
+    assert.equal(await kb.getByRole('button', { name: 'Ctrl' }).getAttribute('aria-pressed'), 'true');
+    await tap(key('c'));
+    await log.expect('+ControlLeft +KeyC -KeyC -ControlLeft');
+    // Win held with one thumb while the other presses D.
+    await touch('touchStart', [key('Win')]);
+    await touch('touchStart', [key('Win'), key('d')]);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ x: key('d')[0], y: key('d')[1], id: 1 }] });
+    await touch('touchEnd', []);
+    await log.expect('+MetaLeft +KeyD -KeyD -MetaLeft');
+    const long = (await sim.state()).text.length;
+    await touch('touchStart', [key('Xoá lùi')]);
+    await page.waitForTimeout(900);
+    await touch('touchEnd', []);
+    const gone = long - (await sim.state()).text.length;
+    assert.ok(gone >= 5 && gone <= 14, `held delete took ${gone}`);
+    log.take();
+    await tap(key('Số và ký hiệu'));
+    await shot('41-iphone-windows-symbols');
+    await tap((await keysOf(kb))('@'));
+    await log.expect('+ShiftLeft +Digit2 -Digit2 -ShiftLeft');
+    await tap((await keysOf(kb))('Phím chức năng và di chuyển'));
+    await shot('42-iphone-windows-more');
+    assert.equal(await kb.evaluate((el) => el.offsetHeight), h, 'pages of one height');
+    const more = await keysOf(kb);
+    for (const [name, code] of [['F5', 'F5'], ['Print Screen', 'PrintScreen'], ['Delete', 'Delete'], ['Home', 'Home'], ['Mũi tên lên', 'ArrowUp']]) {
+      await tap(more(name));
+      await log.expect(`+${code} -${code}`);
+    }
+    await tap(more('Chữ cái'));
+    await tap((await keysOf(kb))('Phím tắt'));
+    await shot('43-iphone-windows-shortcuts');
+    await page.waitForTimeout(400);
+    assert.equal(log.take(), '', 'changing the page must not press what appears under the finger');
+    await page.getByRole('button', { name: /^Đổi cửa sổ/ }).tap();
+    await log.expect('+AltLeft +Tab -Tab -AltLeft');
+    await button('ABC').tap();
+    assert.ok(await noField());
+    assert.deepEqual(await page.evaluate(() => [visualViewport.scale, scrollX, scrollY, String(getSelection())]), [1, 0, 0, '']);
+    log.stop();
+    return `${h} px tall, ${per.toFixed(0)} ms per tap`;
+  });
+
+  await step('own keyboard: nothing stays held after hiding it, leaving the page or turning the phone', async () => {
+    const kb = page.locator('.kb');
+    const held = async () => (await sim.state()).keys;
+    const lockAlt = async () => {
+      await settle();
+      await tap((await keysOf(kb))('Alt'));
+      await tap((await keysOf(kb))('Alt'));
+      await until('Alt held', async () => (await held()).includes('AltLeft'));
+    };
+    const free = (what) => until(what, async () => (await held()).length === 0);
+    await lockAlt();
+    await tap((await keysOf(kb))('Alt'));
+    await free('third tap');
+    await lockAlt();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await free('page left');
+    assert.equal(await kb.locator('[data-latch]').count(), 0);
+    await lockAlt();
+    await touch('touchStart', [(await keysOf(kb))('e')]);
+    await until('E held', async () => (await held()).includes('KeyE'));
+    await page.setViewportSize({ width: 874, height: 340 });
+    await free('phone turned');
+    await touch('touchEnd', []);
+    await page.setViewportSize({ width: 402, height: 760 });
+    await page.waitForTimeout(300);
+    await lockAlt();
+    await button('Cất bàn phím').tap();
+    await free('hidden');
+    await button('Bàn phím').waitFor();
+  });
+
+  await step('own keyboard, a modifier also applies to a tap on the picture; screen readers can press keys', async () => {
+    await button('Bàn phím').tap();
+    const kb = page.locator('.kb');
+    const log = inputLog();
+    await tap((await keysOf(kb))('Ctrl'));
+    await settle();
+    await tap(await center());
+    await log.expect('+ControlLeft -ControlLeft');
+    await page.waitForTimeout(800);
+    await kb.getByRole('button', { name: 'g', exact: true }).evaluate((el) => el.click());
+    await log.expect('+KeyG -KeyG');
+    log.stop();
+    await button('Cất bàn phím').tap();
+  });
+
+  await step('own keyboard on its side: the full Windows keyboard, all of it on screen', async () => {
+    await page.setViewportSize({ width: 874, height: 340 });
+    await button('Mở bàn phím').tap();
+    const kb = page.getByRole('group', { name: 'Bàn phím Windows' });
+    await kb.waitFor();
+    await page.waitForTimeout(200);
+    await shot('44-iphone-landscape-windows');
+    const r = await inside(kb);
+    const picture = await page.locator('.stage').evaluate((el) => el.offsetHeight);
+    const log = inputLog();
+    for (const [name, code] of [['F12', 'F12'], ['Page Down', 'PageDown'], ['Delete', 'Delete'], ['Mũi tên trái', 'ArrowLeft'], ['Q', 'KeyQ']]) {
+      await tap((await keysOf(kb))(name));
+      await log.expect(`+${code} -${code}`);
+    }
+    log.stop();
+    await button('Cất bàn phím').tap();
+    await button('Mở bàn phím').waitFor();
+    await page.setViewportSize({ width: 402, height: 760 });
+    await button('Bàn phím').waitFor();
+    return `keyboard ${r.height} px, picture ${picture} px, narrowest key ${r.narrow} px`;
+  });
+
+  await step('touch: phone keyboard types Vietnamese, deletes, one-shot Ctrl', async () => {
     const before = (await sim.state()).text;
     await button('Bàn phím').tap();
+    await button('Dùng bàn phím của điện thoại').tap();
     await button('Cất').waitFor();
+    assert.equal(await page.locator('.kb').count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost');
     // A Telex input method rewrites what was typed: "tie" -> "tiê" -> "tiế".
     await cdp.send('Input.insertText', { text: 'tie' });
@@ -321,8 +490,8 @@ async function touchSteps() {
     assert.ok(row.height <= 60 && row.bottom === 386 && row.scrolls && row.fits, JSON.stringify(row));
     await shot('25-iphone-typing');
     const k = await page.locator('.keys .row').boundingBox();
-    await swipe([[k.x + 280, k.y + 20]], [[k.x + 20, k.y + 20]]);
-    await until('the key row scrolls under a finger', () => page.locator('.keys .row').evaluate((el) => el.scrollLeft > 100));
+    await swipe([[k.x + k.width - 20, k.y + 20]], [[k.x + 20, k.y + 20]]);
+    await until('the key row scrolls under a finger', () => page.locator('.keys .row').evaluate((el) => el.scrollLeft > 80));
     assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost', 'scrolling the row must not close the keyboard');
     await shot('25-iphone-typing-scrolled');
     await page.locator('.keys .row').evaluate((el) => (el.scrollLeft = 0));
@@ -338,6 +507,11 @@ async function touchSteps() {
     assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost', 'the keyboard must stay open');
     sim.page.off('console', onLog);
     await cover(0);
+    // Back to our own keyboard without closing the picture's layout.
+    await button('Dùng bàn phím máy tính').tap();
+    await page.locator('.kb').waitFor();
+    assert.ok(await noField());
+    await button('Dùng bàn phím của điện thoại').tap();
     await button('Cất').tap();
     await button('Bàn phím').waitFor();
     return `key row ${row.height} px tall`;
@@ -373,6 +547,7 @@ async function touchSteps() {
     // The keyboard opens from the floating button, types straight into the host, and the cursor stays visible above it.
     await swipe([[150, 175]], [[150, 235]]);
     await button('Mở bàn phím').tap();
+    await button('Dùng bàn phím của điện thoại').tap();
     assert.equal(await page.evaluate(() => document.activeElement.className), 'ghost');
     await page.setViewportSize({ width: 800, height: 170 });
     await page.waitForTimeout(200);
@@ -412,10 +587,64 @@ async function touchSteps() {
     await button('Điều khiển Host A').tap();
     await until('picture', async () => (await page.locator('.cover').count()) === 0 && (await pixel()));
     await shot('28-ipad');
+    await button('Bàn phím').tap();
+    await inside(page.locator('.kb'));
+    await shot('45-ipad-windows');
+    await button('Cất bàn phím').tap();
     await page.mouse.click(...(await at(0.25, 0.25)));
     await until('attached mouse', async () => { const { cursor } = await sim.state(); return Math.abs(cursor.x - 0.25) < 0.01 && Math.abs(cursor.y - 0.25) < 0.01; });
     await button('Ngắt').tap();
     await until('host is free', async () => !(await sim.state()).controlled);
+  });
+
+  await step('own keyboard for a Mac: its own keys in its own order, fn, Command Q, Spotlight', async () => {
+    const mac = (sims.now = await launchSim('Host Mac', ['--approve=off', '--platform=mac']));
+    await sim.page.evaluate(async () => sim.client.approve((await sim.client.devices()).find((x) => x.status === 'pending')));
+    await page.setViewportSize({ width: 402, height: 760 });
+    await page.reload();
+    await button('Điều khiển Host Mac').tap();
+    await until('picture', async () => (await page.locator('.cover').count()) === 0 && (await pixel()));
+    await button('Bàn phím').tap();
+    const kb = page.getByRole('group', { name: 'Bàn phím Mac' });
+    await kb.waitFor();
+    await inside(kb);
+    await shot('50-iphone-mac');
+    const log = inputLog();
+    let key = await keysOf(kb);
+    assert.ok(key('control')[0] < key('option')[0] && key('option')[0] < key('command')[0]);
+    await tap(key('command'));
+    await tap(key('q'));
+    await log.expect('+MetaLeft +KeyQ -KeyQ -MetaLeft');
+    await tap(key('Phím chức năng và di chuyển'));
+    await inside(kb);
+    await shot('51-iphone-mac-more');
+    await tap((await keysOf(kb))('Chữ cái'));
+    await tap((await keysOf(kb))('Phím tắt'));
+    await shot('52-iphone-mac-shortcuts');
+    await page.getByRole('button', { name: /^Spotlight/ }).tap();
+    await log.expect('+MetaLeft +Space -Space -MetaLeft');
+    await button('ABC').tap();
+    await page.setViewportSize({ width: 874, height: 340 });
+    await page.waitForTimeout(300);
+    await inside(kb);
+    await shot('53-iphone-landscape-mac');
+    key = await keysOf(kb);
+    await tap(key('caps lock'));
+    await tap(key('A'));
+    await log.expect('+ShiftLeft +KeyA -KeyA -ShiftLeft');
+    await tap(await kb.getByRole('button', { name: /^fn/ }).boundingBox().then((b) => [b.x + b.width / 2, b.y + b.height / 2]));
+    await tap((await keysOf(kb))('Home'));
+    await log.expect('+Home -Home');
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.waitForTimeout(300);
+    await inside(kb);
+    await shot('54-ipad-mac');
+    log.stop();
+    await button('Cất bàn phím').tap();
+    await button('Ngắt').tap();
+    await until('host is free', async () => !(await mac.state()).controlled);
+    await sim.page.evaluate(async () => sim.client.revoke((await sim.client.devices()).find((x) => x.name === 'Host Mac').id));
+    await mac.app.close();
   });
   await ctx.close();
   page = web;

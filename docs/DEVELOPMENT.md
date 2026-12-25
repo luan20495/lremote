@@ -27,6 +27,7 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 |---|---|---|
 | `npm test` | Protocol, core, desktop input and server | Nothing. `TEST_DATABASE_URL` runs the server tests on a real PostgreSQL |
 | `npm test -w @lremote/desktop` | Input conversion for Mac and Windows | Nothing |
+| `npm test -w @lremote/web` | What fingers on the on-screen keyboard send | Nothing |
 | `npm run e2e:sim` | A full session against the simulator | A display, or Xvfb on Linux |
 | `E2E_NO_WS=1 npm run e2e:sim` | The same with WebSocket blocked | Same |
 | `npm run e2e:desktop` | Two real desktop apps controlling each other | Linux with Xvfb, openbox and xterm |
