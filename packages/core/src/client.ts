@@ -1,6 +1,6 @@
 import {
   APP_NAME, approvalMessage, findRoot, generateDeviceKey, isTrusted, loginMessage, PROTOCOL_VERSION, sign, tokenMessage,
-  type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type ServerMessage,
+  type Alert, type AuthResult, type ClientMessage, type DeviceView, type HistoryItem, type IceAnswer, type Me, type RelayUsage, type Platform, type ServerMessage,
 } from '@lremote/protocol';
 import { Emitter } from './emitter.js';
 import { HttpChannel } from './http-channel.js';
@@ -21,6 +21,10 @@ interface Events {
   message: ServerMessage;
   /** This device was revoked; its key has been erased from this machine. */
   signedOut: void;
+  /** The sign-in ran out, see signInAgain(). A running session goes on. */
+  signInAgain: void;
+  /** Something the owner should hear about at once; see alertText(). */
+  alert: Alert;
   /** The machine just changed networks or came back online. */
   network: void;
 }
@@ -84,6 +88,17 @@ export class LRemoteClient extends Emitter<Events> {
 
   // --- Account ---
 
+  /**
+   * After an ApiError 'sign_in_again': the server wants the password once more, and the code where the second step is on.
+   * The key and the approval of this device stay as they are.
+   */
+  async signInAgain(password: string, code?: string): Promise<Me> {
+    await this.refreshing?.catch(() => undefined);
+    await this.refresh({ password, ...(code ? { code } : {}) });
+    this.probe();
+    return this.me!;
+  }
+
   /** Restores the saved sign-in. Returns null if this machine is not signed in. */
   async restore(): Promise<Me | null> {
     this.identity = await this.opts.store.load();
@@ -97,12 +112,15 @@ export class LRemoteClient extends Emitter<Events> {
     return { me: r.me, recoveryCodes: r.recoveryCodes ?? [] };
   }
 
-  /** A new device stays 'pending' until it is approved. */
-  async login(p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean }): Promise<Me> {
+  /**
+   * A new device stays 'pending' until it is approved. An ApiError 'code_needed' means that the password was right and the
+   * account has a second step: call again with the code of the authenticator app, or with a recovery code.
+   */
+  async login(p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; code?: string }): Promise<Me> {
     return (await this.enroll('login', p)).me;
   }
 
-  private async enroll(kind: 'register' | 'login', p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; signupCode?: string }): Promise<AuthResult> {
+  private async enroll(kind: 'register' | 'login', p: { serverUrl: string; email: string; password: string; name: string; platform: Platform; canHost: boolean; signupCode?: string; code?: string }): Promise<AuthResult> {
     const serverUrl = LRemoteClient.normalizeUrl(p.serverUrl);
     const email = p.email.trim().toLowerCase();
     const key = await generateDeviceKey();
@@ -110,7 +128,7 @@ export class LRemoteClient extends Emitter<Events> {
     const r = await this.raw<AuthResult>(serverUrl, 'POST', `/auth/${kind}`, {
       email, password: p.password, nonce, signature: await sign(key.privateKey, loginMessage(nonce, email)),
       device: { name: p.name, platform: p.platform, canHost: p.canHost, publicKey: key.publicKey },
-      ...(p.signupCode ? { signupCode: p.signupCode } : {}),
+      ...(p.signupCode ? { signupCode: p.signupCode } : {}), ...(p.code ? { code: p.code } : {}),
     });
     this.identity = {
       serverUrl, accountId: r.me.accountId, email: r.me.email, deviceId: r.me.device.id,
@@ -128,15 +146,16 @@ export class LRemoteClient extends Emitter<Events> {
   }
 
   /** Gets a new token by signing with the device key; no password or refresh token is ever stored. */
-  private refresh(): Promise<void> {
+  private refresh(again?: { password: string; code?: string }): Promise<void> {
     return (this.refreshing ??= (async () => {
       const id = this.need();
       try {
         const { nonce } = await this.raw<{ nonce: string }>(id.serverUrl, 'POST', '/auth/nonce', {});
         this.accept(await this.raw<AuthResult>(id.serverUrl, 'POST', '/auth/token', {
-          deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)),
+          deviceId: id.deviceId, nonce, signature: await sign(id.privateKey, tokenMessage(nonce, id.deviceId)), ...again,
         }));
       } catch (e) {
+        if (e instanceof ApiError && e.code === 'sign_in_again') this.emit('signInAgain', undefined);
         if (e instanceof ApiError && e.code === 'revoked') await this.forget();
         // This address is unreachable: use the other one on the next try.
         else if (e instanceof ApiError && e.code === 'network' && id.altServerUrl) {
@@ -191,12 +210,24 @@ export class LRemoteClient extends Emitter<Events> {
     }
     await this.opts.store.save(id);
   }
-  /** Cancels all old recovery codes and creates 8 new ones. */
   /** Lets one new device sign in from the internet within ten minutes, after too many wrong passwords from there have closed that way. */
-  allowNewDevice = async () => new Date((await this.call<{ until: string }>('POST', '/pairing', {})).until);
+  allowNewDevice = async (password: string) => new Date((await this.call<{ until: string }>('POST', '/pairing', { password })).until);
 
-  renewRecoveryCodes = async (password: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password })).recoveryCodes;
-  changePassword = (current: string, next: string) => this.call('POST', '/auth/password', { current, next });
+  // `code`: from the authenticator app, needed only where the second step is on (`me.secondStep`).
+  /** Cancels all old recovery codes and creates 8 new ones. */
+  renewRecoveryCodes = async (password: string, code?: string) => (await this.call<{ recoveryCodes: string[] }>('POST', '/auth/recovery-codes', { password, code })).recoveryCodes;
+  changePassword = (current: string, next: string, code?: string) => this.call('POST', '/auth/password', { current, next, code });
+
+  /** The second step for new devices: first the secret for an authenticator app, then a code that proves the app has it. */
+  offerSecondStep = (password: string) => this.call<{ secret: string; uri: string }>('POST', '/auth/second', { password });
+  turnOnSecondStep = async (code: string): Promise<Me> => {
+    await this.call('POST', '/auth/second/on', { code });
+    return this.reloadMe();
+  };
+  turnOffSecondStep = async (password: string, code: string): Promise<Me> => {
+    await this.call('POST', '/auth/second/off', { password, code });
+    return this.reloadMe();
+  };
 
   // --- Devices ---
 
@@ -213,14 +244,47 @@ export class LRemoteClient extends Emitter<Events> {
     const id = await this.sync();
     const mine = list.find((d) => d.id === id.deviceId);
     if (mine && this.me) this.me = { ...this.me, device: mine };
-    // Remember revocations locally, so the server cannot silently bring a removed device back.
-    const gone = list.filter((d) => d.status === 'revoked' && !id.revoked.includes(d.id)).map((d) => d.id);
-    if (gone.length) {
-      id.revoked.push(...gone);
-      await this.opts.store.save(id);
-    }
     if (mine?.status === 'approved' && !Object.keys(id.anchors).length) await this.pinRoot(list);
+    await this.learn(list);
     return list;
+  }
+
+  /**
+   * Remembers revocations on this machine, so the server cannot silently bring a removed device back. From then on an
+   * approval by a removed device counts for nothing. The devices it had let in before, and that the owner keeps, are pinned here
+   * at that moment, or taking out an old machine would take out everything that was added with it. Only what an earlier list had
+   * already shown: the list comes from the server, and a stolen key could sign something new in the same moment.
+   */
+  private async learn(list: DeviceView[]): Promise<void> {
+    const id = await this.sync();
+    const gone = list.filter((d) => d.status === 'revoked' && !id.revoked.includes(d.id)).map((d) => d.id);
+    const approved = list.filter((d) => d.status === 'approved').map((d) => d.id).sort();
+    const news = approved.join() !== id.seen?.join();
+    if (!Object.keys(id.anchors).length || (!gone.length && id.strict && !news)) return;
+    const [before, after] = [new Set(id.revoked), new Set([...id.revoked, ...gone])];
+    for (const d of list) {
+      if (d.status !== 'approved' || Object.hasOwn(id.anchors, d.id) || (id.seen && !id.seen.includes(d.id))) continue;
+      // Machines from before 0.1.18 did not look at who had been removed along the way; this is where they catch up.
+      const known = await isTrusted(id.accountId, d.id, list, id.anchors, before, !id.strict);
+      if (known && !(await isTrusted(id.accountId, d.id, list, id.anchors, after))) {
+        id.anchors[d.id] = d.publicKey;
+        if (!id.strict) id.review = [...(id.review ?? []), d.id];
+      }
+    }
+    id.seen = approved;
+    id.revoked = [...after];
+    id.strict = true;
+    await this.opts.store.save(id);
+  }
+
+  /** Devices that a removed one had let in before 0.1.18 and that stayed: ask the owner once whether they are theirs. */
+  toReview(list: DeviceView[]): DeviceView[] {
+    return list.filter((d) => d.status === 'approved' && this.identity?.review?.includes(d.id));
+  }
+  async reviewed(): Promise<void> {
+    const id = await this.sync();
+    delete id.review;
+    await this.opts.store.save(id);
   }
 
   async reloadMe(): Promise<Me> {
@@ -253,13 +317,19 @@ export class LRemoteClient extends Emitter<Events> {
     await this.opts.store.save(id);
   }
 
-  /** Signs the approval. Call after the person has compared the code of `d` on both screens. */
-  async approve(d: DeviceView): Promise<void> {
+  /** Signs the approval. Call after the person has compared the code of `d` on both screens. The server wants the account's password with it. */
+  async approve(d: DeviceView, password: string): Promise<void> {
     const id = this.need();
     const signature = await sign(id.privateKey, approvalMessage(id.accountId, d.id, d.publicKey));
-    await this.call('POST', `/devices/${d.id}/approve`, { signature });
+    await this.call('POST', `/devices/${d.id}/approve`, { signature, password });
   }
-  revoke = (deviceId: string, cascade = false) => this.call('DELETE', `/devices/${deviceId}${cascade ? '?cascade=1' : ''}`);
+  /**
+   * Takes an approved device out of the account. `others`: what becomes of the devices that it has let in, directly or
+   * through others. 'too': they go as well. A list: exactly these stay; if there are more by now, the server refuses.
+   */
+  revoke = (deviceId: string, password: string, others: 'too' | readonly string[] = 'too') => this.call('POST', `/devices/${deviceId}/revoke`, { password, ...(others === 'too' ? { cascade: true } : { keep: others }) });
+  /** Turns away a device that waits for approval. */
+  reject = (deviceId: string) => this.call('DELETE', `/devices/${deviceId}`);
   rename = (deviceId: string, name: string) => this.call('PATCH', `/devices/${deviceId}`, { name });
   history = () => this.call<HistoryItem[]>('GET', '/history');
   ice = () => this.call<IceAnswer>('GET', '/ice');
@@ -377,6 +447,7 @@ export class LRemoteClient extends Emitter<Events> {
         for (const q of this.queue.splice(0)) ws.send(JSON.stringify(q));
         this.emit('devices', undefined);
       } else if (m.t === 'devices') this.emit('devices', undefined);
+      else if (m.t === 'alert') this.emit('alert', { kind: String(m.kind), detail: m.detail ?? null, place: m.place ?? null });
       else if (m.t === 'session.back') {
         if (this.live.has(m.sessionId)) ws.send(JSON.stringify({ t: 'session.resume', sessionId: m.sessionId } satisfies ClientMessage));
       }

@@ -24,7 +24,8 @@ export async function launchViewer({ data, env = {}, ...account }) {
     key: () => page.evaluate(() => c.identity.publicKey),
     /** Starts to control the first machine that takes it. `rtc`: for the RTCPeerConnection. */
     async open(rtc = {}) {
-      await page.waitForFunction(async () => (await c.reloadMe()).device.status === 'approved');
+      // waitForFunction would take the promise itself for a yes.
+      while (await page.evaluate(async () => (await c.reloadMe()).device.status !== 'approved')) await new Promise((r) => setTimeout(r, 100));
       await page.evaluate(async (rtc) => {
         window.ended = null;
         const s = (window.session = new nd.ViewerSession(c, (await c.devices()).find((d) => d.hosting), { viewerIsMac: false, rtc }));
@@ -43,4 +44,23 @@ export async function launchViewer({ data, env = {}, ...account }) {
     pixel: (x, y) => page.evaluate(([x, y]) => { const v = document.getElementById('video'); const g = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'); g.drawImage(v, 0, 0); return [...g.getImageData(Math.floor(x * (v.videoWidth - 1)), Math.floor(y * (v.videoHeight - 1)), 1, 1).data].slice(0, 3); }, [x, y]),
     end: () => page.evaluate(() => session.end()),
   };
+}
+
+/** Versions before 0.1.18 do not ask for the password. */
+async function confirm(ui, password, label, done) {
+  const box = ui.getByRole('dialog').getByLabel('Mật khẩu của tài khoản');
+  await box.or(done).first().waitFor();
+  if (!(await box.count())) return;
+  await box.fill(password);
+  await ui.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
+}
+/** Approves the device that waits in the main window: compare, then the account's password. */
+export async function approveIn(ui, password, button = 'Mã giống hệt, duyệt') {
+  await ui.getByRole('button', { name: button }).click();
+  await confirm(ui, password, 'Duyệt', ui.locator('body:not(:has(.card.warn b.code))'));
+}
+/** Lets a new device sign in from the internet after strangers have used up the tries. */
+export async function openDoorIn(ui, password) {
+  await ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' }).click();
+  await confirm(ui, password, 'Mở 10 phút', ui.getByText('Một thiết bị mới đăng nhập được tới'));
 }

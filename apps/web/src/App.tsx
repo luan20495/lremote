@@ -1,6 +1,6 @@
 import { APP_NAME, ApiError, IndexedDbStore, LRemoteClient, type DeviceView, type LinkState, type Me } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PendingScreen, RecoveryCodes, SignIn } from './auth.js';
+import { PendingScreen, RecoveryCodes, SignIn, SignInAgain } from './auth.js';
 import { Home } from './home.js';
 import { errorText, unsupported } from './env.js';
 import { SessionScreen } from './session.js';
@@ -8,7 +8,7 @@ import { Spinner } from './ui.js';
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-web', 'noidesk-web') });
 
-type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'in';
+type Phase = 'loading' | 'failed' | 'out' | 'codes' | 'again' | 'in';
 
 export function App() {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -35,6 +35,7 @@ export function App() {
     } catch (e) {
       // If revoked, the signedOut event has already led to the sign-in screen. On a network error, keep the key and offer a retry.
       if (e instanceof ApiError && e.code === 'revoked') return;
+      if (e instanceof ApiError && e.code === 'sign_in_again') return setPhase('again');
       setNotice(errorText(e));
       setPhase('failed');
     }
@@ -43,6 +44,8 @@ export function App() {
   useEffect(() => {
     const off = [
       client.on('link', setLink),
+      // A running session has its own connection and goes on; the question waits until it is over.
+      client.on('signInAgain', () => setPhase('again')),
       client.on('signedOut', () => {
         setTarget(null);
         setMe(null);
@@ -67,6 +70,11 @@ export function App() {
     );
   }
   if (phase === 'codes') return <RecoveryCodes codes={codes} onDone={() => { setCodes([]); enter(client.me!); }} />;
+  const signOut = () => {
+    leaving.current = true;
+    return client.signOut();
+  };
+  if (phase === 'again' && !target) return <SignInAgain client={client} onDone={enter} onSignOut={signOut} />;
   if (phase === 'out' || !me) {
     return <SignIn client={client} notice={notice} onDone={(m, recovery) => {
       if (recovery.length) {
@@ -76,13 +84,9 @@ export function App() {
     }} />;
   }
 
-  const signOut = () => {
-    leaving.current = true;
-    return client.signOut();
-  };
   if (me.device.status !== 'approved') return <PendingScreen client={client} me={me} link={link} onApproved={setMe} onSignOut={signOut} />;
   if (target) return <SessionScreen client={client} host={target} onClose={() => setTarget(null)} />;
-  return <Home client={client} me={me} link={link} onConnect={setTarget} onSignOut={signOut} />;
+  return <Home client={client} me={me} link={link} onMe={setMe} onConnect={setTarget} onSignOut={signOut} />;
 }
 
 export const Brand = () => <p className="brand"><img src="/icon.svg" alt={APP_NAME} width="64" height="64" /></p>;

@@ -9,7 +9,7 @@ import { AccessNotice, AddDevice, DeviceRow, History, PendingCard } from './ui/d
 import { AskForRights } from './ui/rights.js';
 import { Permissions, SettingsPage } from './ui/settings.js';
 
-function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }) {
+function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) => void; onSignOut: () => void }) {
   const [tab, setTab] = useState<'devices' | 'history' | 'settings'>('devices');
   const [list, setList] = useState<DeviceView[] | null>(null);
   const [trust, setTrust] = useState<Record<string, boolean>>({});
@@ -34,8 +34,9 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
   }, [refresh]);
   const act = (p: Promise<unknown>) => void p.then(refresh, (e) => setError(errorText(e)));
   const live = list?.filter((d) => d.status === 'approved') ?? [];
-  const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
+  const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} all={live} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
   const others = live.filter((d) => !d.canHost);
+  const review = client.toReview(live);
   return (
     <div className="app">
       <header><img className="logo" src="logo.svg" alt={APP_NAME} /><span className={`dot ${link === 'online' ? 'on' : ''}`} /><span className="muted small">{link === 'online' ? 'Đã nối máy chủ' : 'Đang nối lại máy chủ…'}</span>
@@ -45,6 +46,9 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
       {s.settings.hosting && !s.settings.access && <AccessNotice />}
       {s.admin.supported && <AskForRights s={s} me={me} />}
       {tab === 'devices' && <>
+        {review.length > 0 && <div className="card warn"><h2>Những thiết bị này có phải của bạn không?</h2>
+          <p><b>{review.map((d) => d.name).join(', ')}</b> do một thiết bị đã bị thu hồi duyệt vào từ trước. Không nhận ra máy nào thì bấm nút ⋯ cạnh máy đó rồi thu hồi.</p>
+          <div className="row"><button onClick={() => act(client.reviewed())}>Đều là của tôi</button></div></div>}
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} windowsAsks={s.admin.supported && s.settings.hosting && (s.admin.on || localStorage.getItem('lremote-rights-later') !== 'new')} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
         <RelayWarning />
@@ -55,7 +59,7 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
         <AddDevice waiting={list?.filter((d) => d.status === 'pending').length ?? 0} />
       </>}
       {tab === 'history' && <History />}
-      {tab === 'settings' && <SettingsPage s={s} me={me} onSignOut={onSignOut} />}
+      {tab === 'settings' && <SettingsPage s={s} me={me} onMe={onMe} onSignOut={onSignOut} />}
     </div>
   );
 }
@@ -84,7 +88,7 @@ function App() {
   if (!me) return <SignIn onDone={(m, c) => { if (c) setCodes(c); setMe(m); void desktop.identityChanged(); }} />;
   if (me.device.status !== 'approved') return <Pending me={me} onApproved={approved} onSignOut={signOut} />;
   if (!s.settings.onboarded) return <Onboarding s={s} />;
-  return <Main me={me} s={s} onSignOut={signOut} />;
+  return <Main me={me} s={s} onMe={setMe} onSignOut={signOut} />;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

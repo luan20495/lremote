@@ -323,7 +323,7 @@ try {
     await until('connected', () => viewer.evaluate(() => s.state === 'connected'));
     await sim.evaluate(async () => {
       const d = (await sim.client.devices()).find((x) => x.platform === 'web' && x.status === 'approved');
-      await sim.client.revoke(d.id);
+      await sim.client.revoke(d.id, sim.password);
     });
     await until('simulator ended', async () => (await simState()).controlled === null, 5000);
     await until('key erased', () => viewer.evaluate(() => c.identity === null), 5000);

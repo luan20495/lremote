@@ -4,8 +4,9 @@
  */
 import { safeFileName, type FileProblem } from '@lremote/protocol';
 import { randomUUID } from 'node:crypto';
-import { open, rename, stat, statfs, unlink, type FileHandle } from 'node:fs/promises';
+import { open, rename, stat, statfs, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { basename, join, parse } from 'node:path';
+import { execFile } from 'node:child_process';
 
 /** Left free on the disk, because a full one stops much more than this. */
 const SPARE = 300_000_000;
@@ -13,6 +14,18 @@ const MAX_OPEN = 64;
 
 interface Incoming { owner: number; file: FileHandle; temp: string; name: string; at: number; size: number }
 interface Chosen { owner: number; file: FileHandle }
+
+/**
+ * Says that this file came from another machine, as browsers do, so that Windows and macOS check it and ask before it
+ * runs. Some disks cannot keep such a mark; the file is still good then.
+ */
+async function markForeign(path: string): Promise<void> {
+  if (process.platform === 'win32') await writeFile(`${path}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => undefined);
+  if (process.platform === 'darwin') {
+    const value = `0081;${Math.floor(Date.now() / 1000).toString(16)};LRemote;`;
+    await new Promise<void>((done) => execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', value, path], { timeout: 5000 }, () => done()));
+  }
+}
 
 export class FileStore {
   private readonly incoming = new Map<string, Incoming>();
@@ -48,6 +61,7 @@ export class FileStore {
     if (i.at !== i.size) throw new Error('some of it is missing');
     await i.file.close();
     this.incoming.delete(id);
+    await markForeign(i.temp);
     const { name, ext } = parse(i.name);
     for (let n = 1; ; n++) {
       const path = join(this.folder(), n === 1 ? i.name : `${name} (${n})${ext}`);

@@ -18,6 +18,7 @@ mac-*)
   packager/node_modules/.bin/electron-packager stage-mac-$A LRemote --platform=darwin --arch=$A --electron-version="$E" --electron-zip-dir="$P/zips" --app-bundle-id=uk.toolsmcp.lremote \
     --icon="$R/apps/desktop/build/icon.icns" --app-category-type=public.app-category.utilities --extend-info=ext.plist --asar.unpack='{**/*.node,**/pglite/dist/**}' --no-prune --overwrite --out=out-mac >/dev/null 2>&1
   APP=out-mac/LRemote-darwin-$A/LRemote.app
+  node "$R/tools/mac-fuses.mjs" "$P/$APP"
   rc/bin/rcodesign sign "$APP" > sign-$A.log 2>&1
   N=$([ $A = arm64 ] && echo AppleSilicon || echo Intel); Z="$P/out/LRemote-$V-Mac-$N.zip"; rm -f "$Z"; (cd "$(dirname "$APP")" && zip -qry "$Z" LRemote.app) ;;
 esac

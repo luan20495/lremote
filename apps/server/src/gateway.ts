@@ -4,13 +4,14 @@ import type { Request, Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { CONFIG } from './auth.js';
+import { CONFIG, webSignInOver } from './auth.js';
 import type { Config } from './config.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
-import { limitKey, upgradeAddress } from './origin.js';
+import { isOutside, limitKey, networkKey, placeOf, upgradeAddress } from './origin.js';
 import { Presence, type Conn } from './presence.js';
 import { RelayMeter } from './relay-meter.js';
+import { TurnService } from './turn.js';
 import { isUuid } from './validate.js';
 
 type Side = 'viewer' | 'host';
@@ -33,8 +34,12 @@ interface Session {
   /** When it last reported any. */
   relayedAt: number;
 }
-/** Sockets that have not signed in yet. Strangers can open these, so there is a ceiling. */
-const MAX_STRANGERS = 200;
+/**
+ * Sockets that have not signed in yet. Strangers can open these, so there is a ceiling: for each address, for each network, for all of the
+ * internet together, and, with room to spare, for all including the local network.
+ */
+const MAX_STRANGERS = { address: 6, network: 12, outside: 150, all: 200 };
+const SIGN_IN_MS = 10_000;
 /** Before signing in there is one short message to send. Anything larger or more only costs the server memory. */
 const STRANGER_BYTES = 4096;
 const STRANGER_MESSAGES = 10;
@@ -47,7 +52,9 @@ const STRANGER_MESSAGES = 10;
 export class Gateway {
   private readonly sessions = new Map<string, Session>();
   private nextId = 1;
-  private strangers = 0;
+  private readonly strangers = new Map<string, number>();
+  private strangersOutside = 0;
+  private strangersAll = 0;
   private closed = false;
   private wss?: WebSocketServer;
   private timer?: NodeJS.Timeout;
@@ -61,6 +68,7 @@ export class Gateway {
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(RelayMeter) private readonly meter: RelayMeter,
     @Inject(CONFIG) private readonly config: Config,
+    @Inject(TurnService) private readonly turn: TurnService,
   ) {}
 
   /** Serves WebSocket on one more listener. */
@@ -73,14 +81,18 @@ export class Gateway {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
+      const address = upgradeAddress(req, this.config.trustProxy);
+      const [key, outside] = [limitKey(address), isOutside(req, this.config.trustProxy)];
+      const network = networkKey(key);
+      const full = (k: string, most: number) => (this.strangers.get(k) ?? 0) >= most * this.config.ipLimitScale;
       try {
-        this.limiter.hit(`ws:${limitKey(upgradeAddress(req, this.config.trustProxy))}`, 300 * this.config.ipLimitScale, 900_000);
-        if (this.strangers >= MAX_STRANGERS) throw new Error();
+        this.limiter.hit(`ws:${key}`, 300 * this.config.ipLimitScale, 900_000);
+        if (full(key, MAX_STRANGERS.address) || full(network, MAX_STRANGERS.network) || this.strangersAll >= MAX_STRANGERS.all || (outside && this.strangersOutside >= MAX_STRANGERS.outside)) throw new Error();
       } catch {
         socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return;
       }
-      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws));
+      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws, { keys: [...new Set([key, network])], outside, place: placeOf(address, req, outside) }));
     });
   }
 
@@ -95,6 +107,7 @@ export class Gateway {
       for (const s of [...this.sessions.values()]) if (Date.now() - s.relayedAt < 60_000) void this.end(s, null, 'relay-limit').catch((e: unknown) => console.error('relay limit:', e));
     };
     this.presence.onRevoked = (deviceId) => {
+      void this.turn.drop(deviceId);
       for (const s of [...this.sessions.values()]) {
         const side: Side | null = s.viewerDevice === deviceId ? 'viewer' : s.hostDevice === deviceId ? 'host' : null;
         if (side) void this.end(s, side, 'revoked').catch((e: unknown) => console.error('revoke:', e));
@@ -143,7 +156,7 @@ export class Gateway {
     const refill = setInterval(() => (budget = 400), 10_000);
     const close = () => res.end();
     let silent = setTimeout(close, 45_000);
-    const conn = this.conn(who, 'ui', false, write, (_code, reason) => {
+    const conn = this.conn(who, 'ui', false, placeOf(req.ip, req, isOutside(req, this.config.trustProxy)), write, (_code, reason) => {
       endReason = reason;
       write({ t: 'closed', reason });
       close();
@@ -189,9 +202,9 @@ export class Gateway {
     return info && device && device.status !== 'revoked' ? { accountId: info.accountId, device } : null;
   }
 
-  private conn(who: Who, asked: unknown, meters: boolean, send: Conn['send'], close: Conn['close']): Conn {
+  private conn(who: Who, asked: unknown, meters: boolean, place: string, send: Conn['send'], close: Conn['close']): Conn {
     const wantsHost = asked === 'host' && who.device.can_host;
-    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, meters, send, close };
+    return { id: this.nextId++, accountId: who.accountId, deviceId: who.device.id, role: wantsHost && who.device.status === 'approved' ? 'host' : 'ui', wantsHost, meters, approved: who.device.status === 'approved', place, send, close };
   }
 
   private async enter(c: Conn): Promise<void> {
@@ -254,7 +267,7 @@ export class Gateway {
     }
   }
 
-  private accept(ws: WebSocket): void {
+  private accept(ws: WebSocket, from: { keys: string[]; outside: boolean; place: string }): void {
     this.wss!.emit('connection', ws);
     let conn: Conn | null = null;
     let busy = Promise.resolve();
@@ -262,13 +275,23 @@ export class Gateway {
     let early = 0;
     let endReason = 'disconnected';
     const refill = setInterval(() => (budget = 400), 10_000);
-    const giveUp = setTimeout(() => ws.close(4001, 'auth timeout'), 10_000);
-    this.strangers++;
+    const count = (n: 1 | -1) => {
+      for (const key of from.keys) {
+        const left = (this.strangers.get(key) ?? 0) + n;
+        if (left > 0) this.strangers.set(key, left);
+        else this.strangers.delete(key);
+      }
+      this.strangersAll += n;
+      if (from.outside) this.strangersOutside += n;
+    };
+    count(1);
     let stranger = true;
     const met = () => {
-      if (stranger) this.strangers--;
+      if (stranger) count(-1);
       stranger = false;
     };
+    // At once: a polite close would wait for an answer that such a visitor need not give, and keep the place taken.
+    const giveUp = setTimeout(() => ws.terminate(), SIGN_IN_MS);
     const send = (m: ServerMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
 
     ws.on('error', () => ws.terminate());
@@ -295,7 +318,7 @@ export class Gateway {
         if (ws.readyState !== ws.OPEN) return;
         clearTimeout(giveUp);
         met();
-        conn = this.conn(who, m.role, m.meters === true, send, (code, r) => {
+        conn = this.conn(who, m.role, m.meters === true, from.place, send, (code, r) => {
           endReason = r;
           ws.close(code, r);
           // Do not wait for a revoked machine to close the connection politely.
@@ -324,13 +347,14 @@ export class Gateway {
         const err = (code: string) => c.send({ t: 'error', code, sessionId: m.sessionId });
         const me = await this.devices.row(c.accountId, c.deviceId);
         if (me?.status !== 'approved') return err('device_pending');
+        if (webSignInOver(me, this.config)) return err('sign_in_again');
         const target = await this.devices.row(c.accountId, m.hostId);
         const host = target?.status === 'approved' ? this.presence.host(m.hostId) : undefined;
         if (!host || host.accountId !== c.accountId) return err('host_offline');
         if (host.deviceId === c.deviceId) return err('same_device');
         if (this.sessions.has(m.sessionId)) return err('invalid');
         this.sessions.set(m.sessionId, { id: m.sessionId, viewer: c.id, viewerDevice: c.deviceId, host: host.id, hostDevice: host.deviceId, waiting: { viewer: [], host: [] }, timer: {}, meters: host.meters, relayedAt: 0 });
-        await this.devices.openSession(c.accountId, m.sessionId, host.deviceId, c.deviceId);
+        await this.devices.openSession(c.accountId, m.sessionId, host.deviceId, c.deviceId, c.place);
         return host.send({ t: 'session.incoming', sessionId: m.sessionId, from: c.deviceId });
       }
       case 'session.resume': {

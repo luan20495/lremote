@@ -4,7 +4,7 @@ import {
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
-import { FileLink, FileRefusal, type FileSink } from './file-link.js';
+import { FileLink, FileRefusal, type FileSink, WantedFiles } from './file-link.js';
 import { LinkStatsReader, type LinkStats } from './link-stats.js';
 import { hasRelay, ReachReader } from './route.js';
 
@@ -218,18 +218,18 @@ export class ViewerSession extends Emitter<Events> {
       };
     }
     else if (ch.label === 'files') {
-      let expected = 0;
       const take = this.opts.takeFile;
       const files = (this.files = new FileLink(ch, {
         files: () => !!take,
         texts: () => true,
         // Only what this side asked for, so that a machine that was taken over cannot leave files here.
-        accept: (name, size) => {
-          if (expected-- <= 0 || !take) throw new FileRefusal('unwanted');
+        accept: (name, size, more) => {
+          if (!take || !this.wanted.take(more)) throw new FileRefusal('unwanted');
           return take(name, size);
         },
       }));
-      files.on('answer', (a) => (expected = a.count));
+      files.on('answer', (a) => this.wanted.answered(a.count));
+      files.on('busy', (on) => !on && this.wanted.rested());
       files.on('text', (t) => this.emit('clipboard', t));
       this.emit('files', files);
     } else if (ch.label === 'control') {
@@ -406,8 +406,10 @@ export class ViewerSession extends Emitter<Events> {
     this.ctl({ t: 'clip', text });
     return true;
   }
+  private readonly wanted = new WantedFiles();
   /** Lets the person choose files over there, in a window they see in the picture. They come here one after the other. */
   askForFiles(): void {
+    if (this.files) this.wanted.asked();
     this.files?.ask();
   }
 

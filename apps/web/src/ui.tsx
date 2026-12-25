@@ -34,12 +34,17 @@ export function Sheet({ title, onClose, action, onSubmit, children }: { title: s
 }
 
 /** Asks before something that cannot be undone. The buttons stack, with the way out at the bottom. */
-export function Ask({ title, cancel = 'Huỷ', onClose, children, buttons }: { title: string; cancel?: string; onClose: () => void; children?: ReactNode; buttons: ReactNode }) {
-  return (
-    <Modal title={title} className="ask" onClose={onClose}>
+export function Ask({ title, cancel = 'Huỷ', onClose, onSubmit, children, buttons }: { title: string; cancel?: string; onClose: () => void; /** Makes it a form, for a question with fields. */ onSubmit?: () => void; children?: ReactNode; buttons: ReactNode }) {
+  const inner = (
+    <>
       <h2>{title}</h2>
       {children}
-      <div className="stacked">{buttons}<button onClick={onClose}>{cancel}</button></div>
+      <div className="stacked">{buttons}<button type="button" onClick={onClose}>{cancel}</button></div>
+    </>
+  );
+  return (
+    <Modal title={title} className="ask" hold={onSubmit !== undefined} onClose={onClose}>
+      {onSubmit ? <form onSubmit={submitting(onSubmit)}>{inner}</form> : inner}
     </Modal>
   );
 }
@@ -98,6 +103,15 @@ export function PasswordField({ label, short, value, onChange, fresh }: { label:
           required maxLength={PASSWORD_MAX} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="round" aria-pressed={shown} aria-label={`${shown ? 'Ẩn' : 'Hiện'} ${label.toLowerCase()}`} onClick={() => setShown(!shown)}>{shown ? <EyeOff size={22} /> : <Eye size={22} />}</button>
       </>
+    )}</Field>
+  );
+}
+
+/** Six digits from an authenticator app, or a recovery code where the server takes one. */
+export function CodeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Mã xác thực" short="Mã">{(f) => (
+      <input {...f} required autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false} maxLength={60} placeholder="123456" value={value} onChange={(e) => onChange(e.target.value)} />
     )}</Field>
   );
 }

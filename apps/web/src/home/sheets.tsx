@@ -1,8 +1,8 @@
-import { APP_NAME, ApiError, PASSWORD_MIN, passwordProblem, type DeviceView, type HistoryItem, type LRemoteClient } from '@lremote/core';
+import { APP_NAME, ApiError, historyDetail, historyTitle, PASSWORD_MIN, passwordProblem, qrPath, type DeviceView, type HistoryItem, type LRemoteClient, type Me } from '@lremote/core';
 import { useEffect, useState } from 'react';
 import { clockText, dayText, platformText, timeText } from '../env.js';
 import { Browser, Check, Chevron, Computer, Phone, Tablet } from '../icons.js';
-import { Ask, Code, Fact, Field, Group, PasswordField, Problem, Sheet, Spinner, useAction } from '../ui.js';
+import { Ask, Code, CodeField, Fact, Field, Group, PasswordField, Problem, Sheet, Spinner, submitting, useAction } from '../ui.js';
 
 export interface Row extends DeviceView {
   code: string;
@@ -16,17 +16,22 @@ export function DeviceIcon({ device, size }: { device: DeviceView; size?: number
   return <Icon {...(size ? { size } : {})} />;
 }
 
+/** What changes who is in the account needs the password again, so that a stolen browser or a running script is not enough. */
+const Again = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <Group><PasswordField label="Mật khẩu của tài khoản" short="Mật khẩu" value={value} onChange={onChange} /></Group>;
+
 export function Approve({ client, device, onClose, onDone }: DeviceSheet) {
+  const [password, setPassword] = useState('');
   const { busy, error, run } = useAction();
   return (
-    <Ask title={`Duyệt “${device.name}”?`} cancel="Để sau" onClose={onClose} buttons={(
+    <Ask title={`Duyệt “${device.name}”?`} cancel="Để sau" onClose={onClose} onSubmit={() => void run(async () => { await client.approve(device, password); onDone(); })} buttons={(
       <>
-        <button className="primary" disabled={busy} onClick={() => void run(async () => { await client.approve(device); onDone(); })}>Mã khớp, duyệt</button>
-        <button className="danger" disabled={busy} onClick={() => void run(async () => { await client.revoke(device.id); onDone(); })}>Từ chối</button>
+        <button className="primary" disabled={busy}>Mã khớp, duyệt</button>
+        <button type="button" className="danger" disabled={busy} onClick={() => void run(async () => { await client.reject(device.id); onDone(); })}>Từ chối</button>
       </>
     )}>
       <Code>{device.code}</Code>
       <p>Chỉ duyệt khi thiết bị kia đang hiện đúng mã này. Duyệt xong, nó xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.</p>
+      <Again value={password} onChange={setPassword} />
       <Problem text={error} />
     </Ask>
   );
@@ -67,12 +72,13 @@ export function Details({ client, device, own, state, onClose, onDone, onTrust, 
 }
 
 export function Revoke({ client, device, admitted, onClose, onDone }: DeviceSheet & { admitted: Row[] }) {
-  // Revoking the whole group may include this browser, so it is not preselected.
-  const [cascade, setCascade] = useState(false);
+  // Preselected: what a stolen device has let in must not stay behind. Not when this browser is among them.
+  const [cascade, setCascade] = useState(!admitted.some((d) => d.id === client.identity?.deviceId));
+  const [password, setPassword] = useState('');
   const { busy, error, run } = useAction();
   return (
-    <Ask title={`Thu hồi “${device.name}”?`} onClose={onClose}
-      buttons={<button className="danger" disabled={busy} onClick={() => void run(async () => { await client.revoke(device.id, cascade); onDone(); })}>Thu hồi</button>}>
+    <Ask title={`Thu hồi “${device.name}”?`} onClose={onClose} onSubmit={() => void run(async () => { await client.revoke(device.id, password, cascade ? 'too' : admitted.map((d) => d.id)); onDone(); })}
+      buttons={<button className="danger" disabled={busy}>Thu hồi</button>}>
       <p>Thiết bị bị đăng xuất ngay và phiên điều khiển đang chạy sẽ ngắt. Muốn dùng lại thì phải đăng nhập và duyệt từ đầu.</p>
       {admitted.length > 0 && (
         <>
@@ -80,9 +86,10 @@ export function Revoke({ client, device, admitted, onClose, onDone }: DeviceShee
             <input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} />
             <span>Thu hồi cả thiết bị do nó duyệt: {admitted.map((c) => (c.id === client.identity?.deviceId ? `${c.name} (trình duyệt này)` : c.name)).join(', ')}</span>
           </label>
-          <p>Nên chọn nếu thiết bị bị mất hoặc bị người khác dùng.</p>
+          <p>Bỏ chọn chỉ khi bạn chắc chắn những thiết bị này là của mình.</p>
         </>
       )}
+      <Again value={password} onChange={setPassword} />
       <Problem text={error} />
     </Ask>
   );
@@ -94,6 +101,7 @@ export function Revoke({ client, device, admitted, onClose, onDone }: DeviceShee
  * The server's message names that button, so keep its words the same.
  */
 export function AddDevice({ client, until, onOpened, onClose }: { client: LRemoteClient; until: Date | null; onOpened: (until: Date) => void; onClose: () => void }) {
+  const [password, setPassword] = useState('');
   const { busy, error, run } = useAction();
   return (
     <Sheet title="Thêm thiết bị" onClose={onClose}>
@@ -103,18 +111,12 @@ export function AddDevice({ client, until, onOpened, onClose }: { client: LRemot
         <p className="quiet">Có người thử sai mật khẩu quá nhiều lần từ internet. Bấm nút dưới đây rồi đăng nhập lại trên thiết bị đó.</p>
         {until
           ? <p className="opened" role="status"><Check /><span>Một thiết bị mới đăng nhập được tới {clockText(until)}. Bạn vẫn phải so mã rồi duyệt.</span></p>
-          : <button className="big" disabled={busy} onClick={() => void run(async () => onOpened(await client.allowNewDevice()))}>Cho thiết bị mới vào từ internet, 10 phút</button>}
+          : <form onSubmit={submitting(() => void run(async () => onOpened(await client.allowNewDevice(password))))}><Again value={password} onChange={setPassword} /><button className="big" disabled={busy}>Cho thiết bị mới vào từ internet, 10 phút</button></form>}
         <Problem text={error} />
       </details>
     </Sheet>
   );
 }
-
-const KINDS: Record<string, string> = {
-  'account.created': 'Tạo tài khoản', 'login.failed': 'Đăng nhập sai mật khẩu', 'device.requested': 'Xin vào tài khoản', 'device.recovered': 'Vào bằng mã khôi phục',
-  'device.approved': 'Duyệt thiết bị', 'pairing.opened': 'Mở cho thiết bị mới từ internet', 'device.revoked': 'Thu hồi thiết bị', 'password.changed': 'Đổi mật khẩu', 'password.reset': 'Đặt lại mật khẩu trên máy chủ',
-  'session.opened': 'Bắt đầu điều khiển', 'session.ended': 'Kết thúc điều khiển',
-};
 
 export function History({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
   const [items, setItems] = useState<HistoryItem[] | null>(null);
@@ -133,10 +135,10 @@ export function History({ client, onClose }: { client: LRemoteClient; onClose: (
       {!items && !error && <p className="quiet waiting" role="status"><Spinner /><span>Đang tải…</span></p>}
       {[...days].map(([day, list]) => (
         <Group key={day} title={day}>{list.map((h, i) => {
-          const about = [h.detail, h.deviceName && h.deviceName !== h.detail && `từ ${h.deviceName}`].filter(Boolean).join(', ');
+          const about = historyDetail(h);
           return (
             <li key={i}>
-              <span className="text"><span>{KINDS[h.kind] ?? h.kind}</span>{about && <span className="quiet">{about}</span>}</span>
+              <span className="text"><span>{historyTitle(h)}</span>{about && <span className="quiet">{about}</span>}</span>
               <time className="value" dateTime={h.at}>{clockText(new Date(h.at))}</time>
             </li>
           );
@@ -146,7 +148,8 @@ export function History({ client, onClose }: { client: LRemoteClient; onClose: (
   );
 }
 
-export function Password({ client, onClose }: { client: LRemoteClient; onClose: () => void }) {
+export function Password({ client, second, onClose }: { client: LRemoteClient; second: boolean; onClose: () => void }) {
+  const [code, setCode] = useState('');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [ok, setOk] = useState(false);
@@ -156,12 +159,52 @@ export function Password({ client, onClose }: { client: LRemoteClient; onClose: 
     <Sheet title="Đổi mật khẩu" onClose={onClose} action={{ label: 'Lưu', disabled: busy || !current || !next }} onSubmit={() => void run(async () => {
       const weak = passwordProblem(next);
       if (weak) throw new ApiError(0, 'weak_password', weak);
-      await client.changePassword(current, next);
+      await client.changePassword(current, next, code.trim() || undefined);
       setOk(true);
     })}>
       <Group note={`Mật khẩu mới có ít nhất ${PASSWORD_MIN} ký tự.`}>
         <PasswordField label="Mật khẩu hiện tại" short="Hiện tại" value={current} onChange={setCurrent} />
         <PasswordField label="Mật khẩu mới" short="Mới" value={next} onChange={setNext} fresh />
+        {second && <CodeField value={code} onChange={setCode} />}
+      </Group>
+      <Problem text={error} />
+    </Sheet>
+  );
+}
+
+/** Turns the second step for new devices on or off: password, then the code of an authenticator app. */
+export function SecondStep({ client, on, onMe, onClose }: { client: LRemoteClient; on: boolean; onMe: (me: Me) => void; onClose: () => void }) {
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [offer, setOffer] = useState<{ secret: string; qr: ReturnType<typeof qrPath> } | null>(null);
+  const [done, setDone] = useState('');
+  const { busy, error, run } = useAction();
+  const title = 'Xác thực hai bước';
+  if (done) return <Sheet title={title} onClose={onClose}><p className="opened" role="status"><Check /><span>{done}</span></p></Sheet>;
+  if (offer) {
+    return (
+      <Sheet title={title} onClose={onClose} action={{ label: 'Bật', disabled: busy || !code.trim() }} onSubmit={() => void run(async () => { onMe(await client.turnOnSecondStep(code.trim())); setDone('Đã bật. Từ giờ thiết bị mới cần cả mật khẩu và mã xác thực.'); })}>
+        <p>Trong ứng dụng xác thực trên điện thoại (Google Authenticator, 1Password, Mật khẩu của Apple…), thêm tài khoản mới rồi quét hình này. Nếu đang mở trang trên chính điện thoại đó, chép khoá bên dưới vào ứng dụng.</p>
+        <svg className="qr" viewBox={`0 0 ${offer.qr.size} ${offer.qr.size}`} role="img" aria-label="Mã QR cho ứng dụng xác thực"><rect width={offer.qr.size} height={offer.qr.size} fill="#fff" /><path d={offer.qr.d} fill="#000" /></svg>
+        <p className="secret"><code>{offer.secret}</code></p>
+        <Group note="Nhập mã 6 số mà ứng dụng đang hiện."><CodeField value={code} onChange={setCode} /></Group>
+        <Problem text={error} />
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title={title} onClose={onClose} action={{ label: on ? 'Tắt' : 'Tiếp', disabled: busy || !password || (on && !code.trim()) }} onSubmit={() => void run(async () => {
+      if (on) {
+        onMe(await client.turnOffSecondStep(password, code.trim()));
+        return setDone('Đã tắt. Thiết bị mới giờ chỉ cần mật khẩu.');
+      }
+      const o = await client.offerSecondStep(password);
+      setOffer({ secret: o.secret, qr: qrPath(o.uri) });
+    })}>
+      <p>{on ? 'Đang bật. Thiết bị mới phải có mật khẩu và mã trong ứng dụng xác thực. Mất điện thoại thì dùng một mã khôi phục.' : 'Bật lên thì người biết mật khẩu của bạn vẫn không vào được nếu không có mã trên điện thoại của bạn.'}</p>
+      <Group>
+        <PasswordField label="Mật khẩu của tài khoản" short="Mật khẩu" value={password} onChange={setPassword} />
+        {on && <CodeField value={code} onChange={setCode} />}
       </Group>
       <Problem text={error} />
     </Sheet>

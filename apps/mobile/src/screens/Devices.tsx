@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DeviceView, LinkState, Me, LRemoteClient } from '@lremote/core';
-import { ago, Button, Code, deviceIcon, errorText, Icon, PLATFORM, Sheet } from '../ui.tsx';
+import { ago, Button, Code, deviceIcon, errorText, Icon, Password, PLATFORM, Sheet } from '../ui.tsx';
 
 interface Props { client: LRemoteClient; me: Me; onOpen: (d: DeviceView) => void; onSignOut: () => Promise<void> }
 type Open = { kind: 'device'; id: string } | { kind: 'account' } | { kind: 'add' } | null;
@@ -129,15 +129,19 @@ export function Devices({ client, me, onOpen, onSignOut }: Props) {
 
 function Approve({ client, device, onError }: { client: LRemoteClient; device: DeviceView; onError: (s: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState('');
   const run = (fn: () => Promise<unknown>) => {
     setBusy(true);
     fn().catch((e: unknown) => onError(errorText(e))).finally(() => setBusy(false));
   };
   return (
-    <div class="pair">
-      <Button busy={busy} onClick={() => run(() => client.approve(device))}>Duyệt</Button>
-      <Button kind="plain" busy={busy} onClick={() => run(() => client.revoke(device.id))}>Từ chối</Button>
-    </div>
+    <form onSubmit={(e) => { e.preventDefault(); run(() => client.approve(device, password)); }}>
+      <Password value={password} onChange={setPassword} />
+      <div class="pair">
+        <Button type="submit" busy={busy}>Duyệt</Button>
+        <Button kind="plain" busy={busy} onClick={() => run(() => client.reject(device.id))}>Từ chối</Button>
+      </div>
+    </form>
   );
 }
 
@@ -146,6 +150,7 @@ function AddDevice({ client, onClose }: { client: LRemoteClient; onClose: () => 
   const [until, setUntil] = useState<Date | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [password, setPassword] = useState('');
   useEffect(() => {
     if (!until) return;
     const t = setTimeout(() => setUntil(null), until.getTime() - Date.now());
@@ -154,7 +159,7 @@ function AddDevice({ client, onClose }: { client: LRemoteClient; onClose: () => 
   const allow = () => {
     setBusy(true);
     setError('');
-    client.allowNewDevice().then(setUntil, (e: unknown) => setError(errorText(e))).finally(() => setBusy(false));
+    client.allowNewDevice(password).then(setUntil, (e: unknown) => setError(errorText(e))).finally(() => setBusy(false));
   };
   return (
     <Sheet title="Thêm thiết bị" onClose={onClose}>
@@ -162,7 +167,7 @@ function AddDevice({ client, onClose }: { client: LRemoteClient; onClose: () => 
       <p>Thiết bị mới ở nơi khác thì bấm nút dưới đây trước, rồi đăng nhập trên thiết bị đó trong 10 phút.</p>
       {until
         ? <p class="note" role="status">Một thiết bị mới đăng nhập được tới {until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}. Bạn vẫn phải so mã rồi duyệt.</p>
-        : <Button busy={busy} onClick={allow}>Cho thiết bị mới vào từ internet, 10 phút</Button>}
+        : <form onSubmit={(e) => { e.preventDefault(); allow(); }}><Password value={password} onChange={setPassword} /><Button type="submit" busy={busy}>Cho thiết bị mới vào từ internet, 10 phút</Button></form>}
       {error && <p class="error" role="alert">{error}</p>}
     </Sheet>
   );

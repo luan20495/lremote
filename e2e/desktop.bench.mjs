@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
+import { approveIn } from './viewer.mjs';
 
 const here = import.meta.dirname;
 const root = resolve(process.env.BENCH_ROOT ?? join(here, '..'));
@@ -109,7 +110,7 @@ try {
   await A.ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
   const B = await launch('B', displays[1]);
   await account(B, 'B', false);
-  await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
+  await approveIn(A.ui, 'a rather long password 2026');
   await B.ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
   const hideUi = ({ app }) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/ui.html')).hide());
   await hideUi(A);

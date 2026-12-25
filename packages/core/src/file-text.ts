@@ -9,6 +9,7 @@ const PROBLEMS: Record<FileProblem, string> = {
   busy: 'cửa sổ chọn file đang mở sẵn trên máy kia',
   unwanted: 'máy này không yêu cầu file đó',
   'too-long': 'quá lớn',
+  kind: 'kiểu file này máy có thể tự chạy hoặc dẫn đi nơi khác, hãy nén thành .zip rồi gửi',
   failed: 'gửi dở dang, hãy gửi lại',
 };
 export const fileProblemText = (why: FileProblem | undefined) => PROBLEMS[why ?? 'failed'];

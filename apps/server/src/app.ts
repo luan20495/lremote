@@ -109,8 +109,10 @@ export async function start(config: Config): Promise<Running> {
     r.setHeader('X-Content-Type-Options', 'nosniff');
     r.setHeader('X-Frame-Options', 'DENY');
     r.setHeader('Referrer-Policy', 'no-referrer');
+    r.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    r.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
     r.setHeader('Content-Security-Policy',
-      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     // Not with a self-signed certificate: HSTS would stop browsers from letting people past the warning.
     if ((config.trustProxy && !config.tls) || isOutside(q, config.trustProxy)) r.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
@@ -129,13 +131,17 @@ export async function start(config: Config): Promise<Running> {
     app.use((q: Request, r: Response, next: NextFunction) =>
       q.method === 'GET' && !q.path.startsWith('/api') && q.accepts('html') ? r.sendFile(join(dir, 'index.html')) : next());
   }
+  await app.get(RateLimiter).load();
   const gateway = app.get(Gateway);
   gateway.start();
   gateway.listen(app.getHttpServer());
   await app.listen(config.port, config.host);
   const tunnel = config.tunnelPort === null ? null : await tunnelListener(app.getHttpAdapter().getInstance(), config.tunnelPort, gateway);
   const devices = app.get(DeviceService);
-  const prune = () => void devices.prune().catch((e: Error) => console.error('prune:', e.message));
+  const prune = () => {
+    app.get(RateLimiter).prune();
+    void devices.prune().catch((e: Error) => console.error('prune:', e.message));
+  };
   prune();
   const daily = setInterval(prune, 86_400_000).unref();
   const port = (app.getHttpServer().address() as { port: number }).port;
@@ -152,6 +158,7 @@ export async function start(config: Config): Promise<Running> {
       tunnel?.closeAllConnections();
       gateway.close();
       await app.close();
+      await app.get(RateLimiter).settled();
       await db.close();
     },
   };

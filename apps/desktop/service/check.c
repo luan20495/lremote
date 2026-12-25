@@ -18,7 +18,7 @@ struct link {
   CRITICAL_SECTION turn;    /* one writer at a time */
   char mine[KEY + 1];
   BCRYPT_KEY_HANDLE pair, secret;
-  char vouched[KEY + 1];    /* a device that one on the list has approved, directly or through others */
+  char vouched[KEY + 1];    /* a device that one on the list has approved */
 };
 static struct link links[LINKS];
 static struct allowed allowed;
@@ -160,7 +160,7 @@ static BOOL signed_by(const char *key, const char *text, int length, const char 
  * could sign with it. `body`: the account and the key of a device on the list, then the id, key and approval of each next one, one per
  * line. The texts are those of approvalMessage() in packages/protocol/src/crypto.ts, under both names the app has had.
  */
-#define VOUCHED_MOST 16
+#define VOUCHED_MOST 1
 static void vouch(struct link *l, char *body) {
   static const char *names[] = { "noidesk", "lremote" };
   char text[400], *more = NULL, *account = strtok_s(body, "\n", &more), *by = strtok_s(NULL, "\n", &more), *id, *key, *sig;

@@ -404,11 +404,13 @@ handle(fromAgent, 'host:can-input', () => permissions().input);
 handle(fromAgent, 'host:locked', () => locked);
 handle(fromAgent, 'host:refused', (id: string) => host.refused(id));
 handle(fromAgent, 'host:clipboard-enabled', () => settings().clipboard);
-listen(fromAgent, 'host:pending', (name: unknown) => {
-  const n = new Notification({ title: 'Thiết bị mới xin vào', body: `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.` });
+const notify = (title: string, body: string) => {
+  const n = new Notification({ title, body });
   n.on('click', showUi);
   n.show();
-});
+};
+listen(fromAgent, 'host:pending', (name: unknown) => notify('Thiết bị mới xin vào', `“${String(name).slice(0, 80)}” muốn dùng tài khoản của bạn. So mã giống hệt rồi mới duyệt.`));
+listen(fromAgent, 'host:alert', (title: unknown, body: unknown) => notify(String(title).slice(0, 100), String(body).slice(0, 400)));
 listen(fromAgent, 'host:watch-cursor', (on: unknown) => host.watchCursor(on === true));
 listen(fromAgent, 'host:clip-write', (t: string) => host.writeClipboard(t));
 listen(fromAgent, 'host:state', (s: typeof agentState) => {

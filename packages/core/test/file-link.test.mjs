@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { FileLink, FileRefusal, FileWindow, fitsOneMessage, MAX_LONG_TEXT } from '../dist/index.js';
+import { FileLink, FileRefusal, FileWindow, fitsOneMessage, MAX_LONG_TEXT, WantedFiles } from '../dist/index.js';
 
 /** Two ends of a data channel. `delay` in ms each way. */
 function channels(delay = 0) {
@@ -102,6 +102,13 @@ test('says why a file is not taken', async () => {
     return a.last[0].why;
   };
   assert.equal(await run({ files: () => false }), 'off');
+  const [a, b] = await pair();
+  a.link.send(source('Báo cáo.pdf.lnk', bytes(10)));
+  await until(() => a.last[0]?.why === 'kind');
+  // The same from a sender that does not look at it itself.
+  a.link.say({ t: 'offer', id: 9, name: 'desktop.ini', size: 10 });
+  await sleep(30);
+  assert.equal(b.files.length + b.last.length, 0);
   assert.equal(await run({ refuse: () => 'relay-limit' }), 'relay-limit');
   assert.equal(await run({ accept: async () => { throw new FileRefusal('space'); } }), 'space');
   assert.equal(await run({ accept: async () => ({ write: async () => { throw new Error('ENOSPC: no space left'); }, finish: async () => {}, abort: () => {} }) }), 'space');
@@ -167,4 +174,25 @@ test('knows which texts fit one message', () => {
   assert.equal(fitsOneMessage('ế'.repeat(88_000), pc), false, 'three bytes a letter');
   assert.equal(fitsOneMessage('a'.repeat(200_001), pc), false);
   assert.equal(fitsOneMessage('a'.repeat(66_000), null), false);
+});
+
+test('files come in only after a question, one answer to each, and not long afterwards', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const w = new WantedFiles();
+  w.answered(5);
+  assert.equal(w.take(false), false, 'nobody asked');
+  w.asked();
+  w.answered(1000);
+  assert.equal(w.take(false), true);
+  w.answered(5);
+  assert.equal(w.take(false), false, 'a second answer to the same question takes the rest away');
+  w.asked();
+  w.answered(3);
+  assert.equal(w.take(false), true);
+  // A big file on its way for ten minutes: the next one may still come.
+  t.mock.timers.tick(600_000);
+  assert.equal(w.take(true), true);
+  w.rested();
+  t.mock.timers.tick(61_000);
+  assert.equal(w.take(false), false, 'the last one was not used in time');
 });

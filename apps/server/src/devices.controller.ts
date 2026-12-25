@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
-import type { IceAnswer } from '@lremote/protocol';
-import type { Response } from 'express';
-import { AllowPending, AuthGuard, Who, type Principal } from './auth.js';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { letInBy, type IceAnswer } from '@lremote/protocol';
+import type { Request, Response } from 'express';
+import { AllowPending, AuthGuard, AuthService, CONFIG, whereFrom, Who, type Principal } from './auth.js';
+import type { Config } from './config.js';
 import { DeviceService } from './devices.js';
 import { Gateway } from './gateway.js';
 import { fail, Pairing } from './limits.js';
@@ -18,7 +19,11 @@ export class DeviceController {
     @Inject(Gateway) private readonly gateway: Gateway,
     @Inject(RelayMeter) private readonly meter: RelayMeter,
     @Inject(Pairing) private readonly pairing: Pairing,
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
+
+  private place = (q: Request) => whereFrom(q, this.config).place;
 
   @Get('devices')
   list(@Who() who: Principal) {
@@ -26,29 +31,47 @@ export class DeviceController {
   }
   /** Lets a device the server does not know sign in from the internet: once, within ten minutes. */
   @Post('pairing')
-  async pair(@Who() who: Principal) {
-    await this.devices.log(who.accountId, who.device.id, 'pairing.opened', null);
+  async pair(@Who() who: Principal, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
+    await this.auth.confirm(who, b ?? {});
+    await this.devices.notable(who.accountId, who.device.id, 'pairing.opened', null, this.place(q));
     return { until: new Date(this.pairing.open(who.accountId)).toISOString() };
   }
   @Post('devices/:id/approve')
   @HttpCode(204)
-  approve(@Who() who: Principal, @Param('id') id: string, @Body() b: { signature?: unknown }) {
-    return this.devices.approve(who.accountId, who.device, uuid(id), str(b?.signature, 'signature', 200));
+  async approve(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
+    const signature = str(b?.['signature'], 'signature', 200);
+    await this.auth.confirm(who, b ?? {});
+    await this.devices.approve(who.accountId, who.device, uuid(id), signature, this.place(q));
   }
   @Patch('devices/:id')
   @HttpCode(204)
   rename(@Who() who: Principal, @Param('id') id: string, @Body() b: { name?: unknown }) {
     return this.devices.rename(who.accountId, uuid(id), deviceName(b?.name));
   }
-  /** Reject, revoke, or sign oneself out. A pending device can only cancel its own request. */
+  /** Takes a device out of the account. With the password, or one unlocked device in the wrong hands could throw out all the others. */
+  @Post('devices/:id/revoke')
+  @HttpCode(204)
+  async takeOut(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
+    const target = uuid(id);
+    await this.auth.confirm(who, b ?? {});
+    const cascade = b?.['cascade'] === true;
+    const keep = Array.isArray(b?.['keep']) ? (b['keep'] as unknown[]) : [];
+    // Whoever takes out a stolen device has to see what else came in through it.
+    const others = cascade ? [] : letInBy(target, await this.devices.list(who.accountId)).filter((d) => !keep.includes(d.id));
+    if (others.length) throw fail(409, 'also_let_in', `Thiết bị này đã duyệt thêm: ${others.map((d) => d.name).join(', ')}. Tải lại danh sách rồi chọn có thu hồi chúng không.`);
+    await this.devices.revoke(who.accountId, who.device, target, cascade, this.place(q));
+  }
+  /** Turns a waiting device away, or signs oneself out. A pending device can only cancel its own request. */
   @Delete('devices/:id')
   @AllowPending()
   @HttpCode(204)
-  revoke(@Who() who: Principal, @Param('id') id: string, @Query('cascade') cascade?: string) {
+  async revoke(@Who() who: Principal, @Param('id') id: string, @Req() q: Request) {
     const target = uuid(id);
     const self = target === who.device.id;
-    if (who.device.status !== 'approved' && !self) return Promise.reject(notApproved());
-    return this.devices.revoke(who.accountId, who.device, target, cascade === '1' && !self);
+    if (who.device.status !== 'approved' && !self) throw notApproved();
+    // Older apps end up here for every device; the answer tells them to update.
+    if (!self && (await this.devices.row(who.accountId, target))?.status === 'approved') await this.auth.confirm(who, {});
+    await this.devices.revoke(who.accountId, who.device, target, false, this.place(q));
   }
   @Get('history')
   history(@Who() who: Principal) {

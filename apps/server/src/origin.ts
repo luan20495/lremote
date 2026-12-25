@@ -23,6 +23,13 @@ export function isOutside(req: IncomingMessage, hosted: boolean): boolean {
   return !isPrivate(req.socket.remoteAddress);
 }
 
+/** What the history says about where something came from: the address, and the country when the tunnel names one. */
+export function placeOf(address: string | undefined, req: IncomingMessage, outside: boolean): string {
+  const ip = (address ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '').slice(0, 45);
+  const country = outside ? String(req.headers['cf-ipcountry'] ?? '') : '';
+  return /^[A-Z][A-Z0-9]$/.test(country) && country !== 'XX' ? `${ip} ${country}` : ip;
+}
+
 /** Key for per-address limits. One IPv6 customer holds at least a /64, so count that as one address. */
 export function limitKey(address: string | undefined): string {
   const ip = (address ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
@@ -33,6 +40,9 @@ export function limitKey(address: string | undefined): string {
   const full = tail === undefined ? a : [...a, ...Array<string>(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b];
   return full.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
+
+/** The /48 around an IPv6 limitKey(), which one customer can hold as well; for IPv4 the address itself. */
+export const networkKey = (key: string): string => (key.includes(':') ? `${key.split(':').slice(0, 3).join(':')}::/48` : key);
 
 /** The real address of a WebSocket upgrade. A tunnel on this machine appends it last in X-Forwarded-For. */
 export function upgradeAddress(req: IncomingMessage, trustProxy: boolean): string | undefined {

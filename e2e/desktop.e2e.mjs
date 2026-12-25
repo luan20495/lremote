@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 import { generateDeviceKey, GuardTwin, sign } from '../packages/protocol/dist/index.js';
-import { launchViewer } from './viewer.mjs';
+import { codeAt, stepAt } from '../apps/server/dist/second.js';
+import { approveIn, launchViewer, openDoorIn } from './viewer.mjs';
 import { start } from '../apps/server/dist/app.js';
 import { loadConfig } from '../apps/server/dist/config.js';
 
@@ -196,7 +197,7 @@ try {
     await ui.getByText('Chờ duyệt thiết bị này').or(locked).waitFor();
     if (await locked.count()) {
       await shot(ui, '03c-locked-out');
-      await A.ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' }).click();
+      await openDoorIn(A.ui, PASS);
       await A.ui.getByText('Một thiết bị mới đăng nhập được tới').waitFor();
       await shot(A.ui, '03d-door-open');
       console.log('      locked out, then let in from A');
@@ -208,7 +209,7 @@ try {
     const seen = await until('code on A', async () => (await A.ui.locator('.card.warn b.code').textContent({ timeout: 500 })) || null);
     assert.equal(seen, code);
     await shot(A.ui, '03-approve-device');
-    await A.ui.getByRole('button', { name: 'Mã giống hệt, duyệt' }).click();
+    await approveIn(A.ui, PASS);
     await ui.getByRole('button', { name: 'Không, chỉ dùng' }).click();
     await until('B sees A ready', () => ui.getByRole('button', { name: 'Điều khiển' }).isEnabled());
     await shot(ui, '04-device-list');
@@ -259,6 +260,30 @@ try {
     await dialog.getByText('Laptop ở nhà').waitFor();
     await shot(ui, '04d-ask-for-full-control');
     await dialog.getByRole('button', { name: 'Để sau' }).click();
+    await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
+  });
+
+  await step('second step: turned on in Settings with an authenticator app, and off again', async () => {
+    const { ui } = A;
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    await ui.getByRole('button', { name: 'Bật xác thực hai bước' }).click();
+    const box = ui.getByRole('dialog');
+    await box.getByLabel('Mật khẩu của tài khoản').fill(PASS);
+    await box.getByRole('button', { name: 'Tiếp tục' }).click();
+    const secret = (await box.locator('.code').textContent()).replace(/\s/g, '');
+    await shot(ui, '04e-second-step');
+    const now = stepAt(Date.now());
+    await box.getByLabel('Mã xác thực').fill(codeAt(secret, now - 1));
+    await box.getByRole('button', { name: 'Bật', exact: true }).click();
+    await ui.getByText('Đang bật. Thiết bị mới phải có').waitFor();
+    await shot(ui, '04f-settings');
+    await ui.getByRole('button', { name: 'Tắt xác thực hai bước' }).click();
+    await box.getByLabel('Mật khẩu của tài khoản').fill(PASS);
+    await box.getByLabel('Mã xác thực').fill(codeAt(secret, now));
+    await box.getByRole('button', { name: 'Tắt', exact: true }).click();
+    await ui.getByRole('button', { name: 'Bật xác thực hai bước' }).waitFor();
+    await ui.getByRole('button', { name: 'Lịch sử' }).click();
+    await ui.getByText('Tắt xác thực hai bước').waitFor();
     await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
@@ -358,6 +383,9 @@ try {
     // An offer from the other side that nobody here asked for.
     await agent.evaluate(() => agent.sessions[0].files.send({ name: 'unwanted.txt', size: 3, read: async () => new Uint8Array(3) }));
     await until('refused', () => agent.evaluate(() => agent.sessions[0].files.transfers.some((t) => t.name === 'unwanted.txt' && t.why === 'unwanted')));
+    // The same from a machine that claims it was asked.
+    await agent.evaluate(() => { const { files } = agent.sessions[0]; files.clear(); files.answer(1000); files.send({ name: 'unwanted 2.txt', size: 3, read: async () => new Uint8Array(3) }); });
+    await until('refused again', () => agent.evaluate(() => agent.sessions[0].files.transfers.some((t) => t.name === 'unwanted 2.txt' && t.why === 'unwanted')));
     const part = () => readdirSync(folder('A')).filter((f) => f.endsWith('.lremote-part')).length;
     await until('on its way', () => part() === 1);
     await panel.getByRole('button', { name: 'Huỷ' }).click();
@@ -391,6 +419,14 @@ try {
     await copy(B, 'ngắn', 1);
     await focus();
     await until('a short one still works', async () => (await clip(A)) === 'ngắn');
+    // The switch on the controlling machine keeps its clipboard at home, and the other one out.
+    await B.ui.evaluate(() => desktop.setSettings({ clipboard: false }));
+    await copy(B, 'mật khẩu', 1);
+    await focus();
+    await copy(A, 'từ máy kia', 1);
+    await sleep(1500);
+    assert.deepEqual([await clip(A), await clip(B)], ['từ máy kia', 'mật khẩu']);
+    await B.ui.evaluate(() => desktop.setSettings({ clipboard: true }));
   });
   await step('rests while nobody uses it, sends nothing while its window is hidden, and is back with the first movement', async () => {
     // Playwright tells every page that it is in front, so say it here. Electron tells the page itself, but only with throttling on.
@@ -512,7 +548,7 @@ try {
   await step('a third device comes in beside B: one sign with both names, and its picture', async () => {
     C = await launchViewer({ data: join(tmp, 'C'), env: { DISPLAY: DB }, serverUrl: server.url, email: EMAIL, password: PASS, name: 'Điện thoại' });
     apps.push(C.app);
-    await (await A.win('agent')).evaluate(async (id) => agent.client.approve((await agent.client.devices()).find((d) => d.id === id)), C.id);
+    await (await A.win('agent')).evaluate(async ([id, password]) => agent.client.approve((await agent.client.devices()).find((d) => d.id === id), password), [C.id, PASS]);
     await joinC();
     assert.equal(await remote.evaluate(() => session.state), 'connected', 'B is not pushed out');
     const signs = A.app.windows().filter((w) => w.url().includes('/banner.html') && !w.isClosed());
@@ -808,7 +844,17 @@ try {
     // A remote session cannot widen its own rights.
     assert.match(await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }).then(() => 'allowed', (e) => e.message)), /đang bị điều khiển/);
     await menu();
-    await A.ui.getByRole('button', { name: 'Thu hồi thiết bị' }).evaluate((b) => b.click());
+    await A.ui.getByRole('button', { name: 'Thu hồi thiết bị…' }).evaluate((b) => b.click());
+    const sure = A.ui.getByRole('dialog', { includeHidden: true });
+    // B let nobody in here; C came in through A itself.
+    assert.equal(await sure.getByText('Thu hồi cả').count(), 0);
+    await sure.getByLabel('Mật khẩu của tài khoản').fill('sai-mat-khau');
+    await sure.locator('button.danger').evaluate((b) => b.click());
+    await sure.getByText('Mật khẩu không đúng.').waitFor({ state: 'attached' });
+    assert.equal(await remote.evaluate(() => session.state), 'connected');
+    await sure.getByLabel('Mật khẩu của tài khoản').fill(PASS);
+    await shot(A.ui, '11-revoke');
+    await sure.locator('button.danger').evaluate((b) => b.click());
     await until('sign gone', () => !A.app.windows().some((w) => w.url().includes('/banner.html') && !w.isClosed()), 5000);
     await until('B is back at sign-in', () => B.ui.getByText('Đăng nhập LRemote').isVisible(), 5000);
   });

@@ -1,6 +1,6 @@
 import { chosenFile, saveFile, type FileCalls } from './files.js';
 import { SecureScreen, type Picture } from './secure-screen.js';
-import { HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
+import { alertText, HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
 
 type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostSeat['watchCursor']>>[0], null>>[0];
 /** See cursor-process.ts. */
@@ -30,6 +30,7 @@ interface Bridge {
   onCursor(fn: (c: NativeCursor) => void): void;
   state(s: { signedIn: boolean; link: string }): void;
   pending(name: string): void;
+  alert(title: string, body: string): void;
   onStop(fn: (id?: string) => void): void;
   onClip(fn: (t: string) => void): void;
   onPermissions(fn: () => void): void;
@@ -181,6 +182,13 @@ client.on('devices', () => void client.devices().then((l) => {
     native.pending(d.name);
   }
 }, () => undefined));
+
+client.on('alert', (a) => {
+  // A device that asks to join is announced above.
+  if (a.kind === 'device.requested') return;
+  const { title, body } = alertText(a);
+  native.alert(title, body);
+});
 
 async function boot(): Promise<void> {
   try {

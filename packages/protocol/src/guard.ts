@@ -111,8 +111,8 @@ export class GuardedInput {
   }
 }
 
-/** The most approvals in a row that the helper follows. */
-const MAX_VOUCHED = 16;
+/** The most approvals in a row that the helper follows: only a device on the list itself can bring one in. */
+const MAX_VOUCHED = 1;
 
 /**
  * Shows the helper why it may accept a device that is not on its list: the approvals that lead from a device on the list
@@ -120,14 +120,15 @@ const MAX_VOUCHED = 16;
  * device that was approved on that very machine needs an administrator to put it on the list. Null: there is no such way,
  * or the device is on the list anyway. It does not check the signatures; the helper does.
  */
-export function vouchFor(accountId: string, deviceId: string, certs: readonly DeviceCert[], listed: readonly string[], hostKey: string): string | null {
+export function vouchFor(accountId: string, deviceId: string, certs: readonly (DeviceCert & { status?: string })[], listed: readonly string[], hostKey: string): string | null {
   const byId = new Map(certs.map((c) => [c.id, c]));
   const lines: string[] = [];
   let at = byId.get(deviceId);
   for (let i = 0; at && i <= MAX_VOUCHED; i++) {
     if (at.publicKey === hostKey) return null;
+    if ((at.status ?? 'approved') !== 'approved') return null;
     if (listed.includes(at.publicKey)) return i ? [accountId, at.publicKey, ...lines].join('\n') : null;
-    if (!at.approvedBy || !at.approvalSig) return null;
+    if (!at.approvedBy || !at.approvalSig || (at.status ?? 'approved') !== 'approved') return null;
     lines.unshift(at.id, at.publicKey, at.approvalSig);
     at = byId.get(at.approvedBy);
   }

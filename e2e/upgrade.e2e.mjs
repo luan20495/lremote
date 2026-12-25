@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
+import { approveIn, openDoorIn } from './viewer.mjs';
 
 const NEW = resolve(import.meta.dirname, '..');
 const OLD = resolve(process.env.OLD ?? '');
@@ -92,9 +93,7 @@ const control = async (from, name) => {
 const approve = async (by, name) => {
   const card = by.ui.locator('.card.warn', { hasText: name });
   const shown = await until('code', () => card.locator('b.code').textContent());
-  await card.getByRole('button', { name: 'Duyệt' }).click();
-  const box = by.ui.locator('dialog');
-  if (await box.count()) for (const label of ['Giống hệt, duyệt', 'Duyệt']) if (await box.getByRole('button', { name: label }).count()) { await box.getByRole('button', { name: label }).first().click(); break; }
+  await approveIn(by.ui, PASS, 'Duyệt');
   return shown;
 };
 const letIn = async (by) => {
@@ -102,7 +101,7 @@ const letIn = async (by) => {
   if (await by.ui.getByText('Một thiết bị mới đăng nhập được tới').count()) await by.ui.reload();
   // From 0.1.10 on, new devices need no open door.
   const door = by.ui.getByRole('button', { name: 'Cho thiết bị mới vào từ internet, 10 phút' });
-  if (await door.isVisible()) await door.click();
+  if (await door.isVisible()) await openDoorIn(by.ui, PASS);
 };
 
 let failed = false;
@@ -167,7 +166,7 @@ try {
     await W.page.getByLabel('Mật khẩu', { exact: true }).fill(PASS);
     await W.page.locator('button.primary').click();
     await until('request on A', () => A.ui.locator('.card.warn b.code').first().isVisible());
-    await A.ui.locator('.card.warn').getByRole('button', { name: 'Duyệt' }).click();
+    await approveIn(A.ui, PASS, 'Duyệt');
     await webControls(W.page, 'PC A');
     return databases(W.page);
   });

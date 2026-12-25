@@ -63,25 +63,29 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `GET /health` | nothing | | `{name, protocol}` |
 | `POST /auth/nonce` | nothing | `{}` | `{nonce}`, single use, valid for 2 minutes |
 | `POST /auth/register` | nothing | `{email, password, nonce, signature, device, signupCode?}` | `AuthResult` with `recoveryCodes`, shown only once |
-| `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending` |
-| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token |
-| `POST /pairing` | token | `{}` | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
+| `POST /auth/login` | nothing | the same without `signupCode` | `AuthResult`; a new device is `pending`. `code_needed`: the password is right and the account has a second step; send it all again, with a new nonce and signature, and `code` (authenticator app or recovery code) |
+| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token. `sign_in_again`: a browser has been signed in for a day; send it again with `password`, and `code` where asked |
+| `POST /pairing` | token | `{password}` | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
 | `GET /me` | token, pending allowed | | `Me` |
 | `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
-| `POST /auth/password` | token | `{current, next}` | `{ok}` |
-| `POST /auth/recovery-codes` | token | `{password}` | `{recoveryCodes}`; all old codes stop working |
+| `POST /auth/password` | token | `{current, next, code?}` | `{ok}` |
+| `POST /auth/second` | token | `{password}` | `{secret, uri}` for an authenticator app. Nothing is on yet |
+| `POST /auth/second/on` | token | `{code}` | `{ok}`; the code proves that the app has the secret |
+| `POST /auth/second/off` | token | `{password, code}` | `{ok}`; a recovery code will do |
+| `POST /auth/recovery-codes` | token | `{password, code?}` | `{recoveryCodes}`; all old codes stop working |
 | `GET /devices` | token | | `DeviceView[]`, including revoked ones |
-| `POST /devices/:id/approve` | token | `{signature}` | 204 |
+| `POST /devices/:id/approve` | token | `{signature, password}` | 204 |
+| `POST /devices/:id/revoke` | token | `{password, cascade: true}` or `{password, keep: [ids]}` | 204. `also_let_in` (409): the device has let in others that `keep` does not name |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
-| `DELETE /devices/:id?cascade=1` | token | | 204. Rejects, revokes, or signs oneself out |
-| `GET /history` | token | | `HistoryItem[]`, the latest 100 |
+| `DELETE /devices/:id` | token | | 204. Turns away a pending device, or signs oneself out |
+| `GET /history` | token | | `HistoryItem[]`: the latest 200, and the latest 50 lines about sign-ins apart. `count`: failures of one day and address, joined. `place`: address, and country where known |
 | `GET /ice` | token | | `{iceServers, relayLeft?}` for `RTCPeerConnection`. Metered TURN is in the list only while the device is in a session whose host counts its traffic, and `relayLeft` is above 0. Ask after `session.open` |
 | `GET /relay` | token | | `{used, limit, days}` in bytes, or `null` when nothing is metered |
 | `GET /channel`, `POST /channel` | see section 6 | | message link over HTTPS |
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `bad_code`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
 
 Use `PASSWORD_MIN` and `passwordProblem()` for new passwords. Never hard-code the length in an interface.
 
@@ -122,8 +126,9 @@ First message, within 10 seconds: `{"t":"auth","token":"...","role":"ui","v":1}`
 | `{t:'session.resume', sessionId}` for each running session, right after reconnecting | the missed messages, or `session.ended` if the session is gone |
 | the same again, if you still have that session | `{t:'session.back', sessionId}`: the other side returned to a session the server had given up on |
 | `{t:'relay', sessionId, bytes}` from the host, about every 10 seconds while TURN is in use | `{t:'relay.left', bytes}` |
-| | `{t:'error', code, sessionId?}`: `host_offline`, `same_device`, `device_pending`, `unsupported_version` |
+| | `{t:'error', code, sessionId?}`: `host_offline`, `same_device`, `device_pending`, `sign_in_again`, `unsupported_version` |
 | | `{t:'signed-out'}`: the device was revoked |
+| | `{t:'alert', kind, detail, place}`: something the owner should hear about at once; `alertText()` has the words |
 
 Close codes: 4001 expired or not signed in, 4003 revoked, 4008 too fast (400 messages per 10 seconds), 4010 wrong version. Reconnect with growing delays.
 
@@ -184,10 +189,10 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 | `offer`, `go`, `no` | A file (name, size) or a text; the other side takes it or says why not (`FILE_PROBLEMS`) |
 | binary, `got`, `end`, `done` | The content, how much of it has been written, the last part, and that it is stored |
 | `stop` | Either side gives up |
-| `ask`, `show`, `answer` | The viewer asks for files of the host. Where the host can, it opens the system's own file window, and the viewer chooses in it like someone at the machine. A viewer takes only files it asked for |
+| `ask`, `show`, `answer` | The viewer asks for files of the host. Where the host can, it opens the system's own file window, and the viewer chooses in it like someone at the machine. A viewer takes only files it asked for: one `answer` to each `ask`, 200 files at most |
 | `pace` | Bytes a second while the session goes through a relay |
 
-The receiver never uses a name as a path: `safeFileName()` first, then a new file in the downloads folder, never over an existing one.
+The receiver never uses a name as a path: `safeFileName()` first, then a new file in the downloads folder, never over an existing one. Kinds that act by themselves in a folder (`isTrickyFile()`) are refused with `kind`, and what arrives gets the system's mark for downloads.
 
 `SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
 
@@ -198,6 +203,10 @@ The receiver never uses a name as a path: `safeFileName()` first, then a new fil
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.18: account changes need the password. **Apps before 0.1.18 can no longer approve, revoke or let devices in** (`password_needed`); everything else goes on working for them, sessions included.
+  - `password` for approving, revoking and `/pairing`; `POST /devices/:id/revoke` in place of `DELETE` for other people's devices; the second step; `sign_in_again`; `alert`; `place` and `count` in the history. ▸ Ask for the password, show `code_needed`, `signInAgain` and `alert`.
+  - `isTrusted()` refuses a chain through a revoked device; `vouchFor()` takes one approval only.
+  - `kind` in `FILE_PROBLEMS`.
 - v1, desktop 0.1.17, backward compatible: channel `files`, `clip-long`, and `shrunk`, `quantiser`, `roomKbps` in `stats`. A host or viewer without the channel simply has no files; `session.files` stays empty. ▸ Say so while `stats.shrunk` is true. ▸ Offer `session.files` and `takeFile`; without `takeFile` a viewer only sends. ▸ Show a note on `clipboardLong` and when `sendClipboard()` returns false.
 - v1, desktop 0.1.16, backward compatible: up to eight devices control one machine at the same time, each in a session of its own. No new messages. `busy` now means that eight are there already, and a device that opens a second session still replaces its first. The `clip` of one device also goes to the others. For whoever embeds `HostAgent`: `sessions` in place of one session, and `HostBridge.seat()` gives each device its own capture, input and guard.
 - v1, desktop 0.1.15, backward compatible: `relay` and `pace` in `view`. `ViewerSession` sends both by itself once `restAfter` is set; without it a session never rests. ▸ Offer `REST_CHOICES`, and say so while `stats.pace` is not `full`.

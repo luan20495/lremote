@@ -14,7 +14,7 @@ export function ResetPassword({ onClose, onDone }: { onClose: () => void; onDone
   return (
     <Dialog onClose={onClose}>
       <h1>Đặt lại mật khẩu</h1>
-      <p>Làm được ở đây vì máy này đang làm máy chủ. Không cần mật khẩu cũ.</p>
+      <p>Làm được ở đây vì máy này đang làm máy chủ. Không cần mật khẩu cũ. Xác thực hai bước, nếu đang bật, sẽ tắt; bật lại trong Cài đặt.</p>
       <form noValidate onSubmit={(e) => {
         e.preventDefault();
         const weak = passwordProblem(next);

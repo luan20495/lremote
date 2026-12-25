@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-25, desktop version 0.1.17. Its packages were built from `main` at `262ded0`, those of 0.1.16 at `95aa0c7`. Earlier ones came from `f01dd77` (0.1.13), and from `7b64c59` (0.1.14) and `f159173` (0.1.15) on the branch `fix/relay-delay`, which `main` contains as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.18. The packages of 0.1.17 were built from `main` at `262ded0`, those of 0.1.16 at `95aa0c7`. Earlier ones came from `f01dd77` (0.1.13), and from `7b64c59` (0.1.14) and `f159173` (0.1.15) on the branch `fix/relay-delay`, which `main` contains as one commit a version. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -30,6 +30,7 @@ As of 2026-12-25, desktop version 0.1.17. Its packages were built from `main` at
 | Web app | Controls a PC from an iPhone over the internet; clicks and typing with the iPhone keyboard work (0.1.12) | Full sessions in Chromium and Electron. Its own on-screen keyboard (0.1.13) and new interface (0.1.16) have run on an emulated iPhone and iPad only |
 | Several devices controlling one machine (0.1.16) | Nothing yet | Three apps on Linux and on GitHub's Windows Server 2025: typing, dragging, leaving, the sign, administrator windows and unlocking with two devices connected |
 | Files both ways, long clipboard text, full control asked once (0.1.17) | Nothing yet | Two apps on Linux and on GitHub's Windows Server 2025, the web app in Chromium; updating from 0.1.16 with the real installers. Not yet: a Mac, and the Windows prompt itself, which GitHub's machines answer by themselves |
+| Second step, password for account changes, notices, daily web sign-in (0.1.18) | Nothing yet | Apps on Linux, the web app in Chromium; the server alone against floods of sign-ins and silent connections |
 | Phone and tablet app | Nothing yet | Full sessions in a touch-emulating browser. Opens to its sign-in screen on an Android emulator and the iPhone and iPad Simulators |
 | Internet route | A real Cloudflare Tunnel and Cloudflare TURN between two networks, 57 to 81 ms (0.1.9) | Simulated networks with a local coturn. The traffic limit, against an imitation of Cloudflare |
 
@@ -153,6 +154,7 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-25 | Next, in this order of care: a direct route, full colour for text, covering the PC's screen (it must never stay covered after a session), a virtual display. Nothing is bought without asking |
 | 2026-12-25 | Order of a release: finish and test, commit, merge into `main`, and only then build the installers, from that commit on `main` |
 | 2026-12-25 | The repository is public. Nothing about anyone's machines, addresses, networks or accounts goes into code, documents, test data, commits or workflow logs; examples use `example.com` and the addresses reserved for documentation. It has no licence, so nobody may reuse the code; adding one is the product owner's decision |
+| 2026-12-25 | Security before new features: the encryption both ways is tightened as far as it goes. A second step for new devices, the web app asks the password once a day, and later Face ID or a fingerprint at the start of every session and Cloudflare's code by email in front of the web page ([security](docs/DESIGN.md#3-security), first part in 0.1.18) |
 | 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
 ## Running the server
@@ -174,7 +176,8 @@ To reach it from the internet, follow [docs/vi/INTERNET.md](docs/vi/INTERNET.md)
 
 1. Finish the first tests on real Mac and Windows machines and fix what they show. If it is not smooth enough, rewrite only capture and encoding natively.
 2. Unattended access. The server can already start with Windows, before anyone signs in ([how](docs/WINDOWS-SERVICE.md)). Still open: the sign-in screen after a restart.
-3. A direct route through a port that a person opens in a router, full colour for text, covering the controlled PC's screen, a virtual display ([details](docs/DESIGN.md#7-next-work-in-order)).
-4. Signed builds, then automatic updates.
+3. Security, second part: the password no longer readable for Cloudflare when an app signs in, Face ID or a fingerprint at every session, Cloudflare Access in front of the web page.
+4. A direct route through a port that a person opens in a router, full colour for text, covering the controlled PC's screen, a virtual display ([details](docs/DESIGN.md#7-next-work-in-order)).
+5. Signed builds, then automatic updates.
 
 [docs/DESIGN.md](docs/DESIGN.md) lists every known limit with what it would take to lift it, and the costs of signing and hosting.

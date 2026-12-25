@@ -25,6 +25,8 @@ export interface Me {
   accountId: string;
   email: string;
   device: DeviceView;
+  /** New devices also need a code from an authenticator app. Missing: this server does not know that step yet. */
+  secondStep?: boolean;
 }
 
 export interface AuthResult {
@@ -48,6 +50,17 @@ export interface HistoryItem {
   kind: string;
   deviceName: string | null;
   detail: string | null;
+  /** The address it came from, and the country when Cloudflare names one: "203.0.113.5 VN". */
+  place?: string | null;
+  /** The same thing this often on one day from one place; `at` is the last time. */
+  count?: number;
+}
+
+/** What the owner should hear about at once, on every approved device but the one that did it. `kind` as in the history. */
+export interface Alert {
+  kind: string;
+  detail: string | null;
+  place: string | null;
 }
 
 export interface IceAnswer {
@@ -67,6 +80,7 @@ export type ServerMessage =
   | { t: 'ready' }
   | { t: 'devices' }
   | { t: 'signed-out' }
+  | ({ t: 'alert' } & Alert)
   | { t: 'session.incoming'; sessionId: string; from: string }
   | { t: 'signal'; sessionId: string; from: string; body: string; sig: string }
   | { t: 'session.ended'; sessionId: string; reason: string }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, safeFileName, type DeviceCert, type InputEvent,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, isTrickyFile, safeFileName, type DeviceCert, type InputEvent,
 } from './index.js';
 
 const ACC = 'acc';
@@ -196,7 +196,9 @@ test('guarded input: a device that one on the list approved is accepted too, but
   const way = (id: string, all = certs, listed = [mac.publicKey]) => vouchFor('acc', id, all, listed, pc.publicKey);
   assert.equal(way('mac'), null, 'on the list already');
   assert.equal(await attempt(phone, way('phone')), true);
-  assert.equal(await attempt(tablet, way('tablet')), true, 'through two approvals');
+  assert.equal(way('tablet'), null, 'only a device on the list itself brings one in');
+  assert.equal(await attempt(tablet, ['acc', mac.publicKey, 'phone', phone.publicKey, PHONE.approvalSig, 'tablet', tablet.publicKey, TABLET.approvalSig].join('\n')), false, 'said by force');
+  assert.equal(vouchFor('acc', 'phone', [PC, { ...MAC, status: 'revoked' }, { ...PHONE, status: 'approved' }], [mac.publicKey], pc.publicKey), null, 'by a device that was taken out');
   assert.equal(await attempt(phone, null), false);
   assert.equal(await attempt(thief, way('phone')), false, 'somebody else with those approvals');
   assert.equal(way('phone', [PC, MAC, await cert('phone', phone, 'pc', pc)]), null, 'approved on the machine itself');
@@ -207,9 +209,13 @@ test('guarded input: a device that one on the list approved is accepted too, but
   assert.equal(await attempt(phone, way('phone', [PC, MAC, await cert('phone', phone, 'mac', mac, 'other')])), false, 'an approval for another account');
 });
 test('files: names that are safe on every system', () => {
-  for (const [from, to] of [['báo cáo.pdf', 'báo cáo.pdf'], ['..\\..\\Startup\\x.bat', '_.._Startup_x.bat'], ['/etc/passwd', '_etc_passwd'], ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['a\u202Etxt.exe', 'atxt.exe'], ['  .bashrc', 'bashrc'], ['x. . ', 'x'], ['', 'file'], ['a:b?.txt', 'a_b_.txt'], ['...', 'file']] as const) assert.equal(safeFileName(from), to, JSON.stringify(from));
+  for (const [from, to] of [['báo cáo.pdf', 'báo cáo.pdf'], ['..\\..\\Startup\\x.bat', '_.._Startup_x.bat'], ['/etc/passwd', '_etc_passwd'], ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['a\u202Etxt.exe', 'atxt.exe'], ['  .bashrc', 'bashrc'], ['x. . ', 'x'], ['', 'file'], ['a:b?.txt', 'a_b_.txt'], ['...', 'file'], ['CONIN$', '_CONIN$'], ['NUL .txt', '_NUL .txt']] as const) assert.equal(safeFileName(from), to, JSON.stringify(from));
   const long = safeFileName(`${'ế'.repeat(300)}.docx`);
   assert.ok(new TextEncoder().encode(long).length <= 200 && long.endsWith('ế.docx'));
+});
+test('files: kinds that a system acts on by itself', () => {
+  for (const name of ['x.lnk', 'X.URL', 'desktop.ini', 'a.library-ms', 'b.scf', 'c.lnk. ', 'autorun.inf', 'd.webloc']) assert.equal(isTrickyFile(name), true, name);
+  for (const name of ['x.pdf', 'settings.ini', 'lnk', 'link.txt', 'setup.exe', 'a.url.txt', 'ảnh.png']) assert.equal(isTrickyFile(name), false, name);
 });
 test('files: messages from the other side are checked', () => {
   const parse = (m: unknown) => parseFileMessage(JSON.stringify(m));
