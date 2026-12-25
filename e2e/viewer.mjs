@@ -22,16 +22,16 @@ export async function launchViewer({ data, env = {}, ...account }) {
   return {
     app, page, id,
     key: () => page.evaluate(() => c.identity.publicKey),
-    /** Starts to control the first machine that takes it. */
-    async open() {
+    /** Starts to control the first machine that takes it. `rtc`: for the RTCPeerConnection. */
+    async open(rtc = {}) {
       await page.waitForFunction(async () => (await c.reloadMe()).device.status === 'approved');
-      await page.evaluate(async () => {
+      await page.evaluate(async (rtc) => {
         window.ended = null;
-        const s = (window.session = new nd.ViewerSession(c, (await c.devices()).find((d) => d.hosting), { viewerIsMac: false }));
+        const s = (window.session = new nd.ViewerSession(c, (await c.devices()).find((d) => d.hosting), { viewerIsMac: false, rtc }));
         s.on('state', (e) => { if (e.state === 'ended') window.ended = e.reason; });
         s.on('stream', (st) => { document.getElementById('video').srcObject = st; });
         await s.start();
-      });
+      }, rtc);
     },
     connected: () => page.evaluate(() => session.state === 'connected' && !!session.info?.canInput && document.getElementById('video').videoWidth > 0),
     ended: () => page.evaluate(() => window.ended),
