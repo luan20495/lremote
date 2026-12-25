@@ -105,7 +105,9 @@ const control = async (from, name, administrator = false) => {
   await until(`${name} is ready`, () => row.getByRole('button', { name: 'Điều khiển' }).isEnabled(), 90_000);
   await row.getByRole('button', { name: 'Điều khiển' }).click();
   const remote = await from.win('remote');
-  await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000);
+  await until(`a picture of ${name}`, () => remote.evaluate(() => window.session?.state === 'connected' && document.querySelector('video').videoWidth > 0), 60_000).catch(async (e) => {
+    throw new Error(`${e.message}; the window says: ${await remote.evaluate(() => `${window.session?.state} ${window.session?.reason ?? ''} ${document.querySelector('video')?.videoWidth} ${document.body.innerText}`)}; ${name} says: ${await A.ui.locator('body').innerText()}`);
+  });
   if (administrator) await until('the helper accepts the device', () => remote.evaluate(() => window.session.reachesAdministrator), 20_000);
   await remote.evaluate(() => window.session.end());
   await sleep(500);
