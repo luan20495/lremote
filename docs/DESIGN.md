@@ -61,6 +61,25 @@ Known weak points: a stolen device that is approved and unlocked controls every 
 - **The session itself breaks:** the desktop viewer connects again by itself for about ten minutes.
 - If the server is on the internet and both machines are offline, no new session can start. Set a fallback address in Settings when the server also has a local one.
 
+### Several devices at once
+
+Up to eight devices of the account can control one machine at the same time (`MAX_SESSIONS`). Nobody is pushed out.
+
+- **One pointer, one keyboard.** The pointer goes where the last device put it. While one device holds a mouse button, the others cannot move, click or scroll; after 3 seconds without an event from it they can. Shift, Control, Alt and Command count only for the device that holds them: they are lifted while another one types and come back for their owner. A device that leaves lets go of its own keys and no others. The rules are in `Crew` in `src/main/input/types.ts`, and again in `service/press.c` for administrator windows. A device that goes the ordinary way next to one that uses the helper is the exception: these two do not know of each other's keys.
+- **The sign** lists everyone, on each display that somebody looks at. Its button ends all sessions.
+- **Clipboard:** the machine has one, so what one device puts there goes to the others too.
+- **Picture:** the screen is captured once for all that show it at the same rate (`shared-capture.ts`). It is encoded for each device, because each has a network, a quality and a display of its own. A capture that others use already gives nothing until the screen changes, so a newcomer borrows the newest picture (`steady.ts`).
+- **Relay:** its limits hold for the machine, not for each device. The devices that use the relay now share them equally; one that nobody has touched for a while leaves seven eighths of its part to the others, and one with a hidden window all of it.
+
+| Controlled machine, 1280×720 at 60 fps, software encoding (`npm run bench:viewers`) | Nobody | 1 device | 2 | 3 |
+|---|---|---|---|---|
+| Scrolling text, processor, share of one core | 35% | 66% | 78% | 91% |
+| Film, processor | 32% | 75% | 109% | 142% |
+| Film, sent directly | 0 | 11.8 Mb/s | 26.2 | 40.7 |
+| Film, sent through a relay | 0 | 8.0 Mb/s | 7.8 | 7.6 |
+
+A hardware encoder takes most of this off the processor, but graphics cards limit how many pictures they encode at once; above that, WebRTC encodes in software. Not measured on a real PC.
+
 ### Keeping Cloudflare TURN free
 
 Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (read at developers.cloudflare.com on 2026-12-24). So LRemote has its own.

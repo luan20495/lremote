@@ -182,6 +182,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.16, backward compatible: up to eight devices control one machine at the same time, each in a session of its own. No new messages. `busy` now means that eight are there already, and a device that opens a second session still replaces its first. The `clip` of one device also goes to the others. For whoever embeds `HostAgent`: `sessions` in place of one session, and `HostBridge.seat()` gives each device its own capture, input and guard.
 - v1, desktop 0.1.15, backward compatible: `relay` and `pace` in `view`. `ViewerSession` sends both by itself once `restAfter` is set; without it a session never rests. ▸ Offer `REST_CHOICES`, and say so while `stats.pace` is not `full`.
 - v1, desktop 0.1.12, backward compatible: `guard` also reaches administrator prompts and the lock screen, whose picture comes on the same video track. No new messages.
 - v1, desktop 0.1.11, backward compatible: `guard` on `control` and encrypted input. `ViewerSession` does it all by itself; `reachesAdministrator` says whether it is in use. ▸ In the text for `refused`, name the switch in the PC's Settings.

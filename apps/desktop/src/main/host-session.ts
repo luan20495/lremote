@@ -145,6 +145,7 @@ export class HostControl {
     if (!wanted) return;
     const c = (this.cursor = utilityProcess.fork(join(DIST, 'cursor-process.mjs'), [], { serviceName: `${APP_NAME} Pointer`, stdio: 'pipe' }));
     c.stderr?.on('data', (d: Buffer) => console.error('pointer:', d.toString().trim()));
+    c.on('exit', () => this.cursor === c && (this.cursor = null));
     c.on('message', (m: FromCursor) => {
       if (this.cursor !== c) return;
       const shown = new Set([...this.seats.values()].map((s) => s.displayId));
