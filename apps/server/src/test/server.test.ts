@@ -796,7 +796,7 @@ test('texts signed under the new name are accepted as well as the old one', asyn
   const forged = await sign(second.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
   assert.equal((await post(`/devices/${me.id}/approve`, { signature: forged, password: PASS }, a.body!['token'])).status, 400);
   const good = await sign(first.privateKey, approvalMessage(accountId, me.id, second.publicKey, 'lremote'));
-  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good, password: PASS }, a.body!['token'])).status, 204);
+  assert.equal((await post(`/devices/${me.id}/approve`, { signature: good, password: PASS }, a.body!['token'])).status, 200);
 });
 
 test('a stranger cannot stop the server with a broken address, or fill its memory before signing in', async () => {
