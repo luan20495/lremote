@@ -90,7 +90,8 @@ export class Passwords {
       this.lost = true;
       return;
     }
-    for (const a of await this.db.query("select id, email, password_hash from accounts where record is null and password_hash <> ''")) {
+    // This version leaves the old field empty, so whatever stands there is newer: someone went back to 0.1.18 for a while and set a password.
+    for (const a of await this.db.query("select id, email, password_hash from accounts where password_hash <> ''")) {
       const old = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)$/.exec(a['password_hash']);
       if (!old) { console.error('passwords: an account has a hash of an unknown kind; reset its password on this machine'); continue; }
       const url = (b64: string) => Buffer.from(b64, 'base64').toString('base64url');

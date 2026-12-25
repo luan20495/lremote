@@ -1367,7 +1367,14 @@ test('accounts from before 0.1.19 move over by themselves, and apps from before 
   const row = (await after.query('select password_hash, record, salt from accounts'))[0]!;
   assert.equal(row['password_hash'], '');
   assert.ok(row['record'].length > 200 && row['salt'].length === 22);
+  // Back to 0.1.18 for a while, where the person set a password on the server machine: that one counts from now on.
+  const [salt, back] = [randomBytes(16), 'set on the way back 2026'];
+  await after.query('update accounts set password_hash = $1', [await argon2id({ password: back, salt, parallelism: 1, iterations: 2, memorySize: 19_456, hashLength: 32, outputType: 'encoded' })]);
   await after.close();
+  s = await start(config());
+  await assert.rejects(make().login(at(s.url, { password: 'the next long password 2026' })), code('bad_credentials'));
+  assert.equal((await make().login(at(s.url, { password: back, name: 'Laptop' }))).device.status, 'pending');
+  await s.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
