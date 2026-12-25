@@ -8,7 +8,7 @@ import { CONFIG, webSignInOver } from './auth.js';
 import type { Config } from './config.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, RateLimiter, TokenStore } from './limits.js';
-import { isOutside, limitKey, placeOf, upgradeAddress } from './origin.js';
+import { isOutside, limitKey, networkKey, placeOf, upgradeAddress } from './origin.js';
 import { Presence, type Conn } from './presence.js';
 import { RelayMeter } from './relay-meter.js';
 import { TurnService } from './turn.js';
@@ -35,10 +35,10 @@ interface Session {
   relayedAt: number;
 }
 /**
- * Sockets that have not signed in yet. Strangers can open these, so there is a ceiling: for each address, for all of the
+ * Sockets that have not signed in yet. Strangers can open these, so there is a ceiling: for each address, for each network, for all of the
  * internet together, and, with room to spare, for all including the local network.
  */
-const MAX_STRANGERS = { address: 6, outside: 150, all: 200 };
+const MAX_STRANGERS = { address: 6, network: 12, outside: 150, all: 200 };
 const SIGN_IN_MS = 10_000;
 /** Before signing in there is one short message to send. Anything larger or more only costs the server memory. */
 const STRANGER_BYTES = 4096;
@@ -83,14 +83,16 @@ export class Gateway {
       }
       const address = upgradeAddress(req, this.config.trustProxy);
       const [key, outside] = [limitKey(address), isOutside(req, this.config.trustProxy)];
+      const network = networkKey(key);
+      const full = (k: string, most: number) => (this.strangers.get(k) ?? 0) >= most * this.config.ipLimitScale;
       try {
         this.limiter.hit(`ws:${key}`, 300 * this.config.ipLimitScale, 900_000);
-        if ((this.strangers.get(key) ?? 0) >= MAX_STRANGERS.address * this.config.ipLimitScale || this.strangersAll >= MAX_STRANGERS.all || (outside && this.strangersOutside >= MAX_STRANGERS.outside)) throw new Error();
+        if (full(key, MAX_STRANGERS.address) || full(network, MAX_STRANGERS.network) || this.strangersAll >= MAX_STRANGERS.all || (outside && this.strangersOutside >= MAX_STRANGERS.outside)) throw new Error();
       } catch {
         socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         return;
       }
-      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws, { key, outside, place: placeOf(address, req, outside) }));
+      this.wss!.handleUpgrade(req, socket, head, (ws) => this.accept(ws, { keys: [...new Set([key, network])], outside, place: placeOf(address, req, outside) }));
     });
   }
 
@@ -265,7 +267,7 @@ export class Gateway {
     }
   }
 
-  private accept(ws: WebSocket, from: { key: string; outside: boolean; place: string }): void {
+  private accept(ws: WebSocket, from: { keys: string[]; outside: boolean; place: string }): void {
     this.wss!.emit('connection', ws);
     let conn: Conn | null = null;
     let busy = Promise.resolve();
@@ -274,9 +276,11 @@ export class Gateway {
     let endReason = 'disconnected';
     const refill = setInterval(() => (budget = 400), 10_000);
     const count = (n: 1 | -1) => {
-      const left = (this.strangers.get(from.key) ?? 0) + n;
-      if (left > 0) this.strangers.set(from.key, left);
-      else this.strangers.delete(from.key);
+      for (const key of from.keys) {
+        const left = (this.strangers.get(key) ?? 0) + n;
+        if (left > 0) this.strangers.set(key, left);
+        else this.strangers.delete(key);
+      }
       this.strangersAll += n;
       if (from.outside) this.strangersOutside += n;
     };

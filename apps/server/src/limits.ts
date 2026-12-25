@@ -41,6 +41,9 @@ export class RateLimiter {
   private save(sql: string, params: unknown[]): void {
     if (this.db) this.saving = this.saving.then(() => this.db!.query(sql, params)).catch((e: Error) => console.error('limits:', e.message));
   }
+  prune(): void {
+    this.save('delete from limits where reset < $1', [Date.now()]);
+  }
   /** Everything is written. */
   settled(): Promise<unknown> {
     return this.saving;

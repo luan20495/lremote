@@ -41,7 +41,8 @@ export interface FileRules {
   files(): Promise<boolean> | boolean;
   /** Before a file is offered or taken: null, or the reason against it. */
   refuse?(size: number, out: boolean): FileProblem | null;
-  accept(name: string, size: number): Promise<FileSink>;
+  /** `more`: something else is on its way at the same time. */
+  accept(name: string, size: number, more: boolean): Promise<FileSink>;
   /** Long texts are part of the shared clipboard. */
   texts(): Promise<boolean> | boolean;
 }
@@ -339,7 +340,7 @@ export class FileLink extends Emitter<Events> {
       } else {
         const why = !(await this.rules.files()) ? 'off' : isTrickyFile(m.name) ? 'kind' : (this.rules.refuse?.(m.size, false) ?? null);
         if (why) throw new FileRefusal(why);
-        i.sink = await this.rules.accept(m.name, m.size);
+        i.sink = await this.rules.accept(m.name, m.size, this.incoming.size > 1 || this.outgoing.length > 0);
         this.list(i);
       }
       // Stopped in the meantime.
@@ -469,5 +470,35 @@ export class FileLink extends Emitter<Events> {
       if (at - t0 > 500) t.speed = ((t.moved - n0) / (at - t0)) * 1000;
     }
     this.emit('change', this.transfers.map(({ key, out, name, size, moved, state, why, speed }) => ({ key, out, name, size, moved, state, speed, ...(why ? { why } : {}) })));
+  }
+}
+
+/** From one window for choosing over there. */
+const MOST_FILES = 200;
+/** How long the other machine may take between two of them. After that, only a new question lets more in. */
+const BETWEEN_FILES_MS = 60_000;
+/** What the controlling side has asked for, so that a machine that was taken over cannot leave files there. One answer to each question. */
+export class WantedFiles {
+  private open = false;
+  private left = 0;
+  private until = 0;
+
+  asked(): void {
+    this.open = true;
+  }
+  answered(count: number): void {
+    this.left = this.open ? Math.min(count, MOST_FILES) : 0;
+    this.open = false;
+    this.rested();
+  }
+  /** Nothing is on its way any more. */
+  rested(): void {
+    this.until = Date.now() + BETWEEN_FILES_MS;
+  }
+  /** Whether one more file may come. `busy`: something else is on its way. */
+  take(busy: boolean): boolean {
+    if (this.left <= 0 || !(busy || Date.now() < this.until)) return false;
+    this.left--;
+    return true;
   }
 }

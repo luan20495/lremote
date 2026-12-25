@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import type { IceAnswer } from '@lremote/protocol';
 import { CONFIG } from './auth.js';
 import type { Config } from './config.js';
+import { Db } from './db.js';
 
 type IceServer = IceAnswer['iceServers'][number];
 
@@ -15,7 +16,7 @@ export class TurnService {
   private readonly cache = new Map<string, { at: number; servers: IceServer[] }>();
   private readonly asking = new Map<string, Promise<IceServer[]>>();
 
-  constructor(@Inject(CONFIG) private readonly config: Config) {}
+  constructor(@Inject(CONFIG) private readonly config: Config, @Inject(Db) private readonly db: Db) {}
 
   /** `metered`: Cloudflare's TURN may be used, because the session counts its traffic and the limit is not reached. */
   async servers(deviceId: string, metered: boolean): Promise<IceServer[]> {
@@ -34,10 +35,10 @@ export class TurnService {
   /** A device that was taken out could go on relaying its own traffic for hours, on the owner's account. */
   async drop(deviceId: string): Promise<void> {
     const { cloudflareTurn } = this.config;
-    const servers = this.cache.get(deviceId)?.servers ?? [];
     this.cache.delete(deviceId);
     if (!cloudflareTurn) return;
-    for (const username of new Set(servers.flatMap((s) => s.username ?? []))) {
+    // Written down, because new ones are made every hour and each lasts for twelve, a restart of the server included.
+    for (const { name: username } of await this.db.query('delete from relay_names where device_id = $1 returning name, until', [deviceId])) {
       const r = await fetch(`${this.config.cloudflareUrl}/v1/turn/keys/${cloudflareTurn.keyId}/credentials/${encodeURIComponent(username)}/revoke`, {
         method: 'POST', headers: { authorization: `Bearer ${cloudflareTurn.apiToken}` }, signal: AbortSignal.timeout(5000),
       }).catch(() => null);
@@ -47,7 +48,7 @@ export class TurnService {
 
   private async cloudflare(deviceId: string): Promise<IceServer[]> {
     const old = this.cache.get(deviceId);
-    if (old && Date.now() - old.at < 3_600_000) return old.servers;
+    if (old && Date.now() - old.at < this.config.turnKeepMs) return old.servers;
     const asking = this.asking.get(deviceId) ?? this.askCloudflare(deviceId).finally(() => this.asking.delete(deviceId));
     this.asking.set(deviceId, asking);
     try {
@@ -73,6 +74,13 @@ export class TurnService {
       return urls.length ? [{ urls, ...(s.username && s.credential ? { username: s.username, credential: s.credential } : {}) }] : [];
     });
     if (!servers.length) throw new Error('no servers in the response');
+    for (const name of new Set(servers.flatMap((s) => s.username ?? []))) await this.db.query('insert into relay_names(name, device_id, until) values ($1,$2,$3) on conflict (name) do nothing', [name, deviceId, Date.now() + TTL * 1000]);
+    await this.db.query('delete from relay_names where until < $1', [Date.now()]);
+    // Taken out while Cloudflare was answering.
+    if ((await this.db.query('select status from devices where id = $1', [deviceId]))[0]?.['status'] !== 'approved') {
+      await this.drop(deviceId);
+      return [];
+    }
     for (const [id, c] of this.cache) if (Date.now() - c.at > TTL * 1000) this.cache.delete(id);
     this.cache.set(deviceId, { at: Date.now(), servers });
     return servers;

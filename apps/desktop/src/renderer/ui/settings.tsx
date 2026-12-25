@@ -67,7 +67,7 @@ function SecondStep({ on, onMe }: { on: boolean; onMe: (me: Me) => void }) {
       <p className="muted small">Thiết bị đã duyệt không bị hỏi mã khi kết nối.</p>
       <button onClick={() => setAsking(true)}>{on ? 'Tắt xác thực hai bước' : 'Bật xác thực hai bước'}</button>
       {asking && (on
-        ? <Confirm title="Tắt xác thực hai bước?" button="Tắt" danger code onClose={() => setAsking(false)} run={async (password, code) => onMe(await client.turnOffSecondStep(password, code.trim()))}><p>Từ đó chỉ cần mật khẩu là một thiết bị mới xin vào được.</p></Confirm>
+        ? <Confirm title="Tắt xác thực hai bước?" button="Tắt" danger code="recovery" onClose={() => setAsking(false)} run={async (password, code) => onMe(await client.turnOffSecondStep(password, code.trim()))}><p>Từ đó chỉ cần mật khẩu là một thiết bị mới xin vào được.</p></Confirm>
         : <Confirm title="Bật xác thực hai bước" button="Tiếp tục" onClose={() => setAsking(false)} run={async (password) => setOffer(await client.offerSecondStep(password))} />)}
       {offer && <SetUpSecondStep {...offer} onClose={() => setOffer(null)} onMe={onMe} />}
     </div>

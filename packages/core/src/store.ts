@@ -16,6 +16,10 @@ export interface Identity {
   revoked: string[];
   /** Approvals by revoked devices no longer count here; see LRemoteClient.learn(). */
   strict?: boolean;
+  /** Devices that were approved in an earlier list, by id. Only those can be kept when the one that let them in goes. */
+  seen?: string[];
+  /** Kept by themselves when this machine moved to `strict`: the owner should look at them once. */
+  review?: string[];
 }
 
 export interface IdentityStore {

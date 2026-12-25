@@ -36,6 +36,7 @@ function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) =>
   const live = list?.filter((d) => d.status === 'approved') ?? [];
   const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} all={live} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
   const others = live.filter((d) => !d.canHost);
+  const review = client.toReview(live);
   return (
     <div className="app">
       <header><img className="logo" src="logo.svg" alt={APP_NAME} /><span className={`dot ${link === 'online' ? 'on' : ''}`} /><span className="muted small">{link === 'online' ? 'Đã nối máy chủ' : 'Đang nối lại máy chủ…'}</span>
@@ -45,6 +46,9 @@ function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) =>
       {s.settings.hosting && !s.settings.access && <AccessNotice />}
       {s.admin.supported && <AskForRights s={s} me={me} />}
       {tab === 'devices' && <>
+        {review.length > 0 && <div className="card warn"><h2>Những thiết bị này có phải của bạn không?</h2>
+          <p><b>{review.map((d) => d.name).join(', ')}</b> do một thiết bị đã bị thu hồi duyệt vào từ trước. Không nhận ra máy nào thì bấm nút ⋯ cạnh máy đó rồi thu hồi.</p>
+          <div className="row"><button onClick={() => act(client.reviewed())}>Đều là của tôi</button></div></div>}
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} windowsAsks={s.admin.supported && s.settings.hosting && (s.admin.on || localStorage.getItem('lremote-rights-later') !== 'new')} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
         <RelayWarning />

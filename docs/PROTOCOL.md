@@ -71,14 +71,14 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `POST /auth/password` | token | `{current, next, code?}` | `{ok}` |
 | `POST /auth/second` | token | `{password}` | `{secret, uri}` for an authenticator app. Nothing is on yet |
 | `POST /auth/second/on` | token | `{code}` | `{ok}`; the code proves that the app has the secret |
-| `POST /auth/second/off` | token | `{password, code}` | `{ok}` |
+| `POST /auth/second/off` | token | `{password, code}` | `{ok}`; a recovery code will do |
 | `POST /auth/recovery-codes` | token | `{password, code?}` | `{recoveryCodes}`; all old codes stop working |
 | `GET /devices` | token | | `DeviceView[]`, including revoked ones |
 | `POST /devices/:id/approve` | token | `{signature, password}` | 204 |
 | `POST /devices/:id/revoke` | token | `{password, cascade: true}` or `{password, keep: [ids]}` | 204. `also_let_in` (409): the device has let in others that `keep` does not name |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
 | `DELETE /devices/:id` | token | | 204. Turns away a pending device, or signs oneself out |
-| `GET /history` | token | | `HistoryItem[]`, the latest 100. `count`: failures of one day and address, joined. `place`: address, and country where known |
+| `GET /history` | token | | `HistoryItem[]`: the latest 200, and the latest 50 lines about sign-ins apart. `count`: failures of one day and address, joined. `place`: address, and country where known |
 | `GET /ice` | token | | `{iceServers, relayLeft?}` for `RTCPeerConnection`. Metered TURN is in the list only while the device is in a session whose host counts its traffic, and `relayLeft` is above 0. Ask after `session.open` |
 | `GET /relay` | token | | `{used, limit, days}` in bytes, or `null` when nothing is metered |
 | `GET /channel`, `POST /channel` | see section 6 | | message link over HTTPS |

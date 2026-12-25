@@ -33,6 +33,8 @@ export interface Config {
   strangerTries: number;
   /** The same for unknown devices in the server's own network. */
   localTries: number;
+  /** How long Cloudflare's credentials are handed out again before new ones are asked for. Changed only by tests. */
+  turnKeepMs: number;
   /** How long a browser stays signed in. Changed only by tests. */
   webSignInMs: number;
   /** How long the code of the second step may take before the devices hear that someone has the password. Changed only by tests. */
@@ -81,6 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Bearer tokens, not cookies, so allowing the phone app's fixed origins is safe.
     allowedOrigins: ['app://lremote', 'app://noidesk', 'capacitor://localhost', 'https://localhost', ...list(env['ALLOWED_ORIGINS'])],
     sessionGraceMs: 45_000,
+    turnKeepMs: 3_600_000,
     strangerTries: 100,
     localTries: 100,
     webSignInMs: 86_400_000,

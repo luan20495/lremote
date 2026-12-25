@@ -324,7 +324,7 @@ test('fallback address: used when the main one is unreachable, and a different s
 /** Cloudflare's API as far as we use it. */
 async function fakeCloudflare() {
   const { createServer } = await import('node:http');
-  const state = { calls: 0, broken: false, url: '', ended: [] as string[] };
+  const state = { calls: 0, broken: false, url: '', ended: [] as string[], name: 'u', hold: null as Promise<void> | null };
   const api = createServer((q, r) => {
     if (q.url!.endsWith('/revoke')) {
       state.ended.push(q.url!);
@@ -332,10 +332,11 @@ async function fakeCloudflare() {
     }
     state.calls++;
     let body = '';
-    q.on('data', (d) => (body += d)).on('end', () => {
+    q.on('data', (d) => (body += d)).on('end', async () => {
+      await state.hold;
       const ok = !state.broken && q.url === '/v1/turn/keys/keykeykey/credentials/generate-ice-servers' && q.headers.authorization === 'Bearer bi-mat' && JSON.parse(body).ttl === 43200;
       r.writeHead(ok ? 201 : 500, { 'content-type': 'application/json' });
-      r.end(JSON.stringify(ok ? { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'javascript:x'], username: 'u', credential: 'c' }] } : {}));
+      r.end(JSON.stringify(ok ? { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478'] }, { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'javascript:x'], username: state.name, credential: 'c' }] } : {}));
     });
   });
   await new Promise<void>((done) => api.listen(0, '127.0.0.1', done));
@@ -375,7 +376,7 @@ async function session(url: string, name: string) {
 
 test('Cloudflare TURN: only for sessions that count their traffic, cached, and an API failure does not block sessions', async () => {
   const api = await fakeCloudflare();
-  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me' };
+  const base = { ...loadConfig({ PORT: '0', ...CF }), dataDir: ':memory:', cloudflareUrl: api.url, signupCode: 'invite-me', turnKeepMs: 1000 };
   const s1 = await start(base);
   const { host, viewer, open } = await session(s1.url, 'cf');
   assert.deepEqual((await viewer.ice()).iceServers, [], 'no session, nothing to count');
@@ -386,9 +387,24 @@ test('Cloudflare TURN: only for sessions that count their traffic, cached, and a
   assert.equal(api.calls, 2);
   await viewer.ice();
   assert.equal(api.calls, 2, 'cached, by device');
+  // An hour later there are new ones, and one more set is on its way when the device is taken out: all of them end.
+  await new Promise((r) => setTimeout(r, 1100));
+  api.name = 'later';
+  await viewer.ice();
+  await new Promise((r) => setTimeout(r, 1100));
+  api.name = 'last';
+  let go = () => {};
+  api.hold = new Promise((ok) => (go = ok));
+  const waiting = viewer.ice().catch(() => null);
+  await until(() => api.calls === 4, 'on its way');
   await host.revoke(viewer.identity!.deviceId, PASS);
-  await until(() => api.ended.length === 1, 'the credentials of a removed device end at Cloudflare');
-  assert.deepEqual(api.ended, ['/v1/turn/keys/keykeykey/credentials/u/revoke']);
+  await until(() => api.ended.length === 2, 'the credentials of a removed device end at Cloudflare');
+  go();
+  const late = await waiting;
+  assert.ok(!late || late.iceServers.length === 0);
+  await until(() => api.ended.length === 3, 'the late one too');
+  assert.deepEqual(api.ended.map((x) => x.split('/').at(-2)).sort(), ['last', 'later', 'u']);
+  api.hold = null;
   await s1.close();
   api.broken = true;
   const s2 = await start(base);
@@ -833,6 +849,15 @@ test('many sign-ins at once hold up neither the server nor the devices it knows'
   const codes = (await flood).map((x) => (x.status === 'rejected' ? (x.reason as ApiError).code : 'in'));
   assert.ok(codes.includes('busy') || codes.includes('rate_limited'), codes.join());
   assert.ok(!codes.includes('in'));
+
+  // While an approved device lets a new one in, strangers who try the same email still wait behind everyone.
+  await owner.allowNewDevice(PASS);
+  const door = Promise.allSettled(Array.from({ length: 100 }, (_x, i) => fromOutside(`2001:db9:${i.toString(16)}::1`).login(at(mail('flood'), { password: `guess number ${i}` }))));
+  await new Promise((r) => setTimeout(r, 300));
+  const u = performance.now();
+  await owner.renewRecoveryCodes(PASS);
+  assert.ok(performance.now() - u < 1500, 'the owner does not wait for them');
+  await door;
   await s.close();
 });
 
@@ -846,8 +871,10 @@ test('silent connections from one address leave room for everyone else, and do n
   });
   const many = await Promise.all(Array.from({ length: 200 }, () => dial('203.0.113.9')));
   assert.equal(many.filter((x) => x.status === '101').length, 6);
+  const customer = await Promise.all(Array.from({ length: 50 }, (_x, i) => dial(`2001:db8:1:${i.toString(16)}::1`)));
+  assert.equal(customer.filter((x) => x.status === '101').length, 12, 'one network');
   const crowd = await Promise.all(Array.from({ length: 200 }, (_x, i) => dial(`198.51.100.${i}`)));
-  assert.equal(crowd.filter((x) => x.status === '101').length, 144, '150 in all from the internet');
+  assert.equal(crowd.filter((x) => x.status === '101').length, 132, '150 in all from the internet');
   // The local network keeps its places.
   const { a } = await (async () => {
     const a = make();
@@ -885,6 +912,22 @@ test('taking out a device names what came in through it, wants the password, and
   const signature = await sign(privateKey, approvalMessage(pc.identity!.accountId, id, late.publicKey));
   const forged = { ...list[0]!, id, publicKey: late.publicKey, approvedBy: deviceId, approvalSig: signature, name: 'Late' };
   assert.equal(await pc.trusts(id, [...list, forged]), false);
+
+  // The same trick in the very answer that tells of the revocation: it is not taken for a device that was kept.
+  const [a, b] = [make(), make()];
+  await a.register(p(mail('moment')));
+  await b.login(p(mail('moment'), { name: 'Phone', platform: 'ios' }));
+  await a.approve((await a.devices()).find((d) => d.status === 'pending')!, PASS);
+  await a.devices();
+  const stolen = b.identity!;
+  await a.revoke(stolen.deviceId, PASS);
+  const raw = a as unknown as { call(m: string, path: string): Promise<unknown> };
+  const call = raw.call.bind(a);
+  const sig = await sign(stolen.privateKey, approvalMessage(a.identity!.accountId, id, late.publicKey));
+  raw.call = async (m, path) => (path === '/devices' ? [...(await call(m, path)) as object[], { ...forged, approvedBy: stolen.deviceId, approvalSig: sig }] : call(m, path));
+  const told = await a.devices();
+  assert.equal(told.length, 3);
+  assert.equal(await a.trusts(id, told), false);
 });
 
 test('devices that the owner keeps stay trusted when the one that let them in is taken out, also for machines that were asleep', async () => {
@@ -971,6 +1014,12 @@ test('the second step: a new device needs the code too, each code counts once, a
   await assert.rejects(make().login(at({ password: 'a wrong password' })), code('bad_credentials'), 'the code is not mentioned before the password is right');
   await assert.rejects(make().login(at({ name: 'Thief' })), code('code_needed'));
   await until(() => heard.includes('login.no-code'), 'told that somebody has the password');
+  // Wrong passwords before it, or a made-up code with it, do not keep the alarm quiet.
+  heard.length = 0;
+  for (let i = 0; i < 3; i++) await assert.rejects(make().login(at({ password: `guess number ${i}` })), code('bad_credentials'));
+  await until(() => heard.includes('login.failed'), 'three wrong passwords');
+  await assert.rejects(make().login(at({ code: '123456' })), code('bad_code'));
+  await until(() => heard.includes('login.no-code'), 'told again');
   await assert.rejects(make().login(at({ code: codeAt(secret, first) })), code('bad_code'), 'used already');
   await assert.rejects(make().login(at({ code: codeAt(secret, first - 5) })), code('bad_code'), 'too old');
   const good = codeAt(secret, now());
@@ -984,13 +1033,32 @@ test('the second step: a new device needs the code too, each code counts once, a
   await assert.rejects(owner.turnOffSecondStep(PASS, '123456'), code('bad_code'));
   assert.equal((await owner.turnOffSecondStep(PASS, codeAt(secret, now() + 1))).secondStep, false);
   await make().login(at({ name: 'Without a code' }));
-  // Lost the phone with the authenticator: whoever sits at the server resets the password, and the second step goes with it.
+  // Lost the phone with the authenticator, but not the recovery codes.
+  const lost = await owner.offerSecondStep(PASS);
+  await owner.turnOnSecondStep(codeAt(lost.secret, now()));
+  assert.equal((await owner.turnOffSecondStep(PASS, recoveryCodes[2]!)).secondStep, false);
+  // Lost both: whoever sits at the server resets the password, and the second step goes with it.
   const again = await owner.offerSecondStep(PASS);
   await owner.turnOnSecondStep(codeAt(again.secret, now()));
   await s.resetPassword(mail('second'), 'a password set at the server');
   await make().login(at({ password: 'a password set at the server', name: 'After the reset' }));
   await s.close();
 });
+test('whoever knows the password can use up the codes for a while; a new password gives them back', async () => {
+  const s = await start(settings());
+  const at = (extra = {}) => ({ ...p(mail('codes')), serverUrl: s.url, ...extra });
+  const owner = make();
+  const { recoveryCodes } = await owner.register(at());
+  const { secret } = await owner.offerSecondStep(PASS);
+  const now = stepAt(Date.now());
+  await owner.turnOnSecondStep(codeAt(secret, now - 1));
+  for (let i = 0; i < 11; i++) await make().login(at({ code: '123456' })).catch(() => undefined);
+  await assert.rejects(make().login(at({ code: recoveryCodes[1] })), code('rate_limited'));
+  await owner.changePassword(PASS, 'another long password 2026', codeAt(secret, now));
+  assert.equal((await make().login(at({ code: recoveryCodes[1], password: 'another long password 2026' }))).device.status, 'pending');
+  await s.close();
+});
+
 test('codes of the authenticator app follow RFC 6238', () => {
   const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
   for (const [time, want] of [[59, '287082'], [1111111109, '081804'], [1234567890, '005924'], [20000000000, '353130']] as const) assert.equal(codeAt(secret, stepAt(time * 1000)), want);
@@ -1022,5 +1090,8 @@ test('a browser signs in again every day and keeps its approval; apps do not', a
   assert.equal((await later.signInAgain(PASS)).device.status, 'approved');
   assert.equal((await later.devices()).length, 2);
   await make('host', pc.store).restore();
+  // A new password asks the browsers at once.
+  await pc.changePassword(PASS, 'another long password 2026');
+  await assert.rejects(make('ui', web.store).restore(), code('sign_in_again'));
   await s.close();
 });

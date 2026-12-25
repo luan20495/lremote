@@ -41,6 +41,9 @@ export function limitKey(address: string | undefined): string {
   return full.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 
+/** The /48 around an IPv6 limitKey(), which one customer can hold as well; for IPv4 the address itself. */
+export const networkKey = (key: string): string => (key.includes(':') ? `${key.split(':').slice(0, 3).join(':')}::/48` : key);
+
 /** The real address of a WebSocket upgrade. A tunnel on this machine appends it last in X-Forwarded-For. */
 export function upgradeAddress(req: IncomingMessage, trustProxy: boolean): string | undefined {
   const from = req.socket.remoteAddress;

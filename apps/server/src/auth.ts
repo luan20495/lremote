@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 import { Db, type Query } from './db.js';
 import { DeviceService, type DeviceRow } from './devices.js';
 import { fail, Pairing, RateLimiter, TokenStore } from './limits.js';
-import { isOutside, limitKey, placeOf } from './origin.js';
+import { isOutside, limitKey, networkKey, placeOf } from './origin.js';
 import { hash, verifyHash } from './password.js';
 import { checkCode, lock, newSecret, unlock } from './second.js';
 import { email, newPassword, registration, str, uuid } from './validate.js';
@@ -132,7 +132,7 @@ export class AuthService {
     const mail = email(body['email']);
     this.limiter.hit(`login-ip:${ip}`, 30 * this.config.ipLimitScale, QUARTER);
     // One customer can hold a /48, which is 65,536 of the addresses counted above.
-    if (ip.includes(':')) this.limiter.hit(`login-ip48:${ip.split(':').slice(0, 3).join(':')}`, 60 * this.config.ipLimitScale, QUARTER);
+    if (ip.includes(':')) this.limiter.hit(`login-net:${networkKey(ip)}`, 60 * this.config.ipLimitScale, QUARTER);
     const password = str(body['password'], 'Mật khẩu', 200);
     const device = await this.proveKey(body, mail);
     const acc = (await this.db.query('select id, password_hash, second_secret from accounts where email = $1', [mail]))[0];
@@ -150,7 +150,7 @@ export class AuthService {
       if (known || this.limiter.has(tries, 10)) throw e;
       throw fail(403, 'pairing_closed', `Có quá nhiều lần thử mật khẩu từ ${stranger ? 'internet, nên máy chủ tạm không nhận thiết bị mới từ ngoài' : 'mạng này, nên máy chủ tạm không nhận thiết bị mới từ đây'}. Trên một máy đã duyệt, mở Thiết bị > Thêm thiết bị, bấm "Cho thiết bị mới vào từ internet, 10 phút", rồi thử lại.`);
     }
-    const turn = stranger && !open ? 'stranger' : 'first';
+    const turn = !stranger ? 'first' : open ? 'door' : 'stranger';
     // All strangers together, whatever addresses and emails they use.
     if (turn === 'stranger') this.limiter.hit('strangers', 60 * this.config.ipLimitScale, 60_000);
     const ok = await verifyHash(acc?.['password_hash'] ?? (await this.dummy), password, turn);
@@ -187,10 +187,10 @@ export class AuthService {
     return this.result(accountId, mail, deviceId);
   }
 
-  /** Writes a wrong try down. The devices hear of it at the third within six hours; one or two are typing mistakes. */
+  /** Writes a wrong try down. The devices hear of it at the third of its kind within six hours; one or two are typing mistakes. */
   private async failed(accountId: string, kind: string, place: string): Promise<void> {
     await event(this.db.query, accountId, null, kind, null, place);
-    if (this.limiter.count(`failed:${accountId}`, 6 * HOUR) === 3) this.devices.tell(accountId, null, kind, null, place);
+    if (this.limiter.count(`failed:${kind}:${accountId}`, 6 * HOUR) === 3) this.devices.tell(accountId, null, kind, null, place);
   }
   /** Tries that were not even looked at leave one line a day. */
   private async refused(accountId: string, place: string): Promise<void> {
@@ -205,21 +205,16 @@ export class AuthService {
 
   /** After the right password: the code of the authenticator app, or one of the recovery codes. */
   private async secondStep(accountId: string, code: unknown, from: string, place: string): Promise<void> {
-    if (code === undefined || code === '') {
-      // The owner types the code within a moment. If it does not come, someone else knows the password.
-      if (!this.missingCode.has(accountId)) this.missingCode.set(accountId, setTimeout(() => {
-        this.missingCode.delete(accountId);
-        void this.devices.notable(accountId, null, 'login.no-code', null, place).catch((e: Error) => console.error('second step:', e.message));
-      }, this.config.codeWaitMs).unref());
-      throw fail(401, 'code_needed', 'Nhập mã 6 số trong ứng dụng xác thực của bạn.');
-    }
+    // The password was right. The owner has a right code within a moment; if none comes, someone else knows the password.
+    if (!this.missingCode.has(accountId)) this.missingCode.set(accountId, setTimeout(() => {
+      this.missingCode.delete(accountId);
+      void this.devices.notable(accountId, null, 'login.no-code', null, place).catch((e: Error) => console.error('second step:', e.message));
+    }, this.config.codeWaitMs).unref());
+    if (code === undefined || code === '') throw fail(401, 'code_needed', 'Nhập mã 6 số trong ứng dụng xác thực của bạn.');
     const given = str(code, 'Mã xác thực', 60).trim();
     this.limiter.hitForGood(`code:${from}:${accountId}`, 10, QUARTER);
     this.limiter.hitForGood(`code-day:${from}:${accountId}`, 50, DAY);
-    const ok = /^[\d\s]+$/.test(given)
-      ? await this.takeCode(accountId, given)
-      : (await this.db.query('update recovery_codes set used_at = now() where account_id = $1 and code_hash = $2 and used_at is null returning code_hash', [accountId, this.codeHash(given)])).length > 0;
-    if (!ok) {
+    if (!(await this.takeEither(accountId, given))) {
       await this.failed(accountId, 'login.bad-code', place);
       throw fail(401, 'bad_code', 'Mã xác thực không đúng, đã dùng hoặc đã hết hạn. Đợi mã mới rồi thử lại.');
     }
@@ -228,6 +223,11 @@ export class AuthService {
     this.limiter.clearForGood(`code:${from}:${accountId}`);
   }
 
+  /** A code of the authenticator app, or a recovery code for whoever has lost it. */
+  private async takeEither(accountId: string, given: string): Promise<boolean> {
+    if (/^[\d\s]+$/.test(given)) return this.takeCode(accountId, given);
+    return (await this.db.query('update recovery_codes set used_at = now() where account_id = $1 and code_hash = $2 and used_at is null returning code_hash', [accountId, this.codeHash(given)])).length > 0;
+  }
   /** Each code counts once, also when two requests bring it at the same moment. */
   private async takeCode(accountId: string, code: string): Promise<boolean> {
     const r = (await this.db.query('select second_secret, second_step from accounts where id = $1', [accountId]))[0];
@@ -237,13 +237,14 @@ export class AuthService {
   }
 
   /** For what an unlocked device in the wrong hands must not be able to do by itself. */
-  async confirm(who: Principal, body: Record<string, unknown>, withCode = false): Promise<void> {
+  async confirm(who: Principal, body: Record<string, unknown>, code: 'none' | 'app' | 'either' = 'none'): Promise<void> {
     if (body['password'] === undefined) throw fail(403, 'password_needed', 'Việc này cần nhập lại mật khẩu. Cập nhật app hoặc tải lại trang trên thiết bị này rồi thử lại.');
     await this.checkPassword(who, body['password']);
-    if (!withCode || !(await this.hasSecond(who.accountId))) return;
+    if (code === 'none' || !(await this.hasSecond(who.accountId))) return;
     if (body['code'] === undefined || body['code'] === '') throw fail(403, 'code_needed', 'Nhập mã 6 số trong ứng dụng xác thực của bạn.');
     this.limiter.hitForGood(`code:${who.device.id}`, 10, QUARTER);
-    if (!(await this.takeCode(who.accountId, str(body['code'], 'Mã xác thực', 60)))) throw fail(403, 'bad_code', 'Mã xác thực không đúng, đã dùng hoặc đã hết hạn. Đợi mã mới rồi thử lại.');
+    const given = str(body['code'], 'Mã xác thực', 60).trim();
+    if (!(await (code === 'either' ? this.takeEither(who.accountId, given) : this.takeCode(who.accountId, given)))) throw fail(403, 'bad_code', 'Mã xác thực không đúng, đã dùng hoặc đã hết hạn. Đợi mã mới rồi thử lại.');
   }
 
   /** Gives the secret for the authenticator app. Nothing changes until a code proves that the app has it. */
@@ -266,7 +267,7 @@ export class AuthService {
     await this.devices.notable(who.accountId, who.device.id, 'second.on', null, place);
   }
   async turnOffSecond(who: Principal, body: Record<string, unknown>, place: string): Promise<void> {
-    await this.confirm(who, body, true);
+    await this.confirm(who, body, 'either');
     await this.db.query('update accounts set second_secret = null where id = $1', [who.accountId]);
     await this.devices.notable(who.accountId, who.device.id, 'second.off', null, place);
   }
@@ -321,7 +322,7 @@ export class AuthService {
 
   /** Replaces all recovery codes, for example after a leak. Requires the password, since a code opens the account. */
   async renewCodes(who: Principal, body: Record<string, unknown>, place: string): Promise<{ recoveryCodes: string[] }> {
-    await this.confirm(who, body, true);
+    await this.confirm(who, body, 'app');
     const recoveryCodes = Array.from({ length: 8 }, recoveryCode);
     await this.db.transaction(async (q) => {
       await q('delete from recovery_codes where account_id = $1', [who.accountId]);
@@ -343,10 +344,11 @@ export class AuthService {
   }
 
   async changePassword(who: Principal, body: Record<string, unknown>, place: string): Promise<void> {
-    await this.confirm(who, { ...body, password: body['current'] ?? '' }, true);
+    await this.confirm(who, { ...body, password: body['current'] ?? '' }, 'app');
     await this.db.query('update accounts set password_hash = $2 where id = $1', [who.accountId, await hash(newPassword(body['next']))]);
     // Whoever is waiting came in with the old password.
     for (const d of await this.db.query("select id from devices where account_id = $1 and status = 'pending'", [who.accountId])) await this.devices.revoke(who.accountId, who.device, d['id'], false);
+    await this.newPasswordFor(who.accountId, who.device.id);
     await this.devices.notable(who.accountId, who.device.id, 'password.changed', null, place);
   }
 
@@ -356,8 +358,15 @@ export class AuthService {
     const passwordHash = await hash(newPassword(next));
     const acc = (await this.db.query('update accounts set password_hash = $2, second_secret = null where email = $1 returning id', [to, passwordHash]))[0];
     if (!acc) throw fail(404, 'not_found', 'Máy chủ này không có tài khoản đó.');
-    this.limiter.clearForGood(`login:${to}`);
+    await this.newPasswordFor(acc['id'], null);
     await this.devices.notable(acc['id'], null, 'password.reset', null, null);
+  }
+  /** What the old password had led to: browsers are asked again, and wrong codes of someone who knew it hold up nobody. */
+  private async newPasswordFor(accountId: string, but: string | null): Promise<void> {
+    const mail = (await this.db.query('select email from accounts where id = $1', [accountId]))[0]!['email'] as string;
+    for (const key of ['login', 'login-in']) this.limiter.clearForGood(`${key}:${mail}`);
+    await this.db.query("update devices set signed_in_at = to_timestamp(0) where account_id = $1 and platform = 'web' and id is distinct from $2", [accountId, but]);
+    for (const from of ['in', 'out']) for (const key of ['code', 'code-day']) this.limiter.clearForGood(`${key}:${from}:${accountId}`);
   }
   emails = async (): Promise<string[]> => (await this.db.query('select email from accounts order by created_at')).map((r) => r['email'] as string);
 

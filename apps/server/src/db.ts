@@ -78,6 +78,11 @@ const MIGRATIONS: string[] = [
     count int not null,
     reset bigint not null
   );
+  create table relay_names (
+    name text primary key,
+    device_id uuid not null,
+    until bigint not null
+  );
   `,
 ];
 
