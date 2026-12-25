@@ -29,11 +29,12 @@ test('grows back within seconds, and waits longer each time that was too early',
   assert.equal(run(s, good, 5), 2);
   assert.equal(run(s, good, 1), 1);
 });
-test('a middling picture grows only when the network has room to spare', () => {
-  const s = new Sharpness();
-  run(s, starved, 2);
-  assert.equal(run(s, { ...good, quantiser: 27, used: 2e6, room: 2.4e6 }, 20), 2);
-  assert.equal(run(s, { ...good, quantiser: 27, used: 2e6, room: 4e6 }, 3), 1);
+test('a middling picture grows soon when the network has room, and later when it has not', () => {
+  const sizes = (x: Partial<Second>) => { const s = new Sharpness(); run(s, starved, 2); return [3, 8, 1].map((n) => run(s, { ...good, ...x }, n)); };
+  assert.deepEqual(sizes({ quantiser: 27, used: 2e6, room: 4e6 }), [1, 1, 1]);
+  assert.deepEqual(sizes({ quantiser: 27, used: 5e6, room: 7e6 }), [1, 1, 1], 'plenty, though much of it is in use');
+  assert.deepEqual(sizes({ quantiser: 27, used: 2e6, room: 2.4e6 }), [2, 2, 1]);
+  assert.deepEqual(sizes({ quantiser: 37, used: 2e6, room: 2.4e6 }), [2, 2, 2]);
 });
 test('a screen at rest is not a starved one', () => {
   assert.equal(run(new Sharpness(), { quantiser: null, offered: 0, encoded: 0, used: 0, room: 2e6 }, 20), 1);

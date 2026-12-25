@@ -13,7 +13,9 @@ export interface Second {
 /** Coarser than this, text is hard to read whatever its size, so a smaller picture is the better one. */
 const COARSE = 40;
 /** Finer than this, the encoder has bits to spare. In between, only a network with room to spare allows more. */
-const [FINE, SPARE] = [30, 22];
+const [MIDDLING, FINE, SPARE] = [34, 30, 22];
+/** Room for a moving screen, in bits a second. */
+const ENOUGH = 6_000_000;
 /** A drop makes the picture coarse for a moment, so that alone has to last this many seconds. Too few pictures count double. */
 const PATIENCE = 4;
 const MAX_FACTOR = 4;
@@ -54,8 +56,10 @@ export class Sharpness {
       return false;
     }
     const q = s.quantiser ?? 0;
-    const fits = q <= SPARE || (q <= FINE && (s.room === null || s.room >= s.used * 1.8));
-    this.good = fits ? this.good + 1 : 0;
+    const fits = q <= SPARE || (q <= FINE && (s.room === null || s.room >= Math.min(ENOUGH, s.used * 1.8)));
+    // Text at full size may well cost less than at half size, so a middling picture deserves a try too, only later.
+    if (fits || q <= MIDDLING) this.good += fits ? 1 : 0.25;
+    else this.good = 0;
     if (this.good < this.wait) return false;
     this.factor /= 2;
     this.good = 0;
@@ -64,13 +68,12 @@ export class Sharpness {
   }
 }
 
-/** Room for a moving screen. With less than this, or little more than is in use, it is worth asking for more. */
-const ENOUGH = 6_000_000;
 /** Seconds between two tests, twice as long each time a test found nothing. */
 const [FIRST_TEST, LAST_TEST] = [2, 8];
 
 /**
- * Says when to test if the network takes more by now. After a drop WebRTC adds a few per cent a second, which takes
+ * Says when to test if the network takes more by now: while there is not enough for a moving screen, or little more than
+ * is in use. After a drop WebRTC adds a few per cent a second, which takes
  * minutes. A test is a burst of 15 ms and finds the new limit within seconds, but it can cost a few packets.
  */
 export class RoomTest {

@@ -17,7 +17,7 @@ This page is the starting point for anyone taking over the project. Longer detai
 
 ## Status
 
-As of 2026-12-25, desktop version 0.1.13, built from commit `f01dd77`. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
+As of 2026-12-25, desktop version 0.1.14. Version 0.1.13 was built from commit `f01dd77`. The project is an unsigned internal test build. It was called NoiDesk until 0.1.2. A few names that other machines see still say `noidesk`, on purpose; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-old-name) says which and when they can go.
 
 | Part | Tested on real devices | Tested only on Linux in the cloud |
 |---|---|---|
@@ -140,6 +140,7 @@ Made by the product owner. Do not reverse them without asking.
 | 2026-12-24 | Cloudflare must never cost money: relayed traffic stops at 900 GB in 31 days, and direct routes go on |
 | 2026-12-24 | The right password always gets a new device as far as the waiting list, from the internet too. One approval, with the codes compared, lasts for good |
 | 2026-12-24 | Remote control works on every window, administrator ones included, through the Windows service. Then administrator prompts and the lock screen. All behind one switch that someone at the PC turns on (0.1.12) |
+| 2026-12-25 | A session stays smooth on a weak network: sharpness gives way first and comes back by itself, and no change may cost money ([measurements](docs/DESIGN.md#measurements), 0.1.14) |
 | 2026-12-25 | The code is cleaned up and everything up to 0.1.13 is on `main`: shared touch code, shorter files, a linter |
 | 2026-12-24 | The web app draws its own keyboard on phones and tablets, one made for Windows and one for Mac, chosen by the machine being controlled. The phone's keyboard stays one key away ([rules](apps/web/README.md#on-screen-keyboard), 0.1.13) |
 
