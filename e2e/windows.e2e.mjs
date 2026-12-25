@@ -277,9 +277,17 @@ const details = async () => {
     await sleep(500);
     return (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
   };
-  const steps = await turn(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
+  // Twenty times, and with patience: a slow runner may take longer than usual, but nothing may get lost.
+  await probe.clear();
+  const wheel = async () => (await probe.log('wheel')).reduce((n, e) => n + e[2], 0);
+  for (let i = 0; i < 20; i++) {
+    await remote.evaluate(() => { session.wheel(0, 100, true); session.wheel(0, 100, true); });
+    await sleep(100);
+  }
+  await until('forty steps', async () => (await wheel()) === -4800, 5000).catch(() => undefined);
+  const steps = await wheel();
   const fine = await turn(() => { return new Promise((ok) => { let i = 0; const t = setInterval(() => { session.wheel(0, -10); if (++i === 5) { clearInterval(t); ok(); } }, 50); }); });
-  assert.equal(steps, -240, 'two steps of 120');
+  assert.equal(steps, -4800, 'forty steps of 120');
   // X11 knows only whole steps.
   if (process.platform === 'win32') assert.equal(fine, 60, `a trackpad moves by less than a step: ${fine}`);
   await probe.clear();
