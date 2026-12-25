@@ -1,5 +1,5 @@
 import {
-  deviceCode, MAX_CLIPBOARD, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
+  deviceCode, MAX_LONG_TEXT, parseInput, parseViewerControl, SignalSigner, SignalVerifier,
   type DeviceView, type HostControl, type ServerMessage, type SignalPayload,
 } from '@lremote/protocol';
 import type { GuardNews, HostAgent, HostCursor, HostSeat } from './host.js';
@@ -7,11 +7,18 @@ import { HostVideo, startFast } from './host-video.js';
 import { RelayCount } from './relay-count.js';
 import { hasRelay } from './route.js';
 import type { StatsReport } from './rtc-stats.js';
+import { FileLink } from './file-link.js';
+import { fitsOneMessage } from './viewer.js';
+
+/** While files are on their way through the relay, this part of the session's share is theirs, and more when the picture leaves some. */
+const FILE_SHARE = 0.25;
 
 /** One session, seen from the machine being controlled: consent, the encrypted link and what the viewer sends. */
 export class HostSession {
   private pc: RTCPeerConnection | null = null;
   private control: RTCDataChannel | null = null;
+  /** @internal */
+  files: FileLink | null = null;
   private signer!: SignalSigner;
   private verifier!: SignalVerifier;
   private readonly relay: RelayCount;
@@ -152,9 +159,58 @@ export class HostSession {
     // The other side closing WebRTC means it hung up, even if the server no longer remembers the session.
     this.control.onclose = () => this.end('viewer-ended');
     this.control.onmessage = (e) => void this.onControl(e.data).catch((x: unknown) => console.error('control:', x));
+    this.openFiles(pc.createDataChannel('files'));
     await pc.setLocalDescription();
     await this.signal({ kind: 'offer', sdp: pc.localDescription!.sdp, n: ++this.offerN });
     this.failTimer = setTimeout(() => this.end('link-failed'), 30_000);
+  }
+
+  private openFiles(ch: RTCDataChannel): void {
+    const { bridge, relay } = this.agent;
+    const refuse = (size: number) => (this.video.relayed && size * 1.05 > relay.left - relay.unreported ? 'relay-limit' : null);
+    const enabled = async () => (await bridge.files?.enabled()) ?? false;
+    const files = (this.files = new FileLink(ch, {
+      files: enabled,
+      texts: () => bridge.clipboardEnabled(),
+      refuse,
+      accept: (name, size) => bridge.files!.accept(name, size, this.peer.name),
+    }));
+    files.on('text', (t) => this.takeClipboard(t));
+    files.on('busy', () => this.agent.shareRelay());
+    files.on('ask', () => void (async () => {
+      if (!(await enabled())) return files.answer(0, 'off');
+      const chosen = await bridge.files!.pick({ id: this.id, name: this.peer.name });
+      if (this.ended) return chosen?.forEach((f) => f.close?.());
+      const why = chosen ? refuse(chosen.reduce((n, f) => n + f.size, 0)) : 'busy';
+      if (!chosen || why) {
+        chosen?.forEach((f) => f.close?.());
+        return files.answer(0, why!);
+      }
+      files.answer(chosen.length);
+      files.send(...chosen);
+    })().catch((e: unknown) => {
+      console.warn('choosing files:', e);
+      files.answer(0, 'failed');
+    }));
+  }
+
+  /** How much of the relay this session needs compared with others. Files go on when nobody looks at the picture. */
+  get relayWeight(): number {
+    return this.video.relayed && this.files?.busy ? 1 : this.video.relayWeight;
+  }
+  /** `share` of what this machine may send through the relay goes to this session, for the picture and files together. */
+  setRelayShare(share: number): void {
+    this.relayShare = share;
+    this.video.setRelayShare(this.agent.relay.left, this.files?.busy ? share * (1 - FILE_SHARE) : share);
+    this.paceFiles();
+  }
+  private relayShare = 1;
+  private paceFiles(): void {
+    if (!this.files?.busy) return;
+    if (!this.video.relayed) return this.files.setLimit(null, true);
+    const all = this.video.relayRate(this.agent.relay.left) * this.relayShare;
+    // In steps, or every second would bring another figure.
+    this.files.setLimit(Math.max(10_000, Math.round(Math.max(all * FILE_SHARE, this.video.spare(all)) / 8 / 25_000) * 25_000), true);
   }
 
   private async signal(p: SignalPayload): Promise<void> {
@@ -243,10 +299,7 @@ export class HostSession {
     if (m.t === 'quality') {
       await this.video.setQuality(m.mode);
     } else if (m.t === 'clip') {
-      if (!(await bridge.clipboardEnabled())) return;
-      this.lastClip = m.text;
-      bridge.writeClipboard(m.text);
-      this.agent.pushClipboard(m.text, this);
+      if (await bridge.clipboardEnabled()) this.takeClipboard(m.text);
     } else if (m.t === 'display') {
       const d = (await bridge.displays()).find((x) => x.id === m.id);
       if (!d || d.id === this.video.displayId) return;
@@ -292,6 +345,7 @@ export class HostSession {
     const all = await this.pc.getStats() as unknown as StatsReport;
     if (this.ended) return;
     this.video.adapt(all);
+    this.paceFiles();
     if (++this.seconds % 2 === 0) await this.sendStats(all);
   }
   private seconds = 0;
@@ -305,10 +359,17 @@ export class HostSession {
     if (stats && this.control?.readyState === 'open') this.control.send(JSON.stringify(stats));
   }
 
-  sendClipboard(text: string): void {
-    if (text === this.lastClip || text.length > MAX_CLIPBOARD || this.control?.readyState !== 'open') return;
+  private takeClipboard(text: string): void {
     this.lastClip = text;
-    this.control.send(JSON.stringify({ t: 'clip', text } satisfies HostControl));
+    this.agent.bridge.writeClipboard(text);
+    this.agent.pushClipboard(text, this);
+  }
+  sendClipboard(text: string): void {
+    if (text === this.lastClip || this.control?.readyState !== 'open') return;
+    this.lastClip = text;
+    const m: HostControl | null = fitsOneMessage(text, this.pc) ? { t: 'clip', text }
+      : text.length <= MAX_LONG_TEXT && this.files?.sendText(text) ? null : { t: 'clip-long', length: text.length };
+    if (m) this.control.send(JSON.stringify(m));
   }
 
   /** About every 10 seconds, only while the server can hear it. The count waits here otherwise, and the limit still holds. */
@@ -334,6 +395,7 @@ export class HostSession {
     clearInterval(this.restartTimer);
     clearInterval(this.beat);
     this.video.close();
+    this.files?.close();
     this.pc?.close();
     this.seat?.guard?.listen(null);
     if (this.active) void this.seat?.end();

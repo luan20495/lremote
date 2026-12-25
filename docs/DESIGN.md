@@ -104,6 +104,8 @@ Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (rea
 
 At 10 hours a day for 31 days, the 900 GB allow 2.9 GB an hour on average, 6.4 Mb/s without a pause.
 
+- **Files (0.1.17)** count like everything else and share the 8 Mb/s: a quarter of a session's share while the picture moves, more when it leaves some. A file larger than what is left of the 900 GB is refused before it starts. Files add no cost: they stop at the same limit.
+
 What it cannot see: other uses of the same Cloudflare account, up to 10 seconds of traffic when a machine crashes, and traffic counted while the server was away if the machine then crashes. The 100 GB margin is for these.
 
 ### Measurements
@@ -153,6 +155,30 @@ What was wrong and what changed:
 
 Still true: an upload that fills the queue of the same router delays the session too, about 160 to 190 ms here. Only the router can put one before the other.
 
+**The blurred picture (0.1.17).** Text stayed at half size for up to a minute after a short shortage, because every burst of movement restarted the wait before growing. That is the likely cause of a real report on 2026-12-25; it was seen in the simulation and fits the screenshot, but the PC kept no record. A still picture costs little, so the full size now comes back after 2 seconds of rest, and `sharpness.ts` remembers which size the same movement needed before. Share of the time at full size, text in bursts over a picture at 1920×1080 (`BENCH_MOTION=terminal npm run bench:weak`):
+
+| After a drop to 1.5 Mb/s, the network has | 0.1.16 | 0.1.17 |
+|---|---|---|
+| 5 Mb/s again | 75% | 99% |
+| 3 Mb/s again | 98% | 92% |
+
+The second row is within what the runs differ by. Constant scrolling at 3 Mb/s still needs the half size. The toolbar says so while it lasts.
+
+**Files beside a session (0.1.17)** (`npm run bench:files`): scrolling text at 1920×1080, software encoding, one run. "Click" is the time until a click arrives.
+
+| Route | File, Mb/s | Pictures a second | Age of a picture, median and 95% | Click, median and 95% |
+|---|---|---|---|---|
+| One network, no file | | 59 | 31, 45 ms | 1, 3 ms |
+| One network, file to the viewer | 192 | 50 | 33, 49 ms | 3, 7 ms |
+| One network, file to the host | 242 | 50 | 32, 50 ms | 6, 10 ms |
+| Relay, 50 Mb/s, no file | | 57 | 64, 79 ms | 28, 31 ms |
+| Relay, 50 Mb/s, file to the viewer | 3.3 | 57 | 64, 81 ms | 29, 32 ms |
+| Relay, 50 Mb/s, file to the host | 4.6 | 59 | 64, 79 ms | 29, 43 ms |
+| Relay, 6 Mb/s, no file | | 46 | 72, 165 ms | 29, 32 ms |
+| Relay, 6 Mb/s, file to the viewer | 3.9 | 47 | 80, 112 ms | 29, 35 ms |
+
+A window per file link grows only while the way back shows no queue (LEDBAT's idea), and holds at most 256 KB on short routes. With more in flight, Chromium's SCTP lost bursts and stood still for up to 1.2 seconds.
+
 **Why a real session showed 276 ms.** One session on 2026-12-25 went from 20 fps and 276 ms to 42 fps and 73 ms within minutes on the same route, while both sides were less than 45 ms from Cloudflare. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
 
 **Why two machines use the relay.** `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. Asking the router to open a port (UPnP) could help in some of these cases, but it changes someone's router, so it is their decision, and it does nothing behind a provider's shared address.
@@ -193,9 +219,13 @@ Ctrl+Alt+Del needs a Windows service, or a signed uiAccess app plus a policy on 
 
 1. Fix whatever the first tests on real Mac and Windows machines show.
 2. Unattended access: controlling a PC after a restart, before anyone signs in. See [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md).
-3. File transfer.
-4. Sound, chat, session recording.
-5. Automatic updates.
+3. A direct route where both routers are difficult: a fixed UDP port on either machine that a person can open in a router, asked of the router only after someone switched it on, and a check that says when a provider's shared address makes it pointless.
+4. Full colour (4:4:4) for coloured text, as an option, if Chromium's encoders allow it.
+5. Covering the controlled PC's screen. It must never outlive a session: an ordinary window only, no change to displays, drivers or power.
+6. A virtual display in the size of the viewing device. Needs a display driver on Windows, so its licence and signature decide.
+7. Files: folders, carrying on after a broken session, and the phone app. Pictures on the clipboard.
+8. Sound, chat, session recording.
+9. Automatic updates.
 
 Selling needs more: separating customers' data, payments, signed apps, terms and a security audit. Data already hangs off accounts, so the main step is an organisation layer above the `accounts` table.
 

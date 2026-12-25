@@ -6,6 +6,7 @@ import { client, errorText } from './ui/common.js';
 import { RelayWarning, ServerAddress, ServerCard } from './ui/server.js';
 import { Onboarding, Pending, RecoveryCodes, SignIn } from './ui/sign-in.js';
 import { AccessNotice, AddDevice, DeviceRow, History, PendingCard } from './ui/devices.js';
+import { AskForRights } from './ui/rights.js';
 import { Permissions, SettingsPage } from './ui/settings.js';
 
 function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }) {
@@ -42,8 +43,9 @@ function Main({ me, s, onSignOut }: { me: Me; s: Status; onSignOut: () => void }
       {s.controlledBy && <div className="card warn row"><div className="grow"><b>{s.controlledBy}</b> đang điều khiển máy này.</div><button className="danger" onClick={() => void desktop.stopSession()}>Ngắt</button></div>}
       {error && <p className="bad" role="alert">{error}</p>}
       {s.settings.hosting && !s.settings.access && <AccessNotice />}
+      {s.admin.supported && <AskForRights s={s} me={me} />}
       {tab === 'devices' && <>
-        {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} />)}
+        {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} windowsAsks={s.admin.supported && s.settings.hosting && (s.admin.on || localStorage.getItem('lremote-rights-later') !== 'new')} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
         <RelayWarning />
         <div className="card"><h2>Máy tính</h2>{list ? rows(live.filter((d) => d.canHost)) : <p className="muted">Đang tải…</p>}

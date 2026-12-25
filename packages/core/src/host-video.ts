@@ -31,7 +31,9 @@ export class HostVideo {
   private height = 0;
   private last: StatsEntry | null = null;
   private readonly sharpness = new Sharpness();
-  private before: { out: StatsEntry; offered: number } | null = null;
+  private before: { out: StatsEntry; offered: number; changed: number } | null = null;
+  /** What the viewer may see of it, to tell a weak network from a weak machine. */
+  private latest: Second | null = null;
   private readonly roomTest = new RoomTest();
   private pace: Pace = 'full';
   /** The encoder has to stay this many times below the limit, because spare packets come on top or it overshoots. */
@@ -58,6 +60,17 @@ export class HostVideo {
     this.relayLeft = left;
     this.relayShare = share;
     if (this.limit !== was) void this.apply();
+  }
+  get relayed(): boolean {
+    return this.plan.relayed;
+  }
+  /** Bits a second that the relay has for this session beside the picture, when all of it may take `all`. */
+  spare(all: number): number {
+    return Math.max(0, all - Math.min(this.latest?.used ?? 0, this.limit));
+  }
+  /** Bits a second for the whole session through the relay, were it alone. */
+  relayRate(left: number): number {
+    return Math.min(this.plan.bitrate, relayAllowance(left));
   }
   private relayLeft = Infinity;
   private relayShare = 1;
@@ -134,8 +147,15 @@ export class HostVideo {
     return {
       t: 'stats', encodeMs,
       hardware: o.powerEfficientEncoder ?? null, encoder: o.encoderImplementation ?? null,
-      limitedBy: this.plan.adapts && this.sharpness.factor > 1 ? 'bandwidth' : limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
+      ...(this.shrunk > 1 ? { shrunk: this.shrunk } : {}),
+      ...(this.latest ? { quantiser: this.latest.quantiser === null ? null : Math.round(this.latest.quantiser), roomKbps: this.latest.room === null ? null : Math.round(this.latest.room / 1000) } : {}),
+      limitedBy: this.shrunk > 1 ? 'bandwidth' : limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
     };
+  }
+
+  /** The picture is this many times smaller because of the network. */
+  private get shrunk(): number {
+    return this.plan.adapts ? this.sharpness.factor : 1;
   }
 
   /** Call every second with a full report of getStats(): follows the network within what the plan allows. */
@@ -146,17 +166,18 @@ export class HostVideo {
     if (!out || !this.feed) return;
     if (this.pace !== 'full') return void (this.before = null);
     const before = this.before;
-    const offered = this.feed.sent;
-    this.before = { out, offered };
+    const { sent: offered, pictures: changed } = this.feed;
+    this.before = { out, offered, changed };
     // The encoder starts counting anew when the capture was swapped.
     if (!before || out.framesEncoded < before.out.framesEncoded || offered < before.offered) return;
     const encoded = out.framesEncoded - before.out.framesEncoded;
     const now: Second = {
       quantiser: encoded > 0 && out.qpSum !== undefined ? (out.qpSum - before.out.qpSum) / encoded : null,
-      offered: offered - before.offered, encoded,
+      offered: offered - before.offered, encoded, changed: changed - before.changed,
       used: ((out.bytesSent - before.out.bytesSent) * 8000) / (out.timestamp - before.out.timestamp),
       room: pair?.availableOutgoingBitrate ?? null,
     };
+    this.latest = now;
     const limit = this.limit;
     const over = now.used / limit;
     const excess = over > 1.02 ? Math.min(2, this.excess * Math.min(over, 1.2) ** 0.7) : over < 0.85 ? Math.max(1, this.excess * 0.98) : this.excess;
@@ -197,7 +218,7 @@ export class HostVideo {
     p.degradationPreference = q.prefer;
     p.encodings[0]!.maxBitrate = Math.round(this.pace !== 'full' ? Math.min(this.limit || SLOW_BITRATE, SLOW_BITRATE) : this.rest.capped ? Math.min(this.limit, RESTING_BITRATE) : (this.limit * (1 - this.nudge)) / this.excess);
     p.encodings[0]!.maxFramerate = q.fps;
-    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * (q.adapts ? this.sharpness.factor : 1);
+    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * this.shrunk;
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
   }
 

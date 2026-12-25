@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as playwright from 'playwright-core';
@@ -77,6 +77,8 @@ if (electron) {
   const browser = await playwright[engine].launch({
     ...(process.env.E2E_BROWSER ? { executablePath: process.env.E2E_BROWSER } : engine === 'chromium' ? { channel: 'chrome' } : {}),
     args: engine === 'chromium' ? sandbox : [],
+    // Without it Chromium on Linux drops names with accents.
+    env: { ...process.env, LC_ALL: 'C.UTF-8' },
   });
   closers.push(() => browser.close());
   version = `${engine} ${browser.version()}`;
@@ -339,6 +341,22 @@ async function touchSteps() {
     await button('Cảm ứng: đang bật, đổi sang chuột').tap();
   });
 
+  await step('touch: files from the menu, with a button to keep what came', async () => {
+    await button('Thêm').click();
+    await button('Gửi và nhận file').click();
+    const panel = page.getByRole('group', { name: 'Gửi và nhận file' });
+    await page.evaluate(() => { navigator.canShare = () => true; navigator.share = async (x) => { window.shared = [x.files[0].name, x.files[0].size]; }; });
+    await panel.getByRole('button', { name: 'Lấy file từ máy kia' }).click();
+    await panel.getByRole('button', { name: 'Lưu', exact: true }).click();
+    assert.deepEqual(await until('shared', () => page.evaluate(() => window.shared)), ['từ máy kia.bin', 300_000]);
+    const small = await panel.locator('button').evaluateAll((l) => l.filter((b) => b.offsetHeight < 32).map((b) => b.innerText));
+    assert.deepEqual(small, []);
+    await shot('24b-iphone-files');
+    await panel.getByRole('button', { name: 'Xoá các dòng đã xong' }).click();
+    await button('Thêm').click();
+    await button('Thêm').click();
+    await settle();
+  });
   await step('touch: small pointer with its tip on the click point at every zoom; a quick rolling tap still clicks', async () => {
     const portrait = page.viewportSize();
     await page.setViewportSize({ width: 874, height: 340 });
@@ -843,6 +861,46 @@ try {
   await step('copying on the host reaches the browser clipboard', async () => {
     await sim.page.evaluate(() => sim.agent.pushClipboard('từ máy'));
     await until('reached the browser', () => page.evaluate(async () => (await navigator.clipboard.readText()) === 'từ máy'));
+  });
+
+  await step('files: sent from the browser, downloaded from the host, cancelled, and refused when the host takes none', async () => {
+    const data = await sim.page.evaluate(() => Array.from(sim.testBytes(700_000)));
+    await button('File').click();
+    const panel = page.getByRole('group', { name: 'Gửi và nhận file' });
+    await panel.locator('input[type=file]').setInputFiles({ name: 'ảnh.png', mimeType: 'image/png', buffer: Buffer.from(data) });
+    await until('on the host', () => sim.page.evaluate(() => sim.received.length === 1));
+    assert.deepEqual(await sim.page.evaluate(() => sim.received[0]), { name: 'ảnh.png', size: 700_000, sum: await sim.page.evaluate(() => sim.sumOf(sim.testBytes(700_000))) });
+    await see('700 KB, đã gửi');
+    // Electron opens a window of the system instead, which no test can answer.
+    const down = electron ? null : page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Lấy file từ máy kia' }).click();
+    if (down) {
+      const d = await down;
+      assert.equal(d.suggestedFilename(), 'từ máy kia.bin');
+      assert.ok(readFileSync(await d.path()).equals(Buffer.from(data.slice(0, 300_000))));
+    }
+    await see('300 KB, đã nhận');
+    await shot('05b-files');
+    await sim.page.evaluate(() => sim.takeFiles(false));
+    await see('Máy kia đang tắt gửi và nhận file', { exact: false });
+    assert.equal(await panel.getByRole('button', { name: 'Gửi file' }).isDisabled(), true);
+    await sim.page.evaluate(() => sim.takeFiles(true));
+    await panel.getByRole('button', { name: 'Xoá các dòng đã xong' }).click();
+    await until('the list is empty', async () => (await panel.locator('.transfer').count()) === 0);
+    await button('File').click();
+  });
+
+  await step('a text of 300,000 Vietnamese letters reaches the host whole, and comes back', async () => {
+    const text = 'ế ộ ữ '.repeat(50_000);
+    await button('Văn bản').click();
+    await page.getByLabel('Soạn ở đây').fill(text);
+    await button('Đưa vào clipboard').click();
+    await until('on the host', async () => (await sim.state()).clip === text, 15_000);
+    await see('Đã chép xong đoạn chữ sang máy kia');
+    await sim.page.evaluate(() => sim.agent.pushClipboard('ă đ ừ '.repeat(50_000)));
+    await until('in the browser', () => page.evaluate(async () => (await navigator.clipboard.readText()) === 'ă đ ừ '.repeat(50_000)), 15_000);
+    await sim.page.evaluate(() => sim.agent.pushClipboard('x'.repeat(2_000_001)));
+    await see('dài 2.000.001 ký tự', { exact: false });
   });
 
   await step('switch display, quality and actual size', async () => {

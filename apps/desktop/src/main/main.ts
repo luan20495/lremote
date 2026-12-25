@@ -7,8 +7,10 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
 import { adminInput, changeAdminInput } from './admin-input.js';
-import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer } from './local-server.js';
+import { askServer, changeService, localServer, serverConfigFile, serviceStatus, startLocalServer, stopLocalServer, withService } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
+import { chooseFiles } from './choose-files.js';
+import { FileStore } from './file-store.js';
 import type { FromMacKeys } from './mac-keys-process.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
@@ -218,6 +220,8 @@ handle(fromUi, 'app:settings', (p: unknown) => {
   if (patch.access === 'direct' && settings().access !== 'direct' && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
   const { hosting, ...rest } = patch;
   saveSettings(rest);
+  // Devices in control hear at once what they may still do.
+  if (patch.clipboard !== undefined || patch.files !== undefined) agent?.webContents.send('host:permissions');
   applyAwake();
   if (hosting !== undefined && hosting !== settings().hosting) setHosting(hosting);
   broadcast();
@@ -269,20 +273,17 @@ handle(fromUi, 'app:service', async (what: unknown) => {
   }
   await changeService(what, broadcast);
 });
-/** `to`: this machine's key and the devices allowed in, with names to show; null turns it off. */
-handle(fromUi, 'app:admin-input', async (to: { host: string; devices: { name: string; publicKey: string }[] } | null) => {
-  if (!ui) return;
-  if (host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
-  if (to) {
-    if (!isKey(to.host) || !Array.isArray(to.devices) || !to.devices.length || !to.devices.every((d) => isKey(d.publicKey))) return;
-    const { response } = await dialog.showMessageBox(ui, {
-      type: 'question', message: 'Cho các thiết bị này dùng cả cửa sổ quản trị và màn hình khoá?',
-      detail: `${to.devices.map((d) => `• ${String(d.name).slice(0, 80)}`).join('\n')}\n\nChúng bấm chuột và gõ phím được trên mọi cửa sổ của PC này, kể cả PowerShell quản trị, và trả lời được hộp hỏi quyền quản trị của Windows. Chúng cũng thấy màn hình khoá và mở được nếu gõ đúng mật khẩu Windows.\n\nChỉ cho thiết bị của chính bạn. Windows sẽ hỏi quyền quản trị một lần.`,
-      buttons: ['Cho phép', 'Huỷ'], defaultId: 0, cancelId: 1,
-    });
-    if (response !== 0 || host.controlledBy) return;
-  }
-  await changeAdminInput(to && { host: to.host, devices: to.devices.map((d) => d.publicKey) }, broadcast);
+/**
+ * `to`: this machine's key and the keys of the devices allowed in; null turns it off. The window has asked the person, and
+ * Windows asks once more, where only someone at the PC can answer, or a device that already has these rights.
+ */
+handle(fromUi, 'app:admin-input', async (to: { host: string; devices: string[] } | null) => {
+  if (host.controlledBy && !adminInput().on) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi làm ngay trên máy này.');
+  if (!to) return changeAdminInput(null, broadcast);
+  if (!isKey(to.host) || !Array.isArray(to.devices) || !to.devices.length || !to.devices.every(isKey)) return;
+  const { on, outdated } = serviceStatus();
+  const change = (server: boolean) => changeAdminInput({ host: to.host, devices: to.devices, server }, broadcast);
+  await (on && outdated ? withService(broadcast, () => change(true)) : change(false));
 });
 handle(fromUi, 'app:server-emails', () => askServer({ do: 'emails' }));
 /** Resetting a password needs no old password, so someone must be at the server machine itself. */
@@ -333,6 +334,64 @@ handle(fromUi, 'app:pin-cert', (origin: unknown, fingerprint: unknown) => {
   saveSettings({ pins: { ...settings().pins, [key]: String(fingerprint) } });
   return true;
 });
+// --- Files. The windows of both sides use the same store, each only for what it opened itself. ---
+
+const files = new FileStore(() => (!app.isPackaged && process.env['LREMOTE_DOWNLOADS']) || app.getPath('downloads'));
+const ownWindow = (w: WebContents) => fromUi(w) || fromAgent(w);
+function handleFile<A extends unknown[]>(channel: string, fn: (owner: number, ...args: A) => unknown): void {
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!ownWindow(e.sender) || !e.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('not allowed');
+    if (!fileOwners.has(e.sender.id)) {
+      fileOwners.add(e.sender.id);
+      const { id } = e.sender;
+      const gone = () => void files.release(id);
+      e.sender.once('destroyed', gone);
+      e.sender.on('render-process-gone', gone);
+    }
+    return fn(e.sender.id, ...(args as A));
+  });
+}
+const fileOwners = new Set<number>();
+handleFile('files:create', (o, name: unknown, size: unknown) => files.create(o, String(name), Number(size)));
+handleFile('files:write', (o, id: string, data: unknown) => {
+  if (!(data instanceof Uint8Array)) throw new Error('no data');
+  return files.write(o, id, data);
+});
+handleFile('files:finish', async (o, id: string, from: unknown) => {
+  const name = await files.finish(o, id);
+  if (typeof from === 'string') announceFile(from.slice(0, 80), name, id);
+  return name;
+});
+handleFile('files:abort', (o, id: string) => files.abort(o, id));
+handleFile('files:read', (o, id: string, at: number, length: number) => files.read(o, id, at, length));
+handleFile('files:close', (o, id: string) => files.close(o, id));
+handleFile('files:show', (_o, id: string) => {
+  const path = files.path(id);
+  if (path) shell.showItemInFolder(path);
+});
+handle(fromAgent, 'host:admin-devices', () => adminInput().devices);
+handle(fromAgent, 'host:files-enabled', () => settings().files);
+handle(fromAgent, 'host:pick-files', async (id: string, name: unknown) => {
+  if (!agent || !settings().files || !host.controlledBy) return [];
+  const paths = await chooseFiles(host.display(id), String(name).slice(0, 80));
+  return paths && files.choose(agent.webContents.id, paths);
+});
+/** Several files that arrive together are one piece of news. */
+let news: { from: string; names: string[]; id: string; timer: NodeJS.Timeout } | null = null;
+function announceFile(from: string, name: string, id: string): void {
+  clearTimeout(news?.timer);
+  const names = news?.from === from ? [...news.names, name] : [name];
+  news = { from, names, id, timer: setTimeout(() => {
+    news = null;
+    const n = new Notification({ title: names.length === 1 ? `Đã nhận file từ ${from}` : `Đã nhận ${names.length} file từ ${from}`, body: `${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}\nNằm trong thư mục Tải về.` });
+    n.on('click', () => {
+      const path = files.path(id);
+      if (path) shell.showItemInFolder(path);
+    });
+    n.show();
+  }, 1500) };
+}
+
 handle(fromUi, 'clip:read', () => clipboard.readText());
 handle(fromUi, 'clip:write', (t: unknown) => typeof t === 'string' && clipboard.writeText(t));
 

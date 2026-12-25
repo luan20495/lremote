@@ -4,6 +4,7 @@ import {
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
+import { FileLink, FileRefusal, type FileSink } from './file-link.js';
 import { LinkStatsReader, type LinkStats } from './link-stats.js';
 import { hasRelay, ReachReader } from './route.js';
 
@@ -30,6 +31,10 @@ interface Events {
   stream: MediaStream;
   info: HostInfo;
   clipboard: string;
+  /** Something was copied over there that is too long to come here. In characters. */
+  clipboardLong: number;
+  /** The way for files is there. Machines before 0.1.17 have none. */
+  files: FileLink;
   stats: LinkStats;
   /** The remote pointer changed shape; null when it is hidden there. Only with `drawCursor`. */
   cursor: CursorShape | null;
@@ -57,6 +62,7 @@ export class ViewerSession extends Emitter<Events> {
   private input: RTCDataChannel | null = null;
   private moves: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
+  files: FileLink | null = null;
   private signer!: SignalSigner;
   private verifier!: SignalVerifier;
   private pendingIce: RTCIceCandidateInit[] = [];
@@ -97,7 +103,7 @@ export class ViewerSession extends Emitter<Events> {
   constructor(
     private readonly client: LRemoteClient,
     readonly host: DeviceView,
-    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean },
+    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean; /** Where a file goes that the person chose over there. Without it this app only sends. */ takeFile?(name: string, size: number): Promise<FileSink> },
   ) {
     super();
   }
@@ -211,7 +217,22 @@ export class ViewerSession extends Emitter<Events> {
         }, 300);
       };
     }
-    else if (ch.label === 'control') {
+    else if (ch.label === 'files') {
+      let expected = 0;
+      const take = this.opts.takeFile;
+      const files = (this.files = new FileLink(ch, {
+        files: () => !!take,
+        texts: () => true,
+        // Only what this side asked for, so that a machine that was taken over cannot leave files here.
+        accept: (name, size) => {
+          if (expected-- <= 0 || !take) throw new FileRefusal('unwanted');
+          return take(name, size);
+        },
+      }));
+      files.on('answer', (a) => (expected = a.count));
+      files.on('text', (t) => this.emit('clipboard', t));
+      this.emit('files', files);
+    } else if (ch.label === 'control') {
       this.control = ch;
       ch.onmessage = (e) => {
         const m = parseObject(e.data) as HostControl | null;
@@ -222,6 +243,7 @@ export class ViewerSession extends Emitter<Events> {
         } else if (m?.t === 'stats') this.hostStats = m;
         else if (m?.t === 'cursor') this.onCursor(m);
         else if (m?.t === 'guard') void this.onGuard(m).catch((x: unknown) => console.warn('guard:', x));
+        else if (m?.t === 'clip-long' && typeof m.length === 'number') this.emit('clipboardLong', m.length);
         else if (m?.t === 'clip' && typeof m.text === 'string' && m.text.length <= MAX_CLIPBOARD) this.emit('clipboard', m.text);
       };
     }
@@ -377,7 +399,17 @@ export class ViewerSession extends Emitter<Events> {
   }
   setDisplay = (id: string) => this.ctl({ t: 'display', id });
   setQuality = (mode: QualityMode) => this.ctl({ t: 'quality', mode });
-  sendClipboard = (text: string) => text.length <= MAX_CLIPBOARD && this.ctl({ t: 'clip', text });
+  /** False: too long, or the other machine's version takes less. */
+  sendClipboard(text: string): boolean {
+    if (this.control?.readyState !== 'open') return false;
+    if (!fitsOneMessage(text, this.pc)) return this.files?.sendText(text) ?? false;
+    this.ctl({ t: 'clip', text });
+    return true;
+  }
+  /** Lets the person choose files over there, in a window they see in the picture. They come here one after the other. */
+  askForFiles(): void {
+    this.files?.ask();
+  }
 
   private async stats(): Promise<void> {
     if (!this.pc) return;
@@ -406,6 +438,7 @@ export class ViewerSession extends Emitter<Events> {
     this.off();
     this.offNet();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.keepPace);
+    this.files?.close();
     this.client.keep(this.id, false);
     clearInterval(this.statsTimer);
     clearInterval(this.rerouteTimer);
@@ -418,6 +451,14 @@ export class ViewerSession extends Emitter<Events> {
     const pc = this.pc;
     setTimeout(() => pc?.close(), 100);
   }
+}
+
+/** Every engine takes 256 KB, one of them closes the channel when it gets more, and older versions of LRemote throw. */
+const MAX_MESSAGE = 262_144;
+export function fitsOneMessage(text: string, pc: RTCPeerConnection | null): boolean {
+  if (text.length > MAX_CLIPBOARD) return false;
+  const most = Math.min(pc?.sctp?.maxMessageSize || 65_536, MAX_MESSAGE);
+  return text.length * 6 + 100 < most || new TextEncoder().encode(JSON.stringify(text)).length + 100 < most;
 }
 
 const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);

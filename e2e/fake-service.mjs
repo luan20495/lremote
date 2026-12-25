@@ -11,13 +11,14 @@ const refuse = join(process.env.ProgramData, 'refuse');
 if (!cmd.endsWith('state') && existsSync(refuse)) process.exit(Number(readFileSync(refuse, 'utf8')));
 // Control of administrator windows: only the files that the app reads.
 const input = join(process.env.ProgramFiles ?? home, 'LRemote Input');
-if (cmd === 'input-on') {
+const keys = cmd === 'rights' ? a.slice(1) : a;
+if (cmd === 'input-on' || cmd === 'rights') {
   mkdirSync(input, { recursive: true });
   cpSync(import.meta.filename, join(input, 'LRemoteInput.exe'));
-  writeFileSync(join(input, 'devices.txt'), `${['S-1-5-21-1', ...a].join('\n')}\n`);
+  writeFileSync(join(input, 'devices.txt'), `${['S-1-5-21-1', ...keys].join('\n')}\n`);
 }
 if (cmd === 'input-off') rmSync(input, { recursive: true, force: true });
-if (cmd.startsWith('input-')) process.exit(0);
+if (cmd.startsWith('input-') || (cmd === 'rights' && a[0] === '-')) process.exit(0);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

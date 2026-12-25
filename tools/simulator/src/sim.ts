@@ -42,10 +42,44 @@ function filmPicture(w: number, h: number, t: number): OffscreenCanvas {
   return c;
 }
 
+/** A terminal over a background picture: some lines at once every few seconds, a line that keeps turning, and rest in between. */
+const printed = { lines: 0, left: 0, next: 0, turn: 0 };
+function terminal(): boolean {
+  const now = performance.now();
+  if (now > printed.next && !printed.left) printed.left = 24;
+  const turn = Math.floor(now / 120);
+  if (!printed.left && turn === printed.turn) return false;
+  if (printed.left) {
+    printed.lines++;
+    if (!--printed.left) printed.next = now + 2500 + Math.random() * 2500;
+  }
+  printed.turn = turn;
+  return true;
+}
+let wall: OffscreenCanvas | null = null;
+function drawTerminal(w: number, h: number): void {
+  if (wall?.width !== w || wall.height !== h) wall = filmPicture(w, h, 3);
+  g.globalAlpha = 0.25;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  g.drawImage(wall, 0, 0);
+  g.globalAlpha = 1;
+  g.fillStyle = 'rgb(20 24 28 / 0.75)';
+  g.fillRect(0, 0, w, h);
+  g.font = '16px monospace';
+  g.fillStyle = '#d6dde4';
+  const rows = Math.floor((h - 90) / 20);
+  for (let y = 0; y < rows - 1; y++) {
+    const n = printed.lines + y;
+    g.fillText(`${((n * 2654435761) % 4294967296).toString(36)} ${((n * 40503) % 65536).toString(36)} ok `.repeat(1 + (n * 7) % 7), 24, 40 + y * 20);
+  }
+  g.fillText(`${'|/-\\'[printed.turn % 4]} working, ${printed.turn} steps`, 24, 40 + (rows - 1) * 20);
+}
+
 /** For tests: a screen on which nothing changes, not even the clock. */
 let frozen = false;
 function draw(): void {
-  if (frozen) return;
+  if (frozen || (get('motion') === 'terminal' && !terminal())) return;
   if (canvas.width !== shown.width) [canvas.width, canvas.height] = [shown.width, shown.height];
   const { width: w, height: h } = canvas;
   g.fillStyle = COLORS[shown.id]!;
@@ -93,6 +127,7 @@ function draw(): void {
     const i = Math.floor(performance.now() / 1000 * 60) % 58;
     g.drawImage(film[i < 30 ? i : 58 - i]!, 40, 370);
   }
+  if (get('motion') === 'terminal') drawTerminal(w, h);
   if (get('stamp')) {
     // The time this was drawn, as 16 black or white squares, so that a test can tell how old a picture is when it arrives.
     const now = Date.now();
@@ -178,13 +213,35 @@ const bridge: HostBridge = {
   clipboardEnabled: async () => true,
   writeClipboard(t) {
     clip = t;
-    log('clipboard', t);
+    log('clipboard', t.length > 1000 ? `${t.length} letters` : t);
+  },
+  files: {
+    enabled: async () => takesFiles,
+    async accept(name, size) {
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      return {
+        write: async (d) => void parts.push(d.slice()),
+        finish: async () => {
+          received.push({ name, size, sum: sumOf(new Uint8Array(await new Blob(parts).arrayBuffer())) });
+          log('file', name);
+        },
+        abort: () => log('file aborted', name),
+        show: () => log('show', name),
+      };
+    },
+    // The person over there always chooses the same one.
+    pick: async () => [{ name: 'từ máy kia.bin', size: 300_000, read: async (at, length) => testBytes(300_000).slice(at, at + length) }],
   },
 };
+/** For tests of files. */
+let takesFiles = true;
+const received: { name: string; size: number; sum: number }[] = [];
+const testBytes = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + (i >> 9)) & 255);
+const sumOf = (b: Uint8Array) => b.reduce((n, x) => (n * 31 + x) >>> 0, 0);
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
 const agent = new HostAgent(client, bridge, { platform: get('platform') });
-Object.assign(window, { sim: { client, agent, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
+Object.assign(window, { sim: { client, agent, received, testBytes, sumOf, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
 
 async function signIn(): Promise<void> {
   try {

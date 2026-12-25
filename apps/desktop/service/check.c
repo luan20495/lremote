@@ -18,6 +18,7 @@ struct link {
   CRITICAL_SECTION turn;    /* one writer at a time */
   char mine[KEY + 1];
   BCRYPT_KEY_HANDLE pair, secret;
+  char vouched[KEY + 1];    /* a device that one on the list has approved, directly or through others */
 };
 static struct link links[LINKS];
 static struct allowed allowed;
@@ -137,28 +138,65 @@ static BOOL greeting(struct link *l, char text[KEY + SIGNATURE + 1]) {
   return TRUE;
 }
 
+static BOOL is_listed(const char *key) {
+  int i;
+  for (i = 0; i < allowed.count; i++) if (!memcmp(allowed.device[i], key, KEY)) return TRUE;
+  return FALSE;
+}
+static BOOL signed_by(const char *key, const char *text, int length, const char *sig) {
+  BYTE hash[32], raw[64];
+  BCRYPT_KEY_HANDLE k;
+  BOOL ok;
+  if (length < 0 || !good(bcrypt.Hash(sha256, NULL, 0, (BYTE *)text, (ULONG)length, hash, sizeof hash)) || !decode(raw, 64, sig, SIGNATURE)) return FALSE;
+  if (!(k = public_key(ecdsa, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, key))) return FALSE;
+  ok = bcrypt.VerifySignature(k, NULL, hash, sizeof hash, raw, sizeof raw, 0) == 0;
+  bcrypt.DestroyKey(k);
+  return ok;
+}
+
+/*
+ * A device that was approved after the list was written gets in too, without an administrator, if a device on the list
+ * signed its approval, or signed for one that did. This machine's own key does not count: any program of the person here
+ * could sign with it. `body`: the account and the key of a device on the list, then the id, key and approval of each next one, one per
+ * line. The texts are those of approvalMessage() in packages/protocol/src/crypto.ts, under both names the app has had.
+ */
+#define VOUCHED_MOST 16
+static void vouch(struct link *l, char *body) {
+  static const char *names[] = { "noidesk", "lremote" };
+  char text[400], *more = NULL, *account = strtok_s(body, "\n", &more), *by = strtok_s(NULL, "\n", &more), *id, *key, *sig;
+  int k, n;
+  BOOL ok;
+  l->vouched[0] = 0;
+  if (!account || strlen(account) > 64 || !by || strlen(by) != KEY || !is_listed(by)) return;
+  for (n = 0; n < VOUCHED_MOST && (id = strtok_s(NULL, "\n", &more)); n++, by = key) {
+    key = strtok_s(NULL, "\n", &more);
+    sig = strtok_s(NULL, "\n", &more);
+    if (!sig || strlen(id) > 64 || strlen(key) != KEY || strlen(sig) != SIGNATURE || !strcmp(by, allowed.host)) return;
+    for (k = 0, ok = FALSE; k < 2 && !ok; k++) ok = signed_by(by, text, snprintf(text, sizeof text, "%s-approve-v1\n%s\n%s\n%s", names[k], account, id, key), sig);
+    if (!ok) return;
+  }
+  if (n && !strtok_s(NULL, "\n", &more) && strcmp(by, allowed.host)) strcpy(l->vouched, by);
+}
+
 /* `body`: device key, the viewer's key for this connection, signature, one per line. */
 static BOOL grant(struct link *l, const char *body, DWORD size) {
   char text[512];
   BYTE all[32 + sizeof text];
   const char *device = body, *theirs = body + KEY + 1, *sig = theirs + KEY + 1;
-  BYTE hash[32], raw[64], key[32];
+  BYTE key[32];
+  char device_key[KEY + 1] = "";
   BCRYPT_KEY_HANDLE k;
   BCRYPT_SECRET_HANDLE secret = NULL;
   BCryptBuffer part = { sizeof BCRYPT_SHA256_ALGORITHM, KDF_HASH_ALGORITHM, (void *)BCRYPT_SHA256_ALGORITHM };
   BCryptBufferDesc how = { BCRYPTBUFFER_VERSION, 1, &part };
   ULONG n;
-  int i, length;
-  BOOL ok = FALSE;
+  int length;
+  BOOL ok;
   if (l->secret || !l->pair || size != KEY * 2 + SIGNATURE + 2 || body[KEY] != '\n' || theirs[KEY] != '\n') return FALSE;
-  for (i = 0; i < allowed.count && !ok; i++) ok = !memcmp(allowed.device[i], device, KEY);
-  if (!ok) return FALSE;
+  if (!is_listed(device) && memcmp(l->vouched, device, KEY)) return FALSE;
+  memcpy(device_key, device, KEY);
   length = snprintf(text, sizeof text, "lremote-guard-v1\n%s\n%s\n%.*s", allowed.host, l->mine, KEY, theirs);
-  if (!good(bcrypt.Hash(sha256, NULL, 0, (BYTE *)text, (ULONG)length, hash, sizeof hash)) || !decode(raw, 64, sig, SIGNATURE)) return FALSE;
-  if (!(k = public_key(ecdsa, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, device))) return FALSE;
-  ok = bcrypt.VerifySignature(k, NULL, hash, sizeof hash, raw, sizeof raw, 0) == 0;
-  bcrypt.DestroyKey(k);
-  if (!ok || !(k = public_key(ecdh, BCRYPT_ECDH_PUBLIC_P256_MAGIC, theirs))) return FALSE;
+  if (!signed_by(device_key, text, length, sig) || !(k = public_key(ecdh, BCRYPT_ECDH_PUBLIC_P256_MAGIC, theirs))) return FALSE;
   /* The hash of the shared secret, and that hashed together with who and what this connection is. */
   memcpy(all + 32, text, (size_t)length);
   ok = good(bcrypt.SecretAgreement(l->pair, k, &secret, 0)) && good(bcrypt.DeriveKey(secret, BCRYPT_KDF_HASH, &how, all, 32, &n, 0)) && n == 32 &&
@@ -224,21 +262,25 @@ static BOOL say(struct link *l, BYTE kind, const void *body, DWORD size) {
   return ok;
 }
 
-enum { FROM_GRANT = 1, FROM_AREA = 2, FROM_EVENT = 3, FROM_WANT = 4, FROM_NAME = 5 };
+enum { FROM_GRANT = 1, FROM_AREA = 2, FROM_EVENT = 3, FROM_WANT = 4, FROM_NAME = 5, FROM_VOUCH = 6 };
 enum { TO_HELLO = 1, TO_DECISION = 2, TO_SECURE = 3, TO_PICTURE = 4, TO_PIXELS = 5, TO_STOP = 6 };
 
 static void serve(struct link *l) {
-  BYTE head[2], b[4200], area[16] = { 0 }, name[200];
+  BYTE head[2], b[8200], area[16] = { 0 }, name[200];
   char hello[KEY + SIGNATURE + 1];
   DWORD size, named = 0;
   if (!greeting(l, hello) || !say(l, TO_HELLO, hello, KEY + SIGNATURE)) return;
-  while (hear(l, head, 2) && (size = u16(head)) && size <= sizeof b && hear(l, b, size)) {
+  l->vouched[0] = 0;
+  while (hear(l, head, 2) && (size = u16(head)) && size < sizeof b && hear(l, b, size)) {
     if (b[0] == FROM_EVENT) event(l, b + 1, size - 1);
     else if (b[0] == FROM_AREA && size == 17) {
       memcpy(area, b + 1, 16);
       if (l->secret) tell(AREA, l, area, 16);
     } else if (b[0] == FROM_NAME && size - 1 <= sizeof name) {
       memcpy(name, b + 1, named = size - 1);
+    } else if (b[0] == FROM_VOUCH) {
+      b[size] = 0;
+      vouch(l, (char *)b + 1);
     } else if (b[0] == FROM_WANT) {
       if (l->secret) tell(WANT, l, b, 0);
     } else if (b[0] == FROM_GRANT) {

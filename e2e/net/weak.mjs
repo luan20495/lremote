@@ -80,11 +80,11 @@ try {
     const at = [t0, ...seen.map((x) => x[0]), now];
     const q = (p) => age[Math.min(age.length - 1, Math.floor(age.length * p))];
     const mean = (k) => Math.round((log.reduce((n, l) => n + (l[k] ?? 0), 0) / log.length) * 10) / 10;
-    rows.push({ network: name, fps: Math.round((seen.length / (now - t0)) * 1000), 'age, median': q(0.5), 'age, 95 %': q(0.95), 'age, worst': q(1), 'longest freeze': Math.round(Math.max(...at.slice(1).map((t, i) => t - at[i]))), 'over 300 ms old, %': Math.round((age.filter((x) => x > 300).length / age.length) * 100), ping: mean('rttMs'), 'Mb/s': Math.round(mean('kbps') / 100) / 10, lines: seen.at(-1)?.[2] });
+    rows.push({ network: name, fps: Math.round((seen.length / (now - t0)) * 1000), 'age, median': q(0.5), 'age, 95 %': q(0.95), 'age, worst': q(1), 'longest freeze': Math.round(Math.max(...at.slice(1).map((t, i) => t - at[i]))), 'over 300 ms old, %': Math.round((age.filter((x) => x > 300).length / age.length) * 100), ping: mean('rttMs'), 'Mb/s': Math.round(mean('kbps') / 100) / 10, lines: seen.at(-1)?.[2], 'full size, %': Math.round((seen.reduce((n, x, i) => n + (x[2] === (process.env.BENCH_LINES === '720' ? 720 : 1080) ? at[i + 2] - at[i + 1] : 0), 0) / (now - t0)) * 100) });
     console.log(Object.values(rows.at(-1)).join(' | '));
     if (process.env.BENCH_TRACE) console.log(`   ${log.map((l) => `${Math.round((l.at - t0) / 1000)}s ${Math.round(l.kbps / 100) / 10}Mb ${l.fps}fps ${l.rttMs}ms ${l.height}`).join('; ')}\n   room in Mb/s, what limits it, quantiser: ${room.join('; ')}`);
   };
-  console.log(['network', 'fps', 'age median', '95 %', 'worst', 'freeze', '>300 ms %', 'ping', 'Mb/s', 'lines'].join(' | '));
+  console.log(['network', 'fps', 'age median', '95 %', 'worst', 'freeze', '>300 ms %', 'ping', 'Mb/s', 'lines', 'full size %'].join(' | '));
   const steps = [
     ['strong: 50 Mb/s', async (n) => { set({ kbit: 50_000 }); await sleep(8000); await measure(n, 15_000); }],
     ['drops to 2.5 Mb/s: first 5 s', async (n) => { set({ kbit: 2500 }); await measure(n, 5000); await measure('stays at 2.5 Mb/s', 6000); }],
@@ -124,6 +124,8 @@ try {
       await until('connected again', () => view('s.state === "connected" && seen.length > 1'), 20_000);
       await measure(n, 7000);
     }],
+    ['5 Mb/s after a drop to 1.5', async (n) => { set({ kbit: 1500 }); await sleep(8000); set({ kbit: 5000 }); await measure(n, 40_000); }],
+    ['3 Mb/s after a drop to 1.5', async (n) => { set({ kbit: 1500 }); await sleep(8000); set({ kbit: 3000 }); await measure(n, 40_000); }],
     ['1 Mb/s, 2 % loss', async (n) => { set({ kbit: 1000, loss: 2 }); await sleep(6000); await measure(n, 7000); }],
   ];
   for (const [name, run] of steps) if (only.test(name)) await run(name);

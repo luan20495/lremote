@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   approvalMessage, deviceCode, findRoot, generateDeviceKey, isTrusted, KEYS, parseInput, parseViewerControl, passwordProblem,
-  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, type DeviceCert, type InputEvent,
+  remapModifier, KeyMapper, SHORTCUTS, sign, signalMessage, SignalSigner, SignalVerifier, verify, GuardedInput, GuardTwin, packInput, vouchFor, parseFileMessage, safeFileName, type DeviceCert, type InputEvent,
 } from './index.js';
 
 const ACC = 'acc';
@@ -183,6 +183,40 @@ test('guarded input: only a listed device with its own key, for this machine and
   assert.equal(await one.open(bent.buffer), null, 'the number is protected too');
 });
 
+test('guarded input: a device that one on the list approved is accepted too, but not one that only this machine approved', async () => {
+  const [pc, mac, phone, tablet, thief] = [await generateDeviceKey(), await generateDeviceKey(), await generateDeviceKey(), await generateDeviceKey(), await generateDeviceKey()];
+  const cert = async (id: string, key: { publicKey: string }, by: string | null, signer: { privateKey: CryptoKey } | null, account = 'acc'): Promise<DeviceCert> => ({ id, publicKey: key.publicKey, approvedBy: by, approvalSig: signer && (await sign(signer.privateKey, approvalMessage(account, id, key.publicKey))) });
+  const [PC, MAC, PHONE, TABLET] = [await cert('pc', pc, null, null), await cert('mac', mac, 'pc', pc), await cert('phone', phone, 'mac', mac), await cert('tablet', tablet, 'phone', phone)];
+  const certs = [PC, MAC, PHONE, TABLET];
+  const attempt = async (device: { privateKey: CryptoKey; publicKey: string }, vouch: string | null) => {
+    const h = await GuardTwin.create(pc.publicKey, [mac.publicKey]);
+    if (vouch) await h.vouch(vouch);
+    return h.accept(device.publicKey, (await GuardedInput.create(device.privateKey, pc.publicKey, h.helperKey)).grant);
+  };
+  const way = (id: string, all = certs, listed = [mac.publicKey]) => vouchFor('acc', id, all, listed, pc.publicKey);
+  assert.equal(way('mac'), null, 'on the list already');
+  assert.equal(await attempt(phone, way('phone')), true);
+  assert.equal(await attempt(tablet, way('tablet')), true, 'through two approvals');
+  assert.equal(await attempt(phone, null), false);
+  assert.equal(await attempt(thief, way('phone')), false, 'somebody else with those approvals');
+  assert.equal(way('phone', [PC, MAC, await cert('phone', phone, 'pc', pc)]), null, 'approved on the machine itself');
+  // The same said by force: a program on the machine signs with the key of the machine.
+  assert.equal(await attempt(thief, ['acc', pc.publicKey, 'x', thief.publicKey, (await cert('x', thief, 'pc', pc)).approvalSig].join('\n')), false);
+  assert.equal(await attempt(thief, ['acc', mac.publicKey, 'pc', pc.publicKey, (await cert('pc', pc, 'mac', mac)).approvalSig, 'x', thief.publicKey, (await cert('x', thief, 'pc', pc)).approvalSig].join('\n')), false, 'with the machine as a link');
+  assert.equal(await attempt(thief, way('x', [PC, MAC, await cert('x', thief, 'mac', thief)])), false, 'a made-up approval');
+  assert.equal(await attempt(phone, way('phone', [PC, MAC, await cert('phone', phone, 'mac', mac, 'other')])), false, 'an approval for another account');
+});
+test('files: names that are safe on every system', () => {
+  for (const [from, to] of [['báo cáo.pdf', 'báo cáo.pdf'], ['..\\..\\Startup\\x.bat', '_.._Startup_x.bat'], ['/etc/passwd', '_etc_passwd'], ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['a\u202Etxt.exe', 'atxt.exe'], ['  .bashrc', 'bashrc'], ['x. . ', 'x'], ['', 'file'], ['a:b?.txt', 'a_b_.txt'], ['...', 'file']] as const) assert.equal(safeFileName(from), to, JSON.stringify(from));
+  const long = safeFileName(`${'ế'.repeat(300)}.docx`);
+  assert.ok(new TextEncoder().encode(long).length <= 200 && long.endsWith('ế.docx'));
+});
+test('files: messages from the other side are checked', () => {
+  const parse = (m: unknown) => parseFileMessage(JSON.stringify(m));
+  assert.deepEqual(parse({ t: 'offer', id: 1, name: 'x', size: 5, junk: 1 }), { t: 'offer', id: 1, name: 'x', size: 5 });
+  assert.deepEqual(parse({ t: 'no', id: 1, why: 'constructor' }), { t: 'no', id: 1, why: 'failed' });
+  for (const bad of [{ t: 'offer', id: 0, name: 'x', size: 5 }, { t: 'offer', id: 1, name: 'x', size: -1 }, { t: 'offer', id: 1, name: 'x'.repeat(300), size: 1 }, { t: 'got', id: 1, n: 1.5 }, { t: 'pace', limit: 0 }, { t: 'go' }, { t: 'other', id: 1 }, null, 5]) assert.equal(parse(bad), null, JSON.stringify(bad));
+});
 test('guarded input: the layout that input.c reads', () => {
   const hex = (e: InputEvent) => { const b = packInput(e); return b && Buffer.from(b).toString('hex'); };
   assert.equal(hex({ t: 'b', n: 1, b: 2, d: true, x: 0, y: 1 }), '6202010000ffff');

@@ -38,7 +38,7 @@ function isGatekeeper(identity: string, key: string, sig: string): boolean {
 /** Characters of a public key in base64url. */
 const KEY_LENGTH = 87;
 
-const GRANT = 1, RECT = 2, EVENT = 3, WANT = 4, NAME = 5;
+const GRANT = 1, RECT = 2, EVENT = 3, WANT = 4, NAME = 5, VOUCH = 6;
 const HELLO = 1, DECISION = 2, SECURE = 3, PICTURE = 4, PIXELS = 5, STOP = 6;
 /** Rows of the secure desktop that changed, four bytes a pixel: blue, green, red, nothing. */
 export interface Picture {
@@ -132,7 +132,9 @@ export class GuardPipe {
     [r.x, r.y, r.width, r.height].forEach((v, i) => b.writeInt32LE(Math.round(v), i * 4));
     this.send(RECT, b);
   }
-  grant(deviceKey: string, g: Grant): void {
+  /** `vouch`: why the helper may take a device that is not on its list, see vouchFor(). Older helpers ignore it. */
+  grant(deviceKey: string, g: Grant, vouch: string | null): void {
+    if (vouch) this.send(VOUCH, Buffer.from(vouch, 'latin1'));
     this.send(GRANT, Buffer.from(`${deviceKey}\n${g.key}\n${g.sig}`, 'latin1'));
   }
   /** One more picture, as soon as there is something new to see. */

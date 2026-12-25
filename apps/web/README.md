@@ -99,6 +99,7 @@ All of these passed on Linux on 25 December 2026 in headless Chromium 158 and El
 ## Browser limits
 
 - **System keys:** Alt+Tab, the Windows key and Ctrl+W only reach the remote machine in full screen on desktop Chrome or Edge. Elsewhere use the **Phím tắt** button.
-- **Clipboard:** Ctrl+V or Cmd+V sends the text first and then pastes, with no permission prompt. If the browser refuses to write the clipboard, a **Chép về máy này** button appears. Text only.
+- **Clipboard:** Ctrl+V or Cmd+V sends the text first and then pastes, with no permission prompt. If the browser refuses to write the clipboard, a **Chép về máy này** button appears. Text only; up to 2,000,000 characters.
+- **Files:** the page holds a file in memory while it receives it, so the limit is 200 MB on phones and tablets and 1 GB elsewhere. The desktop app has no such limit.
 - **Ctrl+Alt+Del:** no button, because Windows ignores it from SendInput.
 - **macOS media keys:** brightness and volume are not sent. F1 to F12 arrive as plain function keys.

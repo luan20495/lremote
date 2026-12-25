@@ -156,6 +156,26 @@ try {
     return address.replace(/\d+\.\d+/, 'x.x');
   });
 
+  const agree = () => A.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+  const dialog = () => A.ui.getByRole('dialog');
+  const both = (ok) => until('the services', async () => { const s = await status(A); return !s.service.busy && !s.admin.busy && ok(s); }, 180_000).catch(async (e) => {
+    throw new Error(`${e.message}; the page says: ${await A.ui.locator('body').innerText()}`);
+  });
+  // From 0.1.11 on there is a helper for administrator windows, and it is what most people update from.
+  const [, minor, patch] = (process.env.E2E_OLD_VERSION ?? '0.0.0').split('.').map(Number);
+  const hadHelper = WINDOWS && (minor > 1 || patch >= 11);
+  if (hadHelper) await step('the old version runs its server as a service and has the helper for administrator windows', async () => {
+    await agree();
+    await press(A, 'Cài đặt');
+    await press(A, 'Bật tự chạy');
+    await both((s) => s.service.on && s.server?.service);
+    await press(A, 'Bật cho 1 thiết bị của tôi');
+    await both((s) => s.admin.on);
+    await press(A, 'Thiết bị');
+    await online(B);
+    await control(B, 'PC A', true);
+  });
+
   await step('updated: signed in, same server, B gets back by itself', async () => {
     await quit(A);
     await pc.install(NEW_SETUP, VERSION);
@@ -163,14 +183,38 @@ try {
     await online(A);
     const s = await status(A);
     assert.equal(s.server.code, code);
-    assert.equal(s.service.on, false, 'the service stays off until someone turns it on');
+    assert.equal(s.service.on, hadHelper, 'the service stays off until someone turns it on');
     assert.equal(s.service.supported, true);
+    await dialog().waitFor();
+    await shot(A, '0-asks-after-the-update');
+    if (!hadHelper) await press(A, 'Để sau');
     await online(B);
-    await control(B, 'PC A');
+    if (!hadHelper) await control(B, 'PC A');
+  });
+  if (hadHelper) await step('one yes, asked for by itself, brings the server and the helper to the new version', async () => {
+    const before = await status(A);
+    assert.deepEqual([before.service.outdated, before.admin.outdated], [true, true]);
+    assert.match(await dialog().innerText(), /Cập nhật quyền điều khiển đầy đủ/);
+    await press(A, 'Tiếp tục');
+    await both((s) => s.service.on && !s.service.outdated && s.admin.on && !s.admin.outdated && s.server?.service);
+    await dialog().waitFor({ state: 'detached' });
+    assert.equal((await status(A)).server.code, code);
+    await online(A);
+    await online(B);
+    await control(B, 'PC A', true);
+    await press(A, 'Cài đặt');
+    await press(A, 'Tắt');
+    await both((s) => !s.admin.on);
+    await press(A, 'Tắt tự chạy');
+    await both((s) => !s.service.on && s.server && !s.server.service);
+    await press(A, 'Thiết bị');
+    await online(A);
+    await online(B);
+    assert.equal(await dialog().count(), 0, 'turned off on purpose, so nothing asks again');
   });
 
   const turnOn = async () => {
-    await A.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+    await agree();
     await press(A, 'Cài đặt');
     await press(A, 'Bật tự chạy');
     await until('the service', async () => { const s = await status(A); return s.service.on && !s.service.busy && s.server?.service; }, 150_000).catch(async (e) => {
@@ -208,10 +252,10 @@ try {
   });
 
   if (WINDOWS) await step('control of administrator windows, turned on with its button, takes the input of B', async () => {
-    await A.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
     await press(A, 'Cài đặt');
-    await press(A, 'Bật cho 1 thiết bị của tôi');
-    await A.ui.getByText('Dùng được: PC B.').waitFor({ timeout: 60_000 }).catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}; the page says: ${await A.ui.locator('.service').first().innerText()}`); });
+    await press(A, 'Bật');
+    await press(A, 'Tiếp tục');
+    await A.ui.getByText('màn hình khoá: PC B.').waitFor({ timeout: 60_000 }).catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}; the page says: ${await A.ui.locator('body').innerText()}`); });
     await shot(A, '1b-administrator-windows');
     const s = await status(A);
     assert.deepEqual([s.admin.on, s.admin.outdated, s.admin.devices.length], [true, false, 1]);

@@ -156,6 +156,19 @@ export async function changeService(what: 'on' | 'off' | 'update' | 'config', ch
   }
 }
 
+/** For a change that takes the service along, so that one Windows prompt does for both; see changeAdminInput(). */
+export async function withService(changed: () => void, change: () => Promise<void>): Promise<void> {
+  if (changing) throw new Error('Đang đổi dịch vụ, chờ một chút.');
+  changing = true;
+  changed();
+  try {
+    await change();
+  } finally {
+    changing = false;
+    changed();
+  }
+}
+
 /** Talks to the server process directly, not over the network: only someone at this machine can. */
 let asked = 0;
 export function askServer(what: { do: 'emails' } | { do: 'reset-password'; email: string; next: string }): Promise<unknown> {

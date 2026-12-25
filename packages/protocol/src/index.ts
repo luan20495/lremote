@@ -7,3 +7,4 @@ export * from './signal.js';
 export * from './trust.js';
 export * from './password.js';
 export * from './brand.js';
+export * from './files.js';

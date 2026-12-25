@@ -30,13 +30,13 @@ function look(): AdminInput {
 }
 export const adminInput = (): AdminInput => ({ ...(state ??= look()), busy });
 
-/** `devices` replaces the whole list. Windows asks for administrator rights itself. */
-export async function changeAdminInput(to: { host: string; devices: string[] } | null, changed: () => void): Promise<void> {
+/** `devices` replaces the whole list. `server`: also bring the server's service to this version. Windows asks for administrator rights itself, once. */
+export async function changeAdminInput(to: { host: string; devices: string[]; server: boolean } | null, changed: () => void): Promise<void> {
   if (busy) throw new Error('Đang đổi dịch vụ, chờ một chút.');
   busy = true;
   changed();
   try {
-    if (to) await must('input-on', to.host, ...to.devices);
+    if (to) await must('rights', to.server ? join(process.resourcesPath, '..') : '-', to.host, ...to.devices);
     else if (existsSync(ADMIN_FOLDER)) await must('input-off');
   } finally {
     busy = false;

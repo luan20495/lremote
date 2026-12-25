@@ -1,5 +1,6 @@
-import { fromBase64Url, sign, toBase64Url, verify } from './crypto.js';
+import { approvalMessage, fromBase64Url, sign, toBase64Url, verify, verifyNamed } from './crypto.js';
 import { KEYS, type InputEvent } from './input.js';
+import type { DeviceCert } from './trust.js';
 
 /**
  * Input for windows with administrator rights. On Windows a small helper with higher rights presses the keys, and it
@@ -10,8 +11,9 @@ import { KEYS, type InputEvent } from './input.js';
  *   viewer -> helper   a key of its own, and a signature with the device key over both
  *   viewer -> helper   events, AES-256-GCM, each with a higher number than the last
  *
- * The helper has a list of the devices it accepts, which only an administrator can change. The other half of this file
- * is apps/desktop/service/input.c; docs/WINDOWS-SERVICE.md explains the design.
+ * The helper has a list of the devices it accepts, which only an administrator can change. It also accepts a device that
+ * one on the list has approved, see vouchFor(). The other half of this file is apps/desktop/service/check.c;
+ * docs/WINDOWS-SERVICE.md explains the design.
  */
 export const GUARD_VERSION = 1;
 
@@ -109,9 +111,33 @@ export class GuardedInput {
   }
 }
 
-/** The helper's side, as input.c does it. For tests on systems other than Windows. */
+/** The most approvals in a row that the helper follows. */
+const MAX_VOUCHED = 16;
+
+/**
+ * Shows the helper why it may accept a device that is not on its list: the approvals that lead from a device on the list
+ * to this one. The machine's own key is no link in it, because any program of the person there could sign with it, so a
+ * device that was approved on that very machine needs an administrator to put it on the list. Null: there is no such way,
+ * or the device is on the list anyway. It does not check the signatures; the helper does.
+ */
+export function vouchFor(accountId: string, deviceId: string, certs: readonly DeviceCert[], listed: readonly string[], hostKey: string): string | null {
+  const byId = new Map(certs.map((c) => [c.id, c]));
+  const lines: string[] = [];
+  let at = byId.get(deviceId);
+  for (let i = 0; at && i <= MAX_VOUCHED; i++) {
+    if (at.publicKey === hostKey) return null;
+    if (listed.includes(at.publicKey)) return i ? [accountId, at.publicKey, ...lines].join('\n') : null;
+    if (!at.approvedBy || !at.approvalSig) return null;
+    lines.unshift(at.id, at.publicKey, at.approvalSig);
+    at = byId.get(at.approvedBy);
+  }
+  return null;
+}
+
+/** The helper's side, as check.c does it. For tests on systems other than Windows. */
 export class GuardTwin {
   private key: CryptoKey | null = null;
+  private vouched = '';
   private constructor(readonly helperKey: string, private readonly secret: CryptoKey, private readonly hostKey: string, private readonly allowed: readonly string[]) {}
 
   static async create(hostKey: string, allowed: readonly string[]): Promise<GuardTwin> {
@@ -119,9 +145,23 @@ export class GuardTwin {
     return new GuardTwin(await rawKey(pair.publicKey), pair.privateKey, hostKey, allowed);
   }
 
+  /** Takes what vouchFor() made. */
+  async vouch(text: string): Promise<void> {
+    this.vouched = '';
+    const [account, first, ...lines] = text.split('\n');
+    if (!account || !first || !this.allowed.includes(first) || !lines.length || lines.length % 3 || lines.length > MAX_VOUCHED * 3) return;
+    let by = first;
+    for (let i = 0; i < lines.length; i += 3) {
+      const [id, key, sig] = [lines[i]!, lines[i + 1]!, lines[i + 2]!];
+      if (by === this.hostKey || !(await verifyNamed(by, (name) => approvalMessage(account, id, key, name), sig))) return;
+      by = key;
+    }
+    if (by !== this.hostKey) this.vouched = by;
+  }
+
   async accept(deviceKey: string, g: Grant): Promise<boolean> {
     const text = grantText(this.hostKey, this.helperKey, g.key);
-    if (this.key || !this.allowed.includes(deviceKey) || !(await verify(deviceKey, text, g.sig))) return false;
+    if (this.key || !(this.allowed.includes(deviceKey) || deviceKey === this.vouched) || !(await verify(deviceKey, text, g.sig))) return false;
     this.key = await sharedKey(this.secret, g.key, text, 'decrypt');
     return true;
   }

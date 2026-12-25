@@ -234,11 +234,11 @@ try {
       const { agent } = sim;
       const v = agent.sessions[0].video;
       const real = agent.sessions;
-      const other = { relayWeight: 1, setRelayShare(left, share) { this.share = share; } };
+      const other = { relayWeight: 1, setRelayShare(share) { this.share = share; } };
       const was = v.plan;
       v.plan = { ...was, relayed: true, bitrate: 8e6 };
       agent.relay.left = 900e9;
-      agent.sessions = [real[0], { video: other }];
+      agent.sessions = [real[0], other];
       agent.shareRelay();
       const both = [v.limit, other.share];
       other.relayWeight = 1 / 8;
@@ -255,6 +255,23 @@ try {
       return { both, resting, low };
     });
     assert.deepEqual(shares, { both: [4e6, 0.5], resting: [7111111, 1 / 9], low: 1.75e6 });
+  });
+
+  await step('a file larger than what is left of the month does not start', async () => {
+    const send = async (size, left) => {
+      await sim.evaluate((left) => {
+        const { agent } = sim;
+        const v = agent.sessions[0].video;
+        Object.defineProperty(v, 'relayed', { value: true, configurable: true });
+        agent.relay.left = left;
+      }, left);
+      await viewer.evaluate((size) => { s.files.clear(); s.files.send({ name: 'a.bin', size, read: async (at, n) => new Uint8Array(n) }); }, size);
+      const state = await until('an answer', () => viewer.evaluate(() => { const t = s.files.transfers.at(-1); return ['done', 'failed'].includes(t.state) && `${t.state} ${t.why ?? ''}`.trim(); }));
+      await sim.evaluate(() => { delete sim.agent.sessions[0].video.relayed; sim.agent.relay.left = Infinity; });
+      return state;
+    };
+    assert.equal(await send(200_000, 100_000), 'failed relay-limit');
+    assert.equal(await send(200_000, 1e9), 'done');
   });
 
   await step('a full host says so, the same device takes its place back', async () => {

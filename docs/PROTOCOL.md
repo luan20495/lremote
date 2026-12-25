@@ -147,13 +147,14 @@ End reasons: `viewer-ended`, `host-stopped`, `denied`, `timeout`, `busy`, `untru
 
 ## 7. WebRTC data channels
 
-The host creates all three channels and one video track.
+The host creates all four channels and one video track.
 
 | Channel | Kind | Carries |
 |---|---|---|
 | `input` | ordered, reliable | clicks, scrolling, keys, text |
 | `moves` | unordered, no retransmission | pointer moves only |
 | `control` | ordered, reliable | displays, quality, clipboard |
+| `files` | ordered, reliable | files both ways, and text too long for one message (0.1.17) |
 
 Each input event is one JSON message. `n` is an increasing integer shared by both input channels. `x` and `y` are within 0..1 of the display being viewed.
 
@@ -167,11 +168,26 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 | `{t:'x', n, s}` | type a Unicode string, at most 1000 characters; for on-screen keyboards and input methods |
 | `{t:'r', n}` | release every key and button; send when the app loses focus or goes to the background |
 
-`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy}` every 2 seconds, and `{t:'cursor', id?, png?, x?, y?, scale?}` when the pointer changes shape, for viewers that asked. The picture comes once per id; no id means hidden. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (at most 200,000 characters) and `{t:'view', hz?, cursor?}` (what this viewer can show, and whether it draws the pointer itself).
+`control` from the host: `{t:'info', name, platform, displays, active, clipboard, canInput, locked?, refused?}`, `{t:'clip', text}`, `{t:'stats', encodeMs, hardware, encoder, limitedBy, shrunk?, quantiser?, roomKbps?}` every 2 seconds (`shrunk`: the picture is sent smaller than the display for now), and `{t:'cursor', id?, png?, x?, y?, scale?}` when the pointer changes shape, for viewers that asked. The picture comes once per id; no id means hidden. From the viewer: `{t:'display', id}`, `{t:'quality', mode: auto|sharp|smooth}`, `{t:'clip', text}` (what fits one message, see below) and `{t:'view', hz?, cursor?}` (what this viewer can show, and whether it draws the pointer itself).
 
 `control` from the viewer: `{t:'display', id}`, `{t:'quality', mode}`, `{t:'clip', text}`, and `{t:'view', hz?, cursor?, relay?, pace?}`, of which it sends the parts that changed. `relay` says whether the session goes through TURN, because a host may see the other relay as an unknown address. `pace` is `full`, `slow` (nobody has used the session for a while: 3 pictures a second) or `none` (nobody can see it). Any input except `r` brings a host back to `full` by itself.
 
 **Administrator windows on Windows.** If the PC has the helper for them, the host sends `{t:'guard', key}` on `control`, where `key` is the helper's public key for this connection. The viewer answers `{t:'guard', key, sig}` with a P-256 key of its own and a signature by its device key over `lremote-guard-v1\n<host's device key>\n<helper's key>\n<own key>`. After `{t:'guard', on: true}` the viewer sends its events as binary messages on the same two channels: `n` as 4 bytes, little-endian, then AES-256-GCM of the event, with a nonce of `n` and eight zero bytes. The key is `SHA-256(SHA-256(ECDH secret) + signed text)`. `packInput()` in `guard.ts` defines the layout of an event. `{t:'guard', on: false}` means JSON again. A viewer that does not answer keeps sending JSON. The picture of the lock screen or of a prompt comes on the same video track, and `locked` stays false while it does. [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md) says why this exists.
+
+**Long text.** One WebRTC message holds at most 262,144 bytes here, about 87,000 Vietnamese letters with accents. `clip` carries what fits. Longer text, up to `MAX_LONG_TEXT` (2,000,000 characters), goes over `files`. Beyond that the host sends `{t:'clip-long', length}` instead, and `sendClipboard()` returns false, so that nothing disappears without a word.
+
+**Files.** Messages on `files` are JSON; the content follows as binary messages. `files.ts` in the protocol package has every message and its checks, `FileLink` in the core does the rest.
+
+| Message | Meaning |
+|---|---|
+| `hello` | What this side takes: files, and whether a person can be asked to choose some |
+| `offer`, `go`, `no` | A file (name, size) or a text; the other side takes it or says why not (`FILE_PROBLEMS`) |
+| binary, `got`, `end`, `done` | The content, how much of it has been written, the last part, and that it is stored |
+| `stop` | Either side gives up |
+| `ask`, `show`, `answer` | The viewer asks for files of the host. Where the host can, it opens the system's own file window, and the viewer chooses in it like someone at the machine. A viewer takes only files it asked for |
+| `pace` | Bytes a second while the session goes through a relay |
+
+The receiver never uses a name as a path: `safeFileName()` first, then a new file in the downloads folder, never over an existing one.
 
 `SHORTCUTS` lists the Windows and Mac shortcuts for one-tap buttons. With key swapping on, `ViewerSession.key()` turns Ctrl into Cmd and Alt+Tab into Cmd+Tab, and the other way round.
 
@@ -182,6 +198,7 @@ Each input event is one JSON message. `n` is an increasing integer shared by bot
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.17, backward compatible: channel `files`, `clip-long`, and `shrunk`, `quantiser`, `roomKbps` in `stats`. A host or viewer without the channel simply has no files; `session.files` stays empty. ▸ Say so while `stats.shrunk` is true. ▸ Offer `session.files` and `takeFile`; without `takeFile` a viewer only sends. ▸ Show a note on `clipboardLong` and when `sendClipboard()` returns false.
 - v1, desktop 0.1.16, backward compatible: up to eight devices control one machine at the same time, each in a session of its own. No new messages. `busy` now means that eight are there already, and a device that opens a second session still replaces its first. The `clip` of one device also goes to the others. For whoever embeds `HostAgent`: `sessions` in place of one session, and `HostBridge.seat()` gives each device its own capture, input and guard.
 - v1, desktop 0.1.15, backward compatible: `relay` and `pace` in `view`. `ViewerSession` sends both by itself once `restAfter` is set; without it a session never rests. ▸ Offer `REST_CHOICES`, and say so while `stats.pace` is not `full`.
 - v1, desktop 0.1.12, backward compatible: `guard` also reaches administrator prompts and the lock screen, whose picture comes on the same video track. No new messages.
