@@ -1,4 +1,4 @@
-# The only automatic workflow: lint, types and unit tests, on Linux, in a few minutes. End-to-end tests and everything on
+# Runs by itself for every change: lint, types and unit tests, on Linux, in a few minutes. End-to-end tests and everything on
 # Windows or Mac are started by hand, because they cost far more of the monthly minutes; see docs/DEVELOPMENT.md.
 name: Check
 on:

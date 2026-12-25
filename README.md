@@ -99,7 +99,7 @@ Packaging, release steps, all test options and what has never been run are in [d
 
 **Commits.** [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, in the imperative, up to 72 characters. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Scopes: `protocol`, `core`, `server`, `desktop`, `web`, `mobile`. Example: `fix(core): release held keys when focus is lost`. Never rewrite history that has been pushed without the owner's word.
 
-**Checks.** `npm run lint` must pass. The `Check` workflow runs it with the types and unit tests for every pull request and every push to `main`, on Linux only. The end-to-end tests and all Windows and Mac workflows are started by hand, because Windows minutes count double and Mac minutes ten times.
+**Checks.** `npm run lint` must pass. The `Check` workflow runs it with the types and unit tests for every pull request and every push to `main`, on Linux only. `Network routes` also runs by itself, only when its own files change. The other end-to-end tests and all Windows and Mac workflows are started by hand, because Windows minutes count double and Mac minutes ten times.
 
 **Pull requests.** One topic each. Describe the behaviour before and after, how it works, and what was tested and where. Refactors change no behaviour. Merge by squashing once the checks pass.
 
