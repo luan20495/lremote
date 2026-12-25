@@ -62,7 +62,7 @@ There is one keyboard for Windows and one for macOS. The page picks it from the 
 - **iPhone keyboard:** the phone key switches to it for dictation, emoji and accents. It uses a text field, so the browser's strip comes back while it is open.
 - **Handled in the page:** macOS ignores Caps Lock and fn from programs. Caps Lock adds Shift to letters. fn turns the arrows into Home, End, Page Up and Page Down, and delete into forward delete.
 
-`src/touch/{gestures,typing,view}.ts` are the same files as in `apps/mobile/src/lib`, and `keys.ts` is a variant with more shortcuts. They should move into `@lremote/core` so both apps share one version.
+Gestures, zoom, typing with the phone's keyboard and the key names live in `@lremote/core/touch`, which the phone app uses too. `src/touch/layer.tsx` connects them to the page, and `src/touch/shortcuts.ts` lists this app's shortcuts.
 
 ## New devices from the internet
 

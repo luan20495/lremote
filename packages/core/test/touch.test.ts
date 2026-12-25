@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Gestures, type Clock, type Mode } from '../src/lib/gestures.ts';
-import { charToKey, extraKeys, MOD_CODE, modOrder, shortcuts, systemFirst } from '../src/lib/keys.ts';
-import { PAD, TypeBuffer, type Typed } from '../src/lib/typing.ts';
-import { arrowHeight, View } from '../src/lib/view.ts';
+import { KEYS } from '@lremote/protocol';
+import { arrowHeight, charToKey, Gestures, mainKeys, MOD_CODE, modOrder, moreKeys, PAD, TypeBuffer, View, type Clock, type Mode, type Typed } from '@lremote/core/touch';
 
 // --- Typing ---
 const show = (t: Typed[]) => t.map((x) => ('text' in x ? x.text : x.key === 'Backspace' ? '⌫'.repeat(x.times) : '⏎')).join('');
@@ -218,20 +216,10 @@ test('keeps the text size when the keyboard opens and refits on rotation', () =>
 });
 
 // --- Keys ---
-test('every shortcut key exists in the protocol', async () => {
-  const { KEYS } = await import('@lremote/protocol');
-  const codes = [...shortcuts(true), ...shortcuts(false)].flatMap((s) => s.codes).concat([true, false].flatMap((m) => extraKeys(m).map((k) => k.code)), Object.values(MOD_CODE));
+test('every key offered exists in the protocol, in the order of each system', () => {
+  const codes = [true, false].flatMap((mac) => [...mainKeys, ...moreKeys(mac)].map((k) => k.code)).concat(Object.values(MOD_CODE));
   for (const ch of 'aZđỆ09-=[]\\;\'`,./_+{}|:"~<>?!@#$%^&*() ') codes.push(charToKey(ch)!.code);
   for (const c of codes) assert.ok(Object.hasOwn(KEYS, c), c);
-});
-
-test('the key row matches each OS', () => {
   assert.deepEqual(modOrder(false), ['ctrl', 'meta', 'alt', 'shift']);
   assert.deepEqual(modOrder(true), ['ctrl', 'alt', 'meta', 'shift']);
-  const codes = (mac: boolean) => systemFirst(mac).map((s) => s.codes.join('+'));
-  const win = codes(false);
-  for (const c of ['MetaLeft', 'AltLeft+Tab', 'MetaLeft+KeyD', 'MetaLeft+KeyE', 'MetaLeft+ShiftLeft+KeyS', 'ControlLeft+ShiftLeft+Escape', 'ControlLeft+KeyC']) assert.ok(win.includes(c), c);
-  for (const c of ['MetaLeft+Space', 'MetaLeft+Tab', 'ControlLeft+ArrowUp', 'MetaLeft+KeyQ', 'MetaLeft+ShiftLeft+Digit4', 'MetaLeft+AltLeft+Escape', 'MetaLeft+KeyC']) assert.ok(codes(true).includes(c), c);
-  assert.ok(systemFirst(false).every((s) => !/[()]/.test(s.label)));
-  assert.equal(win.length, shortcuts(false).length);
 });

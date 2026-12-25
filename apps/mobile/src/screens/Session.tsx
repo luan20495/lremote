@@ -1,12 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { attachKeyboardMouse, KEYS, reasonText, toVideoPoint, ViewerSession, type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState } from '@lremote/core';
-import { Gestures, type Button as MouseButton, type Mode } from '../lib/gestures.ts';
-import { charToKey, extraKeys, MOD_CODE, modLabel, modOrder, shortcuts, systemFirst, type Mod } from '../lib/keys.ts';
+import { arrowHeight, charToKey, GESTURES, Gestures, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, PAD, TypeBuffer, View, type Button as MouseButton, type Mod, type Mode } from '@lremote/core/touch';
 import { buzz, isApple, isTablet, keepAwake, onBack, onKeyboardHidden, readClipboard, writeClipboard } from '../lib/native.ts';
 import { prefs, usePref } from '../lib/prefs.ts';
-import { PAD, TypeBuffer } from '../lib/typing.ts';
-import { arrowHeight, View } from '../lib/view.ts';
+import { shortcuts, systemFirst } from '../lib/shortcuts.ts';
 import { Button, Icon, Sheet, type IconName } from '../ui.tsx';
 
 type Panel = 'keys' | 'screens' | 'more' | 'gestures' | 'compose' | 'leave' | null;
@@ -443,7 +441,7 @@ export function Session({ client, device, onExit }: { client: LRemoteClient; dev
             ))}
             {combos
               ? systemFirst(mac).map((k) => <button type="button" key={k.label} onClick={() => tapKeys(k.codes)}>{k.label}</button>)
-              : extraKeys(mac).map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
+              : [...mainKeys, ...moreKeys(mac)].map((k) => <button type="button" key={k.code} aria-label={k.name} onClick={() => tapKeys([k.code])}>{k.label}</button>)}
           </div>
         </div>
       ) : running && (
@@ -538,10 +536,6 @@ function Tool({ icon, danger, children, ...p }: { icon: IconName; danger?: boole
   return <button type="button" class={danger ? 'danger' : ''} {...p}><Icon name={icon} /><span>{children}</span></button>;
 }
 
-const GUIDE: Record<Mode, [string, string][]> = {
-  pointer: [['Vuốt một ngón', 'đưa con trỏ'], ['Chạm', 'bấm chuột trái'], ['Chạm hai ngón', 'bấm chuột phải'], ['Giữ rồi vuốt', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-  touch: [['Chạm', 'bấm chuột trái tại đó'], ['Giữ', 'bấm chuột phải'], ['Vuốt một ngón', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-};
 function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => void; onClose: () => void }) {
   return (
     <Sheet title="Cách điều khiển" onClose={onClose}>
@@ -549,7 +543,7 @@ function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => voi
         <button type="button" aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chuột</button>
         <button type="button" aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Cảm ứng</button>
       </div>
-      <dl class="guide">{GUIDE[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+      <dl class="guide">{GESTURES[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
       <Button onClick={onClose}>Bắt đầu</Button>
     </Sheet>
   );

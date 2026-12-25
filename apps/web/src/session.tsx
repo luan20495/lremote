@@ -2,11 +2,11 @@ import {
   APP_NAME, attachKeyboardMouse, MAX_CLIPBOARD, reasonText, SHORTCUTS, ViewerSession,
   type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
 } from '@lremote/core';
+import type { Mode } from '@lremote/core/touch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from './env.js';
 import { attachPaste } from './paste.js';
-import type { Mode } from './touch/gestures.js';
-import { shortcuts } from './touch/keys.js';
+import { shortcuts } from './touch/shortcuts.js';
 import { Arrow, FloatingButtons, FullIcon, Guide, guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen, useTouch } from './touch/layer.js';
 
 const REASONS: Record<string, string> = {

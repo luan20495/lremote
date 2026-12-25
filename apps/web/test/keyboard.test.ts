@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MOD_CODE } from '@lremote/core/touch';
 import { KEYS } from '@lremote/protocol';
 import { compact, full, withFn, type Key, type Page } from '../src/keyboard/layouts.ts';
-import { MODS, Presses } from '../src/keyboard/presses.ts';
-import { shortcuts } from '../src/touch/keys.ts';
+import { Presses } from '../src/keyboard/presses.ts';
+import { shortcuts } from '../src/touch/shortcuts.ts';
 
 const board = () => {
   const log: string[] = [];
@@ -178,7 +179,7 @@ test('a click on the picture takes the waiting and the held modifiers', () => {
 
 const pages: Page[] = ['main', 'symbols', 'symbols2', 'more'];
 const flat = (rows: Key[][]) => rows.flat();
-const reach = (keys: Key[]) => new Set(keys.flatMap((k) => (k.code ? [k.code] : k.mod ? [MODS[k.mod]] : [])));
+const reach = (keys: Key[]) => new Set(keys.flatMap((k) => (k.code ? [k.code] : k.mod ? [MOD_CODE[k.mod]] : [])));
 
 for (const mac of [false, true]) {
   const name = mac ? 'Mac' : 'Windows';

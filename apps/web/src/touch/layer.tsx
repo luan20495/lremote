@@ -1,11 +1,9 @@
 import { KEYS, toVideoPoint, type ViewerSession } from '@lremote/core';
+import { arrowHeight, charToKey, GESTURES, Gestures, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, PAD, TypeBuffer, View, type Button, type Mod, type Mode, type SingleKey } from '@lremote/core/touch';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Keyboard, useRedraw } from '../keyboard/keyboard.js';
 import { Presses } from '../keyboard/presses.js';
-import { Gestures, type Button, type Mode } from './gestures.js';
-import { charToKey, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, systemFirst, type Mod, type SingleKey } from './keys.js';
-import { PAD, TypeBuffer } from './typing.js';
-import { View } from './view.js';
+import { systemFirst } from './shortcuts.js';
 
 /** Preferences kept in this browser. Private mode may forbid writes, in which case only the preference is lost. */
 const store = {
@@ -32,12 +30,6 @@ export const setHomeHintSeen = () => store.set('lremote-home-hint', '1');
 export const Arrow = () => (
   <svg viewBox="0 0 12.4 19.4" aria-hidden="true"><path d="M.6.6v15.6l3.7-3.3 2.5 5.9 2.5-1.1-2.5-5.7h5z" fill="#fff" stroke="#101614" strokeWidth="1.2" strokeLinejoin="round" /></svg>
 );
-/**
- * Pointer height in CSS px. Windows draws it about 2% as tall as the screen, so it follows the zoom, but never
- * gets too small to find on a phone or so big that it hides what it points at.
- */
-export const arrowHeight = (pictureHeight: number) => Math.max(14, Math.min(20, pictureHeight * 0.02));
-
 export interface TouchApi {
   openKeyboard(): void;
   /** Fit the picture to the stage. */
@@ -398,10 +390,6 @@ export const FullIcon = ({ on }: { on: boolean }) => (
   </svg>
 );
 
-const GUIDE: Record<Mode, [string, string][]> = {
-  pointer: [['Vuốt một ngón', 'đưa con trỏ'], ['Chạm', 'bấm chuột trái'], ['Chạm hai ngón', 'bấm chuột phải'], ['Giữ rồi vuốt', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-  touch: [['Chạm', 'bấm chuột trái tại đó'], ['Giữ', 'bấm chuột phải'], ['Vuốt một ngón', 'kéo, chọn chữ'], ['Vuốt hai ngón', 'cuộn'], ['Chụm hoặc mở hai ngón', 'thu, phóng'], ['Vuốt ba ngón', 'dời hình khi đang phóng']],
-};
 export function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode) => void; onClose: () => void }) {
   return (
     <div className="panel" role="group" aria-label="Cách điều khiển bằng ngón tay">
@@ -409,7 +397,7 @@ export function Guide({ mode, onMode, onClose }: { mode: Mode; onMode: (m: Mode)
         <button aria-pressed={mode === 'pointer'} onClick={() => onMode('pointer')}>Chế độ chuột</button>
         <button aria-pressed={mode === 'touch'} onClick={() => onMode('touch')}>Chế độ cảm ứng</button>
       </div>
-      <dl className="guide">{GUIDE[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+      <dl className="guide">{GESTURES[mode].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
       <button className="primary" onClick={onClose}>Bắt đầu</button>
     </div>
   );
