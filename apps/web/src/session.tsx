@@ -1,5 +1,5 @@
 import {
-  attachKeyboardMouse, ViewerSession,
+  attachKeyboardMouse, REST_CHOICES, restMs, restText, savedRest, saveRest, ViewerSession,
   type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
 } from '@lremote/core';
 import type { Mode } from '@lremote/core/touch';
@@ -38,7 +38,7 @@ export function SessionScreen({ client, host, onClose }: { client: LRemoteClient
 }
 
 function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
-  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac }), { swapModifiers: savedSwap() }));
+  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
   const [state, setState] = useState<ViewerState>('waiting');
   const [ended, setEnded] = useState('');
   const [info, setInfo] = useState<HostInfo | null>(null);
@@ -50,6 +50,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [syncClip, setSyncClip] = useState(true);
   const [swap, setSwap] = useState(savedSwap);
+  const [rest, setRest] = useState(savedRest);
   const [incoming, setIncoming] = useState<string | null>(null);
   const [toast, say] = useToast();
   const [full, setFull] = useState(false);
@@ -253,6 +254,17 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       <option value="smooth">Ưu tiên mượt</option>
     </select>
   );
+  const restPicker = (
+    <select aria-label="Tiết kiệm khi không dùng" title="Không chạm chuột hay phím trong thời gian này thì máy kia chỉ gửi vài hình mỗi giây, và ngừng khi trang này bị ẩn. Chạm vào là chạy lại ngay." value={String(rest)} onChange={(e) => {
+      const v = REST_CHOICES.find((x) => String(x) === e.target.value)!;
+      setRest(v);
+      saveRest(v);
+      session.restAfter = restMs(v);
+      focus();
+    }}>
+      {REST_CHOICES.map((v) => <option key={String(v)} value={String(v)}>{v === null ? 'Giữ đủ hình: Vĩnh viễn' : `Tự nghỉ sau ${restText(v)}`}</option>)}
+    </select>
+  );
   const fullButton = document.fullscreenEnabled && <button onClick={toggleFull}>{full ? 'Thu nhỏ' : 'Toàn màn hình'}</button>;
   const showBar = touch ? !wide || peek || !live : barOpen;
   const dpr = window.devicePixelRatio || 1;
@@ -279,6 +291,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
             <>
               {displayPicker}
               {qualityPicker}
+              {restPicker}
               <button aria-pressed={actualSize} onClick={() => { setActualSize(!actualSize); focus(); }}>{actualSize ? 'Vừa cửa sổ' : 'Cỡ thật'}</button>
               <button aria-expanded={panel === 'keys'} disabled={info?.canInput === false} onClick={() => setPanel(panel === 'keys' ? null : 'keys')}>Phím</button>
               <button aria-expanded={panel === 'text'} onClick={() => setPanel(panel === 'text' ? null : 'text')}>Văn bản</button>
@@ -304,6 +317,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
           <div className="stack">
             {displayPicker}
             {qualityPicker}
+            {restPicker}
             <button disabled={info?.clipboard === false} onClick={() => {
               navigator.clipboard.readText().then((t) => (t ? sendClip(t) : say('Clipboard của thiết bị này đang trống')), () => say('Chưa được phép đọc clipboard'));
             }}>Gửi clipboard sang máy kia</button>

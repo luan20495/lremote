@@ -110,7 +110,8 @@ function startAgent(): void {
 function openRemote(deviceId: string, name: string): void {
   const win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 560, minHeight: 320, title: name, backgroundColor: '#000000',
-    webPreferences: { preload: preload('ui'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
+    // Throttled in the background like any page, because only then the page hears that it is hidden, and the picture can pause.
+    webPreferences: { preload: preload('ui'), sandbox: true, contextIsolation: true },
   });
   guard(win);
   // Let Cmd+W, Ctrl+R and the like go to the other machine instead of acting here.

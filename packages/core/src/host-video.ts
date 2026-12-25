@@ -1,15 +1,25 @@
-import type { DisplayInfo, HostControl, QualityMode } from '@lremote/protocol';
+import type { DisplayInfo, HostControl, Pace, QualityMode } from '@lremote/protocol';
 import type { HostBridge } from './host.js';
 import { isPrivate, sameSubnet } from './network.js';
 import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
+import { isRelayed } from './route.js';
 import type { StatsEntry, StatsReport } from './rtc-stats.js';
 import { RoomTest, Sharpness, type Second } from './sharpness.js';
 import { steady, type Steady } from './steady.js';
+import { relayAllowance, Thrift } from './thrift.js';
 import { videoPlan, type VideoPlan } from './video-plan.js';
+
+/** While nobody uses the session: enough to see that something happens over there, and for text to become sharp. */
+const SLOW_FPS = 3;
+const SLOW_BITRATE = 1_500_000;
 
 /** The picture of one session: what is captured, how it is encoded, and changing both without a gap. */
 export class HostVideo {
   displayId = '';
+  /** What the viewer says about the route, null until it has. */
+  toldRelayed: boolean | null = null;
+  /** Bytes that may still go through the relay. */
+  relayLeft = Infinity;
   private stream: MediaStream | null = null;
   private feed: Steady | null = null;
   private sender: RTCRtpSender | null = null;
@@ -25,6 +35,10 @@ export class HostVideo {
   private readonly sharpness = new Sharpness();
   private before: { out: StatsEntry; offered: number } | null = null;
   private readonly roomTest = new RoomTest();
+  private readonly thrift = new Thrift();
+  private pace: Pace = 'full';
+  /** The encoder has to stay this many times below the limit, because spare packets come on top or it overshoots. */
+  private excess = 1;
   /** Makes the bitrate limit differ from the one before, see adapt(). */
   private nudge = 0;
   private swap: Promise<void> = Promise.resolve();
@@ -83,7 +97,7 @@ export class HostVideo {
       const pair = s.type === 'transport' && all.get(s.selectedCandidatePairId);
       if (!pair) continue;
       const [mine, theirs] = [all.get(pair.localCandidateId), all.get(pair.remoteCandidateId)];
-      if (mine?.candidateType === 'relay' || theirs?.candidateType === 'relay') relayed = true;
+      if (isRelayed(all, pair, this.toldRelayed)) relayed = true;
       else if (mine && theirs) lan ||= isPrivate(theirs.address) || sameSubnet(mine.address, theirs.address);
     }
     if (!o) return null;
@@ -108,6 +122,7 @@ export class HostVideo {
     const out = values.find((x) => x.type === 'outbound-rtp' && x.kind === 'video');
     const pair = all.get(values.find((x) => x.type === 'transport')?.selectedCandidatePairId);
     if (!out || !this.feed) return;
+    if (this.pace !== 'full') return void (this.before = null);
     const before = this.before;
     const offered = this.feed.sent;
     this.before = { out, offered };
@@ -120,11 +135,33 @@ export class HostVideo {
       used: ((out.bytesSent - before.out.bytesSent) * 8000) / (out.timestamp - before.out.timestamp),
       room: pair?.availableOutgoingBitrate ?? null,
     };
+    const limit = this.limit;
+    const over = now.used / limit;
+    const excess = over > 1.02 ? Math.min(2, this.excess * Math.min(over, 1.2) ** 0.7) : over < 0.85 ? Math.max(1, this.excess * 0.98) : this.excess;
+    const trimmed = excess !== this.excess;
+    this.excess = excess;
     const resized = this.sharpness.second(now);
+    const thrifty = this.plan.relayed && this.plan.adapts && this.thrift.second(encoded >= 10 ? now.quantiser : 0, now.used, limit);
     // WebRTC tests the network when the limit changes, so change it a little.
-    const test = !this.rest.capped && this.roomTest.second(now, this.plan.bitrate);
+    const test = !this.rest.capped && this.roomTest.second(now, limit);
     if (test) this.nudge = this.nudge ? 0 : 0.01;
-    if (resized || test) void this.apply();
+    if (resized || test || thrifty || trimmed) void this.apply();
+  }
+
+  /** Bits a second for everything that is sent. */
+  private get limit(): number {
+    return Math.min(this.plan.bitrate, this.plan.relayed ? relayAllowance(this.relayLeft) : Infinity);
+  }
+
+  /** Sends less while nobody uses the session. The way back is quick: the encoder and the route stay as they are. */
+  setPace(pace: Pace): void {
+    if (pace === this.pace) return;
+    const [slower, now] = [pace !== 'full', { full: null, slow: SLOW_FPS, none: 0 }[pace]];
+    this.pace = pace;
+    // The first picture after a pause should find the full bitrate.
+    if (slower) this.feed?.pace(now);
+    void this.apply();
+    if (!slower) this.feed?.pace(now);
   }
 
   /** Hands the current plan to the encoder. */
@@ -136,7 +173,7 @@ export class HostVideo {
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
-    p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round(q.bitrate * (1 - this.nudge));
+    p.encodings[0]!.maxBitrate = this.pace !== 'full' ? SLOW_BITRATE : this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round(Math.min((this.limit * (1 - this.nudge)) / this.excess, q.relayed && q.adapts ? this.thrift.ceiling : Infinity));
     p.encodings[0]!.maxFramerate = q.fps;
     p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * (q.adapts ? this.sharpness.factor : 1);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
@@ -191,6 +228,7 @@ export class HostVideo {
       }
       this.feed?.stop();
       this.feed = feed;
+      if (this.pace !== 'full') feed.pace(this.pace === 'slow' ? SLOW_FPS : 0);
       if (this.stream) stopStream(this.stream);
       this.stream = next;
       this.displayId = id;

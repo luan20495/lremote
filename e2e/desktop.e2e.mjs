@@ -305,6 +305,42 @@ try {
     await until('half the lines', async () => (await lines()) === full / 2);
     await until('all lines again', async () => (await lines()) === full, 20_000);
   });
+  await step('rests while nobody uses it, sends nothing while its window is hidden, and is back with the first movement', async () => {
+    // Playwright tells every page that it is in front, so say it here. Electron tells the page itself, but only with throttling on.
+    const window = (show) => remote.evaluate((show) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => !show }); document.dispatchEvent(new Event('visibilitychange')); }, show);
+    assert.equal(await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/remote.html')).webContents.getBackgroundThrottling()), true);
+    const agent = await A.win('agent');
+    /** Pictures the encoder made in a second and a half. */
+    const made = async () => {
+      const count = () => agent.evaluate(async () => [...(await agent.current.pc.getStats()).values()].find((x) => x.type === 'outbound-rtp').framesEncoded);
+      const n = await count();
+      await sleep(1500);
+      return (await count()) - n;
+    };
+    assert.ok((await made()) >= 20, 'in use');
+    // Someone who types 5 minutes does not wait for them here.
+    await remote.evaluate(() => { session.usedAt -= 6 * 60_000; });
+    await until('says that it rests', async () => (await remote.locator('.stats').textContent()).startsWith('Đang nghỉ'));
+    const resting = await made();
+    assert.ok(resting <= 6, `${resting} pictures while resting`);
+    await remote.mouse.move(...(await at(700, 500)));
+    await until('no longer rests', async () => !(await remote.locator('.stats').textContent()).startsWith('Đang nghỉ'));
+    assert.ok((await made()) >= 20, 'after a movement');
+    await window(false);
+    await sleep(1500);
+    assert.equal(await made(), 0, 'while hidden');
+    await window(true);
+    await until('pictures again', async () => (await made()) >= 20);
+    await remote.getByLabel('Tiết kiệm khi không dùng').selectOption('null');
+    await remote.evaluate(() => { session.usedAt -= 60 * 60_000; });
+    await window(false);
+    await sleep(1500);
+    assert.ok((await made()) >= 20, 'Vĩnh viễn: not even while hidden');
+    await window(true);
+    assert.equal(await remote.evaluate(() => localStorage.getItem('lremote-rest')), 'never');
+    await remote.getByLabel('Tiết kiệm khi không dùng').selectOption('5');
+    return `${resting} pictures in 1.5 s while resting`;
+  });
   await step('the pointer on B takes the shape of the one on A, and side buttons, pinching and input methods work', async () => {
     const pointer = () => remote.evaluate(() => getComputedStyle(document.querySelector('.stage')).cursor);
     await remote.mouse.move(...(await at(300, 560)));

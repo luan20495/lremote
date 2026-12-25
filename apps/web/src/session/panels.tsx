@@ -30,7 +30,7 @@ export function KeysPanel({ touch, mac, swap, onTouchKeys, onKeys, onSwap }: {
 
 export function Stats({ stats }: { stats: LinkStats | null }) {
   if (!stats) return <span className="stats" />;
-  const parts = [stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
+  const parts = [stats.pace !== 'full' && 'Đang nghỉ, chạm vào là chạy lại', stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
   const more = [stats.width && `${stats.width}×${stats.height}`, stats.codec, stats.kbps !== null && `${stats.kbps} kbps`, stats.latencyMs !== null && `trễ hình khoảng ${stats.latencyMs} ms`].filter(Boolean);
   return <span className="stats" title={more.join(', ')}>{parts.join(', ')}</span>;
 }

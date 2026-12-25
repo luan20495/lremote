@@ -801,6 +801,31 @@ try {
     return `${stats}; ${await page.locator('.stats').getAttribute('title')}`;
   });
 
+  await step('rests after 5 or 10 minutes without a touch, or never, and is back with the first movement', async () => {
+    const pace = () => sim.page.evaluate(() => sim.agent.current.video.pace);
+    // The clock of the page runs ahead instead of the test waiting.
+    const idle = (minutes) => page.evaluate((m) => { const now = performance.now.bind(performance); performance.now = () => now() + m * 60_000; }, minutes);
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const picker = page.getByLabel('Tiết kiệm khi không dùng');
+    assert.deepEqual(await picker.locator('option').allTextContents(), ['Tự nghỉ sau 5 phút', 'Tự nghỉ sau 10 phút', 'Giữ đủ hình: Vĩnh viễn']);
+    await idle(6);
+    await until('rests', async () => (await pace()) === 'slow');
+    await until('and says so', async () => (await page.locator('.stats').textContent()).startsWith('Đang nghỉ'));
+    const b = await box();
+    await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2);
+    await until('back', async () => (await pace()) === 'full');
+    await picker.selectOption('10');
+    await idle(6);
+    await sleep(1500);
+    assert.equal(await pace(), 'full', '10 minutes');
+    await picker.selectOption('null');
+    await idle(600);
+    await sleep(1500);
+    assert.equal(await pace(), 'full', 'Vĩnh viễn');
+    await picker.selectOption('5');
+    await page.mouse.move(b.x + b.w / 3, b.y + b.h / 2);
+  });
+
   await step('full screen: toolbar hides and reopens, mouse stays accurate', async () => {
     await button('Toàn màn hình').click();
     await button('Mở thanh công cụ').waitFor();

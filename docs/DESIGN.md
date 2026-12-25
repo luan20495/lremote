@@ -70,7 +70,20 @@ Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (rea
 - 31 rolling days cover any billing month, whatever day it starts on.
 - Without the server, the controlled machine still stops at what was left when they last spoke.
 - Hosts older than 0.1.10 cannot count, so they get no Cloudflare TURN.
-- Through TURN the picture gets at most 8 Mb/s, 12 in sharp mode, and 2 Mb/s while the screen rests if the encoder pads.
+- Through TURN everything together gets at most 8 Mb/s, 12 in sharp mode, and 2 Mb/s while the screen rests if the encoder pads. Until 0.1.14 spare packets came on top, up to 5 Mb/s on a network that loses packets.
+- `thrift.ts` stays below that while the picture is finer than anyone can see. Scrolling text takes 4 Mb/s instead of 5.
+- When little is left of the 900 GB, the picture gets coarser instead of the session ending: 5 Mb/s below 300 GB, 3.5 below 150, 2.5 below 50.
+- A host may see the other machine's relay as an unknown address, if the message about it got lost. Until 0.1.14 such a session was neither counted nor limited. Now the viewer says how it is connected, and until it does, an unknown address counts as a relay.
+
+| One hour through TURN, measured with software encoding at 1920×1080 | GB |
+|---|---|
+| Nearly still page | 0.05 |
+| Text that scrolls without a pause | 1.7 to 1.8 |
+| Film in a window | up to 3.6 |
+| At rest: nobody has touched it for 5 or 10 minutes | 0.04 still, 0.2 to 0.7 with movement |
+| Window hidden | 0.005 |
+
+The owner uses it about 10 hours a day (2026-12-25). In 31 days the 900 GB then allow 2.9 GB an hour on average, 6.4 Mb/s without a pause.
 
 What it cannot see: other uses of the same Cloudflare account, up to 10 seconds of traffic when a machine crashes, and traffic counted while the server was away if the machine then crashes. The 100 GB margin is for these.
 

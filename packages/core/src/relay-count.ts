@@ -1,3 +1,4 @@
+import { isRelayed } from './route.js';
 import type { StatsReport } from './rtc-stats.js';
 
 /** TURN, UDP and IPv6 headers around each packet. Cloudflare bills them too, so count the largest they can be. */
@@ -14,10 +15,13 @@ export class RelayCount {
   private pending = 0;
   private at = -Infinity;
 
-  /** Takes a full report of RTCPeerConnection.getStats(). Counts every relayed route, both ways, also the ones not in use now. */
-  read(all: StatsReport): void {
+  /**
+   * Takes a full report of RTCPeerConnection.getStats(). Counts every relayed route, both ways, also the ones not in use
+   * now, and the ones that may be relayed: rather too much than too little. `told`: see isRelayed().
+   */
+  read(all: StatsReport, told: boolean | null): void {
     all.forEach((s, id) => {
-      if (s.type !== 'candidate-pair' || (all.get(s.localCandidateId)?.candidateType !== 'relay' && all.get(s.remoteCandidateId)?.candidateType !== 'relay')) return;
+      if (s.type !== 'candidate-pair' || isRelayed(all, s, told) === false) return;
       const n = (v: unknown) => (typeof v === 'number' ? v : 0);
       const total = n(s.bytesSent) + n(s.bytesReceived) + PER_PACKET * (n(s.packetsSent) + n(s.packetsReceived));
       this.pending += Math.max(0, total - (this.seen.get(id) ?? 0));

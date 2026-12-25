@@ -121,6 +121,7 @@ test('parseViewerControl', () => {
   assert.equal(parseViewerControl('{"t":"quality","mode":"x"}'), null);
   assert.deepEqual(parseViewerControl('{"t":"view","hz":144,"cursor":true,"new":1}'), { t: 'view', hz: 144, cursor: true });
   assert.deepEqual(parseViewerControl('{"t":"view","hz":"fast"}'), { t: 'view' });
+  assert.deepEqual(parseViewerControl('{"t":"view","relay":true}'), { t: 'view', relay: true });
   assert.equal(parseViewerControl(JSON.stringify({ t: 'clip', text: 'a'.repeat(200_001) })), null);
 });
 

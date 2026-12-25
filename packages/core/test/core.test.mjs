@@ -45,17 +45,29 @@ test('relayed traffic is counted on every relayed route, both ways, with its hea
     ['P', { type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R', bytesSent: bytes, bytesReceived: 100, packetsSent: packets, packetsReceived: 0 }],
   ]);
   c.left = 0;
-  c.read(stats(5e6, 5000, 'host'));
+  c.read(stats(5e6, 5000, 'host'), null);
   assert.deepEqual([c.take(true), c.spent], [0, false], 'a direct route costs nothing, even at the limit');
   c.left = 10_000;
-  c.read(stats(1000, 10));
+  c.read(stats(1000, 10), null);
   assert.equal(c.take(), 1000 + 100 + 600);
-  c.read(stats(2000, 20));
+  c.read(stats(2000, 20), null);
   assert.equal(c.take(), 0, 'not more often than every 10 seconds');
   assert.equal(c.spent, false);
-  c.read(stats(9000, 20));
+  c.read(stats(9000, 20), null);
   assert.equal(c.spent, true, 'also while the server cannot be reached');
   assert.equal(c.take(true), 8600);
+});
+
+test('an address nobody announced counts as relayed until the other machine says it is not', () => {
+  const stats = new Map([
+    ['L', { type: 'local-candidate', candidateType: 'host' }], ['R', { type: 'remote-candidate', candidateType: 'prflx' }],
+    ['P', { type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R', bytesSent: 1000 }],
+  ]);
+  for (const [told, bytes] of [[null, 1000], [true, 1000], [false, 0]]) {
+    const c = new RelayCount();
+    c.read(stats, told);
+    assert.equal(c.take(true), bytes, `told ${told}`);
+  }
 });
 
 test('through TURN the bitrate is lower in every mode', () => {
