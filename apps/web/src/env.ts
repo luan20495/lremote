@@ -33,5 +33,18 @@ export function errorText(e: unknown): string {
 const PLATFORMS: Record<string, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux', ios: 'iPhone hoặc iPad', android: 'Android', web: 'Trình duyệt' };
 export const platformText = (p: string) => PLATFORMS[p] ?? p;
 
-const dateTime = new Intl.DateTimeFormat('vi', { dateStyle: 'short', timeStyle: 'short' });
-export const timeText = (iso: string) => dateTime.format(new Date(iso));
+const day = (d: Date) => Math.floor((d.getTime() - d.getTimezoneOffset() * 60_000) / 86_400_000);
+const clock = new Intl.DateTimeFormat('vi', { timeStyle: 'short' });
+export const clockText = (d: Date) => clock.format(d);
+/** The day alone: today and yesterday by name, and the year only when it is another one. */
+export function dayText(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const ago = day(now) - day(d);
+  if (ago === 0) return 'Hôm nay';
+  if (ago === 1) return 'Hôm qua';
+  return d.getFullYear() === now.getFullYear() ? `${d.getDate()}/${d.getMonth() + 1}` : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
+export function timeText(iso: string): string {
+  const on = dayText(iso);
+  return on === 'Hôm nay' ? clockText(new Date(iso)) : `${clockText(new Date(iso))} ${on.startsWith('Hôm') ? 'hôm qua' : on}`;
+}

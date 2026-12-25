@@ -20,3 +20,7 @@ export const savedSwap = () => store.get('lremote-swap') !== '0';
 export const saveSwap = (on: boolean) => store.set('lremote-swap', on ? '1' : '0');
 export const homeHintSeen = () => store.get('lremote-home-hint') === '1';
 export const setHomeHintSeen = () => store.set('lremote-home-hint', '1');
+
+/** The computer controlled last, listed first. */
+export const lastHost = () => store.get('lremote-last-host');
+export const saveLastHost = (id: string) => store.set('lremote-last-host', id);

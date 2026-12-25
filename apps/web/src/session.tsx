@@ -5,13 +5,15 @@ import {
 import type { Mode } from '@lremote/core/touch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from './env.js';
+import { Bolt, Close, Computer, Expand, Finger, Keys, More, Mouse, Shrink, Sliders, Text, Up } from './icons.js';
 import { attachPaste } from './paste.js';
 import { useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
 import { HOME_TEXT, KeysPanel, Stats, TextPanel } from './session/panels.js';
 import { HINTS, LINK_MS, RETRY, WAIT_MS, why } from './session/reasons.js';
 import { useTouch } from './touch/layer.js';
-import { Arrow, FloatingButtons, FullIcon, Guide } from './touch/parts.js';
+import { Arrow, FloatingButtons, Guide } from './touch/parts.js';
 import { guideSeen, homeHintSeen, savedMode, savedSwap, saveMode, saveSwap, setGuideSeen, setHomeHintSeen } from './touch/prefs.js';
+import { Group, Spinner } from './ui.js';
 
 interface KeyboardLock { lock?(codes?: string[]): Promise<void>; unlock?(): void }
 const keyboard = (navigator as { keyboard?: KeyboardLock }).keyboard;
@@ -213,11 +215,12 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
 
   if (state === 'ended') {
     return (
-      <main className="narrow">
+      <main className="narrow ended">
+        <span className="tile"><Computer size={32} /></span>
         <h1>{host.name}</h1>
-        <p className="problem" role="alert">{ended}</p>
-        <div className="buttons"><button onClick={onClose}>Về danh sách</button><button className="primary" autoFocus onClick={onRetry}>Kết nối lại</button></div>
+        <p role="alert">{ended}</p>
         {Object.entries(HINTS).map(([r, t]) => ended === why(r) && <p key={r} className="quiet">{t}</p>)}
+        <div className="stacked"><button className="primary" autoFocus onClick={onRetry}>Kết nối lại</button><button onClick={onClose}>Về danh sách</button></div>
       </main>
     );
   }
@@ -242,30 +245,36 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
     saveMode(next);
     if (next === 'pointer') api.center();
   };
-  const displayPicker = info && info.displays.length > 1 && (
-    <select aria-label="Màn hình" value={info.active} onChange={(e) => { session.setDisplay(e.target.value); focus(); }}>
-      {info.displays.map((d) => <option key={d.id} value={d.id}>{d.label} ({d.width}×{d.height})</option>)}
+  const displays = info && info.displays.length > 1 ? info : null;
+  const displayPicker = displays && (
+    <select aria-label="Màn hình" value={displays.active} onChange={(e) => { session.setDisplay(e.target.value); focus(); }}>
+      {displays.displays.map((d) => <option key={d.id} value={d.id}>{d.label} ({d.width}×{d.height})</option>)}
     </select>
   );
-  const qualityPicker = (
-    <select aria-label="Chất lượng hình" value={quality} onChange={(e) => { const m = e.target.value as QualityMode; setQuality(m); session.setQuality(m); focus(); }}>
-      <option value="auto">Hình tự động</option>
-      <option value="sharp">Ưu tiên nét</option>
-      <option value="smooth">Ưu tiên mượt</option>
-    </select>
+  const settings = (
+    <>
+      <li className="field"><span aria-hidden="true">Chất lượng hình</span>
+        <select aria-label="Chất lượng hình" value={quality} onChange={(e) => { const m = e.target.value as QualityMode; setQuality(m); session.setQuality(m); }}>
+          <option value="auto">Tự động</option>
+          <option value="sharp">Ưu tiên nét</option>
+          <option value="smooth">Ưu tiên mượt</option>
+        </select>
+      </li>
+      <li className="field"><span aria-hidden="true">Giữ đủ hình</span>
+        <select aria-label="Giữ đủ hình" value={String(rest)} onChange={(e) => {
+          const v = REST_CHOICES.find((x) => String(x) === e.target.value)!;
+          setRest(v);
+          saveRest(v);
+          session.restAfter = restMs(v);
+        }}>
+          {REST_CHOICES.map((v) => <option key={String(v)} value={String(v)}>{restText(v)}</option>)}
+        </select>
+      </li>
+    </>
   );
-  const restPicker = (
-    <select aria-label="Tiết kiệm khi không dùng" title="Không chạm chuột hay phím trong thời gian này thì máy kia chỉ gửi vài hình mỗi giây, và ngừng khi trang này bị ẩn. Chạm vào là chạy lại ngay." value={String(rest)} onChange={(e) => {
-      const v = REST_CHOICES.find((x) => String(x) === e.target.value)!;
-      setRest(v);
-      saveRest(v);
-      session.restAfter = restMs(v);
-      focus();
-    }}>
-      {REST_CHOICES.map((v) => <option key={String(v)} value={String(v)}>{v === null ? 'Giữ đủ hình: Vĩnh viễn' : `Tự nghỉ sau ${restText(v)}`}</option>)}
-    </select>
-  );
-  const fullButton = document.fullscreenEnabled && <button onClick={toggleFull}>{full ? 'Thu nhỏ' : 'Toàn màn hình'}</button>;
+  const restNote = 'Quá thời gian giữ đủ hình mà không chạm gì, máy kia chỉ gửi vài hình mỗi giây để tiết kiệm mạng. Chạm vào là chạy lại ngay.';
+  const toggle = (p: Panel) => () => setPanel(panel === p ? null : p);
+  const mute = info?.canInput === false;
   const showBar = touch ? !wide || peek || !live : barOpen;
   const dpr = window.devicePixelRatio || 1;
   return (
@@ -273,34 +282,31 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       {full && !touch && !barOpen && <button className="handle" aria-label="Mở thanh công cụ" onClick={() => setBarOpen(true)}><span aria-hidden="true" /></button>}
       {showBar && !(touch && typing) && (
         <div className="bar" role="toolbar" aria-label="Phiên điều khiển">
-          {!(touch && live) && <strong title={host.name}>{host.name}</strong>}
+          {!(touch && live) && <span className="name"><strong title={host.name}>{host.name}</strong>{live && <Stats stats={stats} />}</span>}
           {live && touch && (
             <>
-              <button disabled={info?.canInput === false} onClick={() => { setPanel(null); api.openKeyboard(); }}>Bàn phím</button>
-              <button disabled={info?.canInput === false} onClick={() => {
+              <button disabled={mute} onClick={() => { setPanel(null); api.openKeyboard(); }}><Keys /><span>Bàn phím</span></button>
+              <button aria-expanded={panel === 'keys'} disabled={mute} onClick={toggle('keys')}><Bolt /><span>Phím tắt</span></button>
+              <button disabled={mute} onClick={() => {
                 const next = mode === 'pointer' ? 'touch' : 'pointer';
                 switchMode(next);
                 say(next === 'pointer' ? 'Chế độ chuột: vuốt để đưa con trỏ, chạm để bấm' : 'Chế độ cảm ứng: chạm đâu bấm đó, giữ để bấm chuột phải');
-              }} aria-label={mode === 'pointer' ? 'Đang ở chế độ chuột, đổi sang cảm ứng' : 'Đang ở chế độ cảm ứng, đổi sang chuột'}>{mode === 'pointer' ? 'Chuột' : 'Cảm ứng'}</button>
-              <button aria-expanded={panel === 'keys'} disabled={info?.canInput === false} onClick={() => setPanel(panel === 'keys' ? null : 'keys')}>Phím</button>
-              <button aria-expanded={panel === 'more'} onClick={() => setPanel(panel === 'more' ? null : 'more')}>Thêm</button>
-              <button className="icon" aria-label={wide ? 'Thoát toàn màn hình' : 'Toàn màn hình'} onClick={toggleWide}><FullIcon on={wide} /></button>
+              }} aria-label={mode === 'pointer' ? 'Chuột: đang bật, đổi sang cảm ứng' : 'Cảm ứng: đang bật, đổi sang chuột'}>{mode === 'pointer' ? <Mouse /> : <Finger />}<span>{mode === 'pointer' ? 'Chuột' : 'Cảm ứng'}</span></button>
+              <button aria-label={wide ? 'Thu nhỏ, thoát toàn màn hình' : 'Phóng to toàn màn hình'} onClick={toggleWide}>{wide ? <Shrink /> : <Expand />}<span>{wide ? 'Thu nhỏ' : 'Phóng to'}</span></button>
+              <button aria-expanded={panel === 'more'} onClick={toggle('more')}><More /><span>Thêm</span></button>
             </>
           )}
           {live && !touch && (
             <>
               {displayPicker}
-              {qualityPicker}
-              {restPicker}
-              <button aria-pressed={actualSize} onClick={() => { setActualSize(!actualSize); focus(); }}>{actualSize ? 'Vừa cửa sổ' : 'Cỡ thật'}</button>
-              <button aria-expanded={panel === 'keys'} disabled={info?.canInput === false} onClick={() => setPanel(panel === 'keys' ? null : 'keys')}>Phím</button>
-              <button aria-expanded={panel === 'text'} onClick={() => setPanel(panel === 'text' ? null : 'text')}>Văn bản</button>
-              {fullButton}
-              <Stats stats={stats} />
+              <button aria-expanded={panel === 'keys'} disabled={mute} onClick={toggle('keys')} title="Phím tắt"><Bolt size={20} /><span>Phím tắt</span></button>
+              <button aria-expanded={panel === 'text'} onClick={toggle('text')} title="Văn bản"><Text size={20} /><span>Văn bản</span></button>
+              <button aria-expanded={panel === 'more'} onClick={toggle('more')} title="Tuỳ chọn"><Sliders size={20} /><span>Tuỳ chọn</span></button>
+              {document.fullscreenEnabled && <button onClick={toggleFull} title={full ? 'Thu nhỏ' : 'Toàn màn hình'}>{full ? <Shrink size={20} /> : <Expand size={20} />}<span>{full ? 'Thu nhỏ' : 'Toàn màn hình'}</span></button>}
+              {full && <button onClick={() => { setBarOpen(false); setPanel(null); focus(); }} title="Ẩn thanh"><Up size={20} /><span>Ẩn thanh</span></button>}
             </>
           )}
-          {full && !touch && <button onClick={() => { setBarOpen(false); setPanel(null); focus(); }}>Ẩn thanh</button>}
-          <button className="danger" onClick={() => session.end()}>{live ? 'Ngắt' : 'Huỷ'}</button>
+          <button className="end" onClick={() => session.end()}><Close size={touch ? 24 : 20} /><span>{live ? 'Ngắt' : 'Huỷ'}</span></button>
         </div>
       )}
 
@@ -313,20 +319,31 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
           onType={typeText} onClip={sendClip} />
       )}
       {panel === 'more' && (
-        <div className="panel" role="group" aria-label="Thêm">
-          <div className="stack">
-            {displayPicker}
-            {qualityPicker}
-            {restPicker}
-            <button disabled={info?.clipboard === false} onClick={() => {
-              navigator.clipboard.readText().then((t) => (t ? sendClip(t) : say('Clipboard của thiết bị này đang trống')), () => say('Chưa được phép đọc clipboard'));
-            }}>Gửi clipboard sang máy kia</button>
-            <button onClick={() => setPanel('text')}>Soạn cả đoạn rồi gửi</button>
-            <button onClick={() => { api.fit(); setPanel(null); }}>Thu hình về vừa màn hình</button>
-            <button onClick={() => setPanel('guide')}>Xem cách điều khiển</button>
-          </div>
-          <Stats stats={stats} />
-          {needsHomeScreen && <p className="quiet">{HOME_TEXT}</p>}
+        <div className="panel" role="group" aria-label={touch ? 'Thêm' : 'Tuỳ chọn'}>
+          <Group note={restNote}>
+            {touch && displayPicker && <li className="field"><span aria-hidden="true">Màn hình</span>{displayPicker}</li>}
+            {settings}
+            {!touch && (
+              <li className="field"><span aria-hidden="true">Cỡ hình</span>
+                <select aria-label="Cỡ hình" value={actualSize ? 'actual' : 'fit'} onChange={(e) => setActualSize(e.target.value === 'actual')}>
+                  <option value="fit">Vừa cửa sổ</option>
+                  <option value="actual">Cỡ thật</option>
+                </select>
+              </li>
+            )}
+          </Group>
+          {touch && (
+            <Group>
+              <li><button className="row" disabled={info?.clipboard === false} onClick={() => {
+                navigator.clipboard.readText().then((t) => (t ? sendClip(t) : say('Clipboard của thiết bị này đang trống')), () => say('Chưa được phép đọc clipboard'));
+              }}>Gửi clipboard sang máy kia</button></li>
+              <li><button className="row" onClick={() => setPanel('text')}>Soạn cả đoạn rồi gửi</button></li>
+              <li><button className="row" onClick={() => { api.fit(); setPanel(null); }}>Thu hình về vừa màn hình</button></li>
+              <li><button className="row" onClick={() => setPanel('guide')}>Xem cách điều khiển</button></li>
+            </Group>
+          )}
+          {touch && <Stats stats={stats} />}
+          {needsHomeScreen && <p className="note">{HOME_TEXT}</p>}
         </div>
       )}
       {panel === 'guide' && <Guide mode={mode} onMode={switchMode} onClose={() => { setGuideSeen(); setPanel(null); }} />}
@@ -343,6 +360,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         </div>
         {!(live && picture) && (
           <div className="cover" role="status">
+            <Spinner />
             <p>{state === 'waiting' ? 'Đang gọi máy kia…' : live ? 'Đã nối, đang đợi hình…' : 'Đang nối hai máy…'}</p>
             {needTap && live && <button className="primary" onClick={() => void video.current!.play().then(() => setNeedTap(false), () => undefined)}>Chạm để xem hình</button>}
             {state === 'waiting' && slow && <p className="quiet">Nếu {host.name} đang hiện hộp thoại, bấm cho phép ở đó.</p>}
@@ -355,7 +373,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         {incoming !== null && (
           <div className="float low" role="status">Máy kia vừa sao chép.
             <button onClick={() => { const t = incoming; setIncoming(null); navigator.clipboard.writeText(t).then(() => say('Đã chép về máy này'), () => say('Trình duyệt không cho ghi clipboard')); focus(); }}>Chép về máy này</button>
-            <button className="link" onClick={() => { setIncoming(null); focus(); }}>Bỏ qua</button>
+            <button className="plain" onClick={() => { setIncoming(null); focus(); }}>Bỏ qua</button>
           </div>
         )}
         {wide && homeHint && !typing && live && picture && panel === null && incoming === null && !toast && (

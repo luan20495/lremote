@@ -2,7 +2,7 @@ import { APP_NAME, ApiError, deviceCode, PASSWORD_MIN, passwordProblem, type Lin
 import { useEffect, useState } from 'react';
 import { Brand } from './App.js';
 import { defaultDeviceName } from './env.js';
-import { Code, LinkNote, onSubmit, PasswordField, Problem, useAction } from './ui.js';
+import { Code, Field, Group, LinkNote, PasswordField, Problem, Spinner, submitting, useAction } from './ui.js';
 
 export function SignIn({ client, notice, onDone }: { client: LRemoteClient; notice: string; onDone: (me: Me, recoveryCodes: string[]) => void }) {
   const [creating, setCreating] = useState(false);
@@ -33,26 +33,22 @@ export function SignIn({ client, notice, onDone }: { client: LRemoteClient; noti
     <main className="narrow">
       <Brand />
       <h1>{creating ? 'Tạo tài khoản' : 'Đăng nhập'}</h1>
-      {notice && !error && <p className="notice" role="status">{notice}</p>}
-      <form onSubmit={onSubmit(() => void submit())}>
-        <label>Email
-          <input type="email" autoCapitalize="none" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <PasswordField label="Mật khẩu" value={password} onChange={setPassword} fresh={creating} {...(creating ? { hint: `Ít nhất ${PASSWORD_MIN} ký tự.` } : {})} />
-        {creating && (
-          <label>Mã mời
-            <input autoComplete="off" value={signupCode} onChange={(e) => setSignupCode(e.target.value)} />
-            <small>Để trống nếu đây là tài khoản đầu tiên của máy chủ.</small>
-          </label>
-        )}
-        <label>Tên trình duyệt này
-          <input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
-          <small>Hiện trên các thiết bị khác của bạn.</small>
-        </label>
+      {notice && !error && <p className="quiet" role="status">{notice}</p>}
+      <form onSubmit={submitting(() => void submit())}>
+        <Group note={creating ? `Mật khẩu ít nhất ${PASSWORD_MIN} ký tự. Để trống mã mời nếu đây là tài khoản đầu tiên của máy chủ.` : undefined}>
+          <Field label="Email" short="Email">{(f) => (
+            <input {...f} type="email" autoCapitalize="none" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          )}</Field>
+          <PasswordField label="Mật khẩu" short="Mật khẩu" value={password} onChange={setPassword} fresh={creating} />
+          {creating && <Field label="Mã mời" short="Mã mời">{(f) => <input {...f} autoComplete="off" value={signupCode} onChange={(e) => setSignupCode(e.target.value)} />}</Field>}
+        </Group>
+        <Group note="Tên này hiện trên các thiết bị khác của bạn.">
+          <Field label="Tên trình duyệt này" short="Tên">{(f) => <input {...f} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+        </Group>
         <Problem text={error} />
-        <button className="primary" disabled={busy}>{busy ? 'Đang xử lý…' : creating ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+        <button className="primary big" disabled={busy}>{busy ? 'Đang xử lý…' : creating ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
       </form>
-      <button className="link" onClick={() => { setCreating(!creating); setError(''); }}>
+      <button className="plain" onClick={() => { setCreating(!creating); setError(''); }}>
         {creating ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Tạo mới'}
       </button>
     </main>
@@ -70,11 +66,11 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
     <main className="narrow">
       <Brand />
       <h1>Lưu mã khôi phục</h1>
-      <p>Khi mất hết thiết bị đã duyệt, bạn cần một trong các mã này để vào lại tài khoản. Chúng chỉ hiện một lần.</p>
+      <p className="quiet">Khi mất hết thiết bị đã duyệt, bạn cần một trong các mã này để vào lại tài khoản. Chúng chỉ hiện một lần.</p>
       <ul className="codes">{codes.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
-      <button onClick={download}>Tải về dạng tệp</button>
+      <button className="big" onClick={download}>Tải về dạng tệp</button>
       <label className="check"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />Tôi đã lưu các mã này</label>
-      <button className="primary" disabled={!saved} onClick={onDone}>Tiếp tục</button>
+      <button className="primary big" disabled={!saved} onClick={onDone}>Tiếp tục</button>
     </main>
   );
 }
@@ -103,19 +99,21 @@ export function PendingScreen({ client, me, link, onApproved, onSignOut }: {
     <main className="narrow">
       <Brand />
       <h1>Chờ duyệt trình duyệt này</h1>
-      <p>Mở {APP_NAME} trên một thiết bị đã đăng nhập {me.email}, so mã dưới đây rồi bấm duyệt.</p>
+      <p className="quiet">Mở {APP_NAME} trên một thiết bị đã đăng nhập {me.email}, so mã dưới đây rồi bấm duyệt.</p>
       <Code>{code}</Code>
-      <p className="quiet" role="status">{link === 'online' ? `Đang chờ duyệt “${me.device.name}”…` : <LinkNote text="Đang nối lại máy chủ…" />}</p>
+      <p className="quiet waiting" role="status"><Spinner /><span>{link === 'online' ? `Đang chờ duyệt “${me.device.name}”…` : <LinkNote text="Đang nối lại máy chủ…" />}</span></p>
       {recovering ? (
-        <form onSubmit={onSubmit(() => void run(async () => onApproved(await client.recover(recovery.trim()))))}>
-          <label>Mã khôi phục
-            <input required autoFocus autoComplete="off" spellCheck={false} maxLength={60} value={recovery} onChange={(e) => setRecovery(e.target.value)} />
-          </label>
+        <form onSubmit={submitting(() => void run(async () => onApproved(await client.recover(recovery.trim()))))}>
+          <Group>
+            <Field label="Mã khôi phục" short="Mã">{(f) => (
+              <input {...f} required autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={60} value={recovery} onChange={(e) => setRecovery(e.target.value)} />
+            )}</Field>
+          </Group>
           <Problem text={error} />
-          <button className="primary" disabled={busy}>Vào bằng mã này</button>
+          <button className="primary big" disabled={busy}>Vào bằng mã này</button>
         </form>
-      ) : <button className="link" onClick={() => setRecovering(true)}>Không còn thiết bị nào để duyệt? Dùng mã khôi phục</button>}
-      <button className="link" onClick={() => void onSignOut()}>Huỷ và đăng nhập lại</button>
+      ) : <button className="plain" onClick={() => setRecovering(true)}>Không còn thiết bị nào để duyệt? Dùng mã khôi phục</button>}
+      <button className="plain" onClick={() => void onSignOut()}>Huỷ và đăng nhập lại</button>
     </main>
   );
 }

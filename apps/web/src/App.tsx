@@ -4,6 +4,7 @@ import { PendingScreen, RecoveryCodes, SignIn } from './auth.js';
 import { Home } from './home.js';
 import { errorText, unsupported } from './env.js';
 import { SessionScreen } from './session.js';
+import { Spinner } from './ui.js';
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-web', 'noidesk-web') });
 
@@ -55,13 +56,13 @@ export function App() {
   }, [restore]);
 
   if (unsupported) return <main className="narrow"><Brand /><p className="problem" role="alert">{unsupported}</p></main>;
-  if (phase === 'loading') return <main className="narrow"><Brand /><p className="quiet" role="status">Đang nối tới máy chủ…</p></main>;
+  if (phase === 'loading') return <main className="narrow"><Brand /><p className="quiet waiting" role="status"><Spinner /><span>Đang nối tới máy chủ…</span></p></main>;
   if (phase === 'failed') {
     return (
       <main className="narrow">
         <Brand />
         <p className="problem" role="alert">{notice}</p>
-        <button className="primary" onClick={() => void restore()}>Thử lại</button>
+        <button className="primary big" onClick={() => void restore()}>Thử lại</button>
       </main>
     );
   }
