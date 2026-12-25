@@ -2,6 +2,7 @@ import { APP_NAME, type DeviceView, type HistoryItem } from '@lremote/core';
 import { useEffect, useRef, useState } from 'react';
 import { desktop, type Status } from '../desktop-api.js';
 import { client, Dialog, errorText, PLATFORM_NAME, useCode, when } from './common.js';
+import { approvedHere } from './rights.js';
 
 /** The door matters only after strangers have used up the day's password tries from the internet. */
 export function AddDevice({ waiting }: { waiting: number }) {
@@ -28,15 +29,15 @@ export function AddDevice({ waiting }: { waiting: number }) {
   );
 }
 
-export function PendingCard({ d, act }: { d: DeviceView; act: (p: Promise<unknown>) => void }) {
+export function PendingCard({ d, act, windowsAsks }: { d: DeviceView; act: (p: Promise<unknown>) => void; /** Approving here goes on to full control, see rights.tsx. */ windowsAsks: boolean }) {
   const code = useCode(d.publicKey);
   return (
     <div className="card warn">
       <h2>{d.name} xin vào tài khoản</h2>
       <p>{PLATFORM_NAME[d.platform]}, lúc {when(d.createdAt)}. Chỉ duyệt nếu mã này giống hệt mã trên màn hình thiết bị đó:</p>
       <p><b className="code">{code}</b></p>
-      <p>Duyệt xong, thiết bị này xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.</p>
-      <div className="row"><button className="danger" onClick={() => act(client.revoke(d.id))}>Từ chối</button><button className="primary" onClick={() => act(client.approve(d))}>Mã giống hệt, duyệt</button></div>
+      <p>Duyệt xong, thiết bị này xem và điều khiển được các máy của bạn mà không phải hỏi lại, trừ máy để chế độ hỏi mỗi lần.{windowsAsks && ' Sau đó Windows hỏi một lần để thiết bị này dùng được cả cửa sổ quản trị và màn hình khoá của máy này: bấm Có.'}</p>
+      <div className="row"><button className="danger" onClick={() => act(client.revoke(d.id))}>Từ chối</button><button className="primary" onClick={() => { if (windowsAsks) approvedHere(); act(client.approve(d)); }}>Mã giống hệt, duyệt</button></div>
     </div>
   );
 }

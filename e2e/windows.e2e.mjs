@@ -52,8 +52,10 @@ const step = async (name, fn) => {
 const server = await start({ ...loadConfig({ PORT: '0' }), dataDir: ':memory:', ipLimitScale: 100 });
 const apps = [];
 const launch = async (name) => {
+  const folder = join(tmp, `files-${name}`);
+  (await import('node:fs')).mkdirSync(folder);
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, LREMOTE_DOWNLOADS: folder, HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`],
   });
   apps.push(app);
@@ -303,6 +305,24 @@ const details = async () => {
 };
 await step('side buttons, exact wheel steps, pinching and the shape of the pointer', details);
 
+await step('files: one goes to A, and one is chosen from B in the window that opens in front on A', async () => {
+  const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import('node:fs');
+  mkdirSync(join(tmp, 'here'), { recursive: true });
+  const [name, content] = ['báo cáo tháng 12.txt', 'Tiếng Việt '.repeat(100_000)];
+  await remote.evaluate(([name, content]) => { const f = new File([content], name); session.files.send({ name, size: f.size, read: async (at, n) => new Uint8Array(await f.slice(at, at + n).arrayBuffer()) }); }, [name, content]);
+  await until('on A', () => existsSync(join(tmp, 'files-A', name)) && readFileSync(join(tmp, 'files-A', name), 'utf8') === content, 15_000);
+  const path = join(tmp, 'here', 'từ A.txt');
+  writeFileSync(path, content);
+  await remote.evaluate(() => session.askForFiles());
+  await sleep(4000);
+  await screenshot('3e-choose-files');
+  await remote.evaluate((path) => session.text(path), path);
+  await sleep(700);
+  await remote.evaluate(() => { session.key('Enter', true); session.key('Enter', false); });
+  await until('on B', () => existsSync(join(tmp, 'files-B', 'từ A.txt')) && readFileSync(join(tmp, 'files-B', 'từ A.txt'), 'utf8') === content, 15_000);
+  await sleep(1000);
+});
+
 if (process.env.E2E_LOWERED === '1') await step('an administrator window in front blocks the mouse over every window: B is told, and told again when it is gone', async () => {
   const { writeFileSync, existsSync } = await import('node:fs');
   const pointer = () => soon('A', A.app.evaluate(({ screen }) => { const p = screen.getCursorScreenPoint(); const d = screen.getPrimaryDisplay().bounds; return [p.x / d.width, p.y / d.height]; }));
@@ -401,7 +421,7 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
   });
 
   await step('turned on for B: the pointer moves, clicks arrive and text lands while an administrator window is in front', async () => {
-    assert.equal((await asAdministrator(service, 'input-on', pc, b)).code, 0);
+    assert.equal((await asAdministrator(service, 'rights', '-', pc, b)).code, 0);
     await until('the helper accepts B', reaches, 15_000).catch((e) => { throw new Error(`${e.message} setup.log: ${existsSync(`${folder}\\setup.log`) ? readFileSync(`${folder}\\setup.log`, 'utf8').replace(/\r?\n/g, '; ') : 'none'}`); });
     await probe.open();
     await click(...probe.at);
@@ -582,11 +602,11 @@ if (process.env.E2E_LOWERED === '1' && existsSync(service)) {
   await step('two devices through the helper: Shift of one does not reach the letters of the other, and a drag is not disturbed', async () => {
     C = await launchViewer({ data: join(tmp, 'C'), serverUrl: server.url, email: 'test@example.test', password: 'a rather long password 2026', name: 'Phone' });
     apps.push(C.app);
-    await (await A.win('agent')).evaluate(async (id) => agent.client.approve((await agent.client.devices()).find((d) => d.id === id)), C.id);
+    // B is on the list and approves C, so the helper takes C as well, and nobody has to ask Windows again.
+    await remote.evaluate(async (id) => session.client.approve((await session.client.devices()).find((d) => d.id === id)), C.id);
     await C.open();
     await until('C controls A too', () => C.connected(), 30_000);
-    assert.equal((await asAdministrator(service, 'input-on', pc, b, await C.key())).code, 0);
-    await sleep(4000);
+    assert.ok(!readFileSync(`${folder}\\devices.txt`, 'utf8').includes(await C.key()));
     await until('the helper accepts both', async () => (await reaches()) && (await C.page.evaluate(() => session.reachesAdministrator)), 20_000);
     await probe.open();
     await click(...probe.at);

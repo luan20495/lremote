@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { fileCalls } from './files.js';
 
 const call = (ch: string) => (...a: unknown[]) => ipcRenderer.invoke(ch, ...a);
 const send = (ch: string) => (...a: unknown[]) => ipcRenderer.send(ch, ...a);
@@ -44,6 +45,10 @@ contextBridge.exposeInMainWorld('host', {
   },
   /** Something for the helper that reaches administrator windows. */
   guard: (id: string, m: unknown) => ways.get(id)?.port?.postMessage(m),
+  adminDevices: call('host:admin-devices'),
+  filesEnabled: call('host:files-enabled'),
+  pickFiles: call('host:pick-files'),
+  files: fileCalls(ipcRenderer),
   watchCursor: send('host:watch-cursor'),
   onCursor: (fn: (c: unknown) => void) => void ipcRenderer.on('host:cursor', (_e, c) => fn(c)),
   writeClipboard: send('host:clip-write'),

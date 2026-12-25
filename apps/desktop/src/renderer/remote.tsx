@@ -1,7 +1,9 @@
-import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, mayReconnect, reasonText, REST_CHOICES, restMs, restText, savedRest, saveRest, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type Reach, type ViewerState } from '@lremote/core';
+import { ApiError, APP_NAME, attachKeyboardMouse, IndexedDbStore, LRemoteClient, MAX_LONG_TEXT, mayReconnect, reasonText, REST_CHOICES, restMs, restText, savedRest, saveRest, SHORTCUTS, ViewerSession, type HostInfo, type LinkStats, type QualityMode, type Reach, type ViewerState } from '@lremote/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { desktop } from './desktop-api.js';
+import { FilesPanel, useFiles } from './files-panel.js';
+import { saveFile } from './files.js';
 
 const deviceId = new URLSearchParams(location.search).get('device')!;
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk') });
@@ -20,6 +22,13 @@ function Waiting() {
   return <p>{long ? 'Đang chờ người ở máy kia bấm Cho phép…' : 'Đang gọi máy kia…'}</p>;
 }
 
+/** `there`: it was copied on the other machine. */
+const tooLong = (n: number, there: boolean) => {
+  const count = n.toLocaleString('vi');
+  if (n > MAX_LONG_TEXT) return `Đoạn chữ vừa chép${there ? ' ở máy kia' : ''} dài ${count} ký tự, quá mức ${MAX_LONG_TEXT.toLocaleString('vi')}. Lưu thành file rồi gửi.`;
+  return `Đoạn chữ vừa chép${there ? ' ở máy kia' : ''} dài ${count} ký tự, máy kia cần bản ${APP_NAME} mới hơn mới chuyển được.`;
+};
+
 function Remote() {
   const stage = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -37,6 +46,16 @@ function Remote() {
   const [tries, setTries] = useState(0);
   const [serverLost, setServerLost] = useState(false);
 
+  /** One line over the picture, for a moment. */
+  const [word, setWord] = useState('');
+  const wordTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const tell = useCallback((text: string, ms = 7000) => {
+    clearTimeout(wordTimer.current);
+    setWord(text);
+    wordTimer.current = setTimeout(() => setWord(''), ms);
+  }, []);
+  const [filesOpen, setFilesOpen] = useState(false);
+
   const connect = useCallback(async () => {
     setInfo(null);
     setState({ state: 'waiting' });
@@ -45,7 +64,7 @@ function Remote() {
       client.connect();
       const host = (await client.devices()).find((d) => d.id === deviceId);
       if (!host) return setState({ state: 'ended', reason: 'host_offline' });
-      const s = new ViewerSession(client, host, { viewerIsMac: isMac, drawCursor: true });
+      const s = new ViewerSession(client, host, { viewerIsMac: isMac, drawCursor: true, takeFile: (name, size) => saveFile(desktop.files, name, size) });
       s.on('state', setState);
       s.on('info', setInfo);
       s.on('stats', setStats);
@@ -56,6 +75,8 @@ function Remote() {
       });
       s.on('stream', (st) => video.current && (video.current.srcObject = st));
       s.on('clipboard', (t) => { lastClip.current = t; void desktop.writeClipboard(t); });
+      s.on('clipboardLong', (n) => tell(tooLong(n, true)));
+      s.on('files', (f) => f.on('sending', (x) => tell({ moving: 'Đang chép đoạn chữ dài sang máy kia, đợi xong rồi hãy dán.', done: 'Đã chép xong đoạn chữ sang máy kia.', failed: 'Chưa chép được đoạn chữ dài sang máy kia.' }[x], x === 'moving' ? 60_000 : 4000)));
       setSession(s);
       (window as unknown as { session: ViewerSession }).session = s;
       await s.start();
@@ -63,7 +84,7 @@ function Remote() {
       console.warn('connect:', e);
       setState({ state: 'ended', reason: e instanceof ApiError && e.code === 'network' ? 'offline' : 'disconnected' });
     }
-  }, []);
+  }, [tell]);
 
   useEffect(() => { void connect(); }, [connect]);
   // Nobody chose to end it: connect again by itself, sooner when the network comes back.
@@ -118,11 +139,11 @@ function Remote() {
     void desktop.readClipboard().then((t) => (lastClip.current = t));
     const send = async () => {
       const t = await desktop.readClipboard();
-      if (t && t !== lastClip.current) { lastClip.current = t; session.sendClipboard(t); }
+      if (t && t !== lastClip.current) { lastClip.current = t; if (!session.sendClipboard(t)) tell(tooLong(t.length, false)); }
     };
     addEventListener('focus', send);
     return () => removeEventListener('focus', send);
-  }, [state.state, session, info?.clipboard]);
+  }, [state.state, session, info?.clipboard, tell]);
 
   const [full, setFull] = useState(false);
   const [top, setTop] = useState(0);
@@ -182,6 +203,8 @@ function Remote() {
   const hostMac = info?.platform === 'mac';
   const combos = SHORTCUTS[hostMac ? 'mac' : 'windows'];
   const live = state.state === 'connected' || state.state === 'unstable';
+  const files = useFiles(session, live, () => setFilesOpen(true));
+  const moving = files.list.filter((t) => t.state === 'moving' || t.state === 'waiting').length;
   const send = (codes: string[]) => {
     if (!session) return;
     // Buttons always send the other machine's real keys, without swapping Cmd and Ctrl.
@@ -211,7 +234,9 @@ function Remote() {
     stats.loss != null && `mất gói ${(stats.loss * 100).toFixed(1)}%`,
     stats.encodeMs != null && `mã hoá ${stats.encodeMs} ms`,
     stats.receiveMs != null && `nhận ${stats.receiveMs} ms`,
-    stats.limitedBy === 'bandwidth' && 'mạng yếu nên đang giảm nét',
+    stats.shrunk > 1 ? `đang giảm nét ${stats.shrunk} lần` : stats.limitedBy === 'bandwidth' && 'mạng đang giới hạn hình',
+    stats.quantiser != null && `độ thô ${stats.quantiser}/51`,
+    stats.roomKbps != null && `mạng chở được khoảng ${(stats.roomKbps / 1000).toFixed(1)} Mb/s`,
     stats.relayProtocol && `tới trạm chuyển tiếp bằng ${stats.relayProtocol.toUpperCase()}`,
     stats.encoder,
     stats.total && `phiên này ${gb(stats.total.bytes)} GB, cỡ ${gb(stats.total.perHour)} GB mỗi giờ`,
@@ -230,16 +255,20 @@ function Remote() {
         {info && hostMac !== isMac && <button aria-pressed={swap} title="Bật: Ctrl+C ở máy này thành ⌘C ở Mac và ngược lại, Alt+Tab thành ⌘Tab. Tắt: gửi đúng phím bạn bấm." onClick={() => setSwap(!swap)}>{swap ? 'Cmd ⇄ Ctrl: bật' : 'Cmd ⇄ Ctrl: tắt'}</button>}
         <select aria-label="Tiết kiệm khi không dùng" title="Không chạm chuột hay phím trong thời gian này thì máy kia chỉ gửi vài hình mỗi giây, và ngừng gửi hình khi cửa sổ này bị thu nhỏ hoặc che hết. Chạm vào là chạy lại ngay. Vĩnh viễn: luôn gửi đủ, hợp khi xem video." value={String(rest)} onChange={(e) => { const v = REST_CHOICES.find((x) => String(x) === e.target.value)!; setRest(v); saveRest(v); stage.current?.focus(); }}>{REST_CHOICES.map((v) => <option key={String(v)} value={String(v)}>{v === null ? 'Giữ đủ hình: Vĩnh viễn' : `Tự nghỉ sau ${restText(v)}`}</option>)}</select>
         <button disabled={!live && !full} title={isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} onClick={() => void toggleFull(!full)}>{full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}</button>
+        <button disabled={!live} aria-expanded={filesOpen} title="Gửi file sang máy kia, hoặc lấy file về máy này" onClick={() => setFilesOpen(!filesOpen)}>{moving ? `File (${moving})` : 'File'}</button>
         <button className="danger" disabled={state.state === 'ended'} onClick={() => session?.end()}>Kết thúc</button>
+        {live && stats && stats.shrunk > 1 && <span className="weak" title="Mạng lúc này không chở kịp cả độ nét lẫn độ mượt, nên hình tạm nhỏ lại và phóng lên. Màn hình yên khoảng hai giây là nét lại. Muốn luôn nét, chọn Nét chữ; khi đó hình có thể giật hơn.">Đang giảm nét vì mạng yếu</span>}
         <span className="stats" title={numbers && [numbers, details, direct].filter(Boolean).join('\n')}>{numbers}</span>
       </div>
       {live && serverLost && <div className="note">Đang mất đường tới máy chủ {APP_NAME}. Phiên này vẫn chạy, còn đường tới máy chủ sẽ tự nối lại.</div>}
       {live && info && !info.canInput && <div className="note">Máy kia chưa cấp quyền Trợ năng cho {APP_NAME} nên bạn chỉ xem được.</div>}
-      {live && !info?.locked && info?.refused && <div className="note">Trên máy kia có cửa sổ quản trị ở trước, nên Windows chặn chuột và phím từ xa ở mọi cửa sổ. Để dùng được luôn: tại máy kia, mở {APP_NAME}, vào Cài đặt và bật “Điều khiển cả cửa sổ quản trị và màn hình khoá”. Tạm thời thì đóng hoặc thu nhỏ cửa sổ đó tại máy kia.</div>}
-      {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá{info.platform === 'windows' ? `. Muốn mở khoá từ đây: tại máy kia, mở ${APP_NAME}, vào Cài đặt và bật “Điều khiển cả cửa sổ quản trị và màn hình khoá”.` : ', có thể không thấy hoặc không gõ được vào đó.'}</div>}
+      {live && !info?.locked && info?.refused && <div className="note">Trên máy kia có cửa sổ quản trị ở trước, nên Windows chặn chuột và phím từ xa ở mọi cửa sổ. Để dùng được luôn: tại máy kia, mở {APP_NAME}, vào Cài đặt và bật “Điều khiển đầy đủ”. Tạm thời thì đóng hoặc thu nhỏ cửa sổ đó tại máy kia.</div>}
+      {live && info?.locked && <div className="note">Máy kia đang ở màn hình khoá{info.platform === 'windows' ? `. Muốn mở khoá từ đây: tại máy kia, mở ${APP_NAME}, vào Cài đặt và bật “Điều khiển đầy đủ”.` : ', có thể không thấy hoặc không gõ được vào đó.'}</div>}
       {full && live && barShown && <div className="tip" style={{ top: top + 56 }}>Giữ chuột ở mép trên để hiện thanh này. {isMac ? 'Control + Option + Enter' : 'Ctrl + Alt + Enter'} để thoát.</div>}
       <div ref={stage} tabIndex={0} className={`stage ${live ? 'live' : ''}`}>
         <video ref={video} autoPlay muted playsInline />
+        {files.over && <div className="drop">Thả ra để gửi sang {info?.name ?? 'máy kia'}</div>}
+        {live && word && <div className="word" role="status">{word}</div>}
         {state.state !== 'connected' && <div className="over"><div>
           {state.state === 'waiting' && <Waiting />}
           {state.state === 'connecting' && <p>Đang kết nối…</p>}
@@ -247,6 +276,7 @@ function Remote() {
           {state.state === 'ended' && <><p>{state.reason === 'viewer-ended' ? 'Đã kết thúc.' : reasonText(state.cause ?? state.reason)}</p>{retrying && <p>Đang tự nối lại…</p>}<button className="primary" onClick={() => { setTries(0); void connect(); }}>{retrying ? 'Nối lại ngay' : 'Kết nối lại'}</button></>}
         </div></div>}
       </div>
+      {live && filesOpen && <FilesPanel files={files} onClose={() => { setFilesOpen(false); stage.current?.focus(); }} />}
     </>
   );
 }

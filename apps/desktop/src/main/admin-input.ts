@@ -18,10 +18,20 @@ export interface AdminInput {
 let busy = false;
 let state: AdminInput | null = null;
 
+const readList = () => readFileSync(join(ADMIN_FOLDER, 'devices.txt'), 'utf8').split('\n').filter(Boolean);
+/** As it is now, whoever changed it. */
+export function listedDevices(): string[] {
+  try {
+    return readList().slice(2);
+  } catch {
+    return [];
+  }
+}
+
 function look(): AdminInput {
   const none = { supported: serviceSupported(), on: false, busy, outdated: false, host: null, devices: [] };
   try {
-    const [, host, ...devices] = readFileSync(join(ADMIN_FOLDER, 'devices.txt'), 'utf8').split('\n').filter(Boolean);
+    const [, host, ...devices] = readList();
     const outdated = !readFileSync(join(ADMIN_FOLDER, 'LRemoteInput.exe')).equals(readFileSync(serviceHelper()));
     return { ...none, on: true, outdated, host: host ?? null, devices };
   } catch {
@@ -30,13 +40,13 @@ function look(): AdminInput {
 }
 export const adminInput = (): AdminInput => ({ ...(state ??= look()), busy });
 
-/** `devices` replaces the whole list. Windows asks for administrator rights itself. */
-export async function changeAdminInput(to: { host: string; devices: string[] } | null, changed: () => void): Promise<void> {
+/** `devices` replaces the whole list. `server`: also bring the server's service to this version. Windows asks for administrator rights itself, once. */
+export async function changeAdminInput(to: { host: string; devices: string[]; server: boolean } | null, changed: () => void): Promise<void> {
   if (busy) throw new Error('Đang đổi dịch vụ, chờ một chút.');
   busy = true;
   changed();
   try {
-    if (to) await must('input-on', to.host, ...to.devices);
+    if (to) await must('rights', to.server ? join(process.resourcesPath, '..') : '-', to.host, ...to.devices);
     else if (existsSync(ADMIN_FOLDER)) await must('input-off');
   } finally {
     busy = false;

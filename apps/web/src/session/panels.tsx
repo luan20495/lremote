@@ -1,4 +1,4 @@
-import { APP_NAME, MAX_CLIPBOARD, SHORTCUTS, type LinkStats } from '@lremote/core';
+import { APP_NAME, MAX_LONG_TEXT, SHORTCUTS, type LinkStats } from '@lremote/core';
 import { useState } from 'react';
 import { shortcuts } from '../touch/shortcuts.js';
 
@@ -30,7 +30,7 @@ export function KeysPanel({ touch, mac, swap, onTouchKeys, onKeys, onSwap }: {
 
 export function Stats({ stats }: { stats: LinkStats | null }) {
   if (!stats) return <span className="stats" />;
-  const parts = [stats.pace !== 'full' && 'Đang nghỉ, chạm vào là chạy lại', stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
+  const parts = [stats.shrunk > 1 && 'Đang giảm nét vì mạng yếu', stats.pace !== 'full' && 'Đang nghỉ, chạm vào là chạy lại', stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
   const more = [stats.width && `${stats.width}×${stats.height}`, stats.codec, stats.kbps !== null && `${stats.kbps} kbps`, stats.latencyMs !== null && `trễ hình khoảng ${stats.latencyMs} ms`].filter(Boolean);
   return <span className="stats" title={more.join(', ')}>{parts.join(', ')}</span>;
 }
@@ -42,7 +42,7 @@ export function TextPanel({ canType, canClip, sync, onSync, onType, onClip }: {
   return (
     <div className="panel" role="group" aria-label="Gửi văn bản">
       <label>Soạn ở đây rồi gửi sang máy kia
-        <textarea autoFocus rows={4} maxLength={MAX_CLIPBOARD} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea autoFocus rows={4} maxLength={MAX_LONG_TEXT} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="buttons">
         <button disabled={!text || !canClip} onClick={() => onClip(text)}>Đưa vào clipboard</button>

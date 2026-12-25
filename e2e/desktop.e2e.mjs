@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -48,9 +48,15 @@ const server = LOCAL ? { url: '', close: async () => undefined } : await start({
 const apps = [];
 // Files of the stand-in for the Windows service, only for A.
 const windows = { ProgramFiles: join(tmp, 'pf'), ProgramData: join(tmp, 'pd'), LREMOTE_SERVICE_HELPER: join(root, 'e2e/fake-service.mjs') };
+/** Where each app puts the files it gets. */
+const folder = (name) => {
+  const f = join(tmp, `downloads-${name}`);
+  mkdirSync(f, { recursive: true });
+  return f;
+};
 const launch = async (name, display, extra = []) => {
   const app = await _electron.launch({
-    executablePath: electronPath, env: { ...process.env, ...(name === 'A' ? windows : {}), DISPLAY: display, LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
+    executablePath: electronPath, env: { ...process.env, ...(name === 'A' ? windows : {}), DISPLAY: display, LREMOTE_DOWNLOADS: folder(name), ...(name === 'A' ? { LREMOTE_CHOOSE: join(tmp, 'báo cáo.pdf') } : {}), LREMOTE_LOCAL_PORT: PORT, LREMOTE_GUARD_PIPE: join(tmp, 'guard.sock'), HTTPS_PROXY: '', https_proxy: '', HTTP_PROXY: '', http_proxy: '' },
     args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), join(root, 'apps/desktop'), `--data=${join(tmp, name)}`, ...extra],
   });
   apps.push(app);
@@ -209,35 +215,50 @@ try {
     return code;
   });
 
-  await step('control of administrator windows: asks first, names the devices, and offers an update when the list is old', async () => {
-    const { ui, app } = A;
-    const answer = (response) => app.evaluate(({ dialog }, response) => { dialog.showMessageBox = async (_w, o) => ((globalThis.asked = o.detail), { response }); }, response);
-    const state = () => ui.evaluate(() => desktop.status().then((s) => s.admin));
-    await ui.getByRole('button', { name: 'Cài đặt' }).click();
-    const on = ui.getByRole('button', { name: 'Bật cho 1 thiết bị của tôi' });
-    await answer(1);
-    await on.click();
-    await until('asked', () => app.evaluate(() => globalThis.asked));
-    assert.match(await app.evaluate(() => asked), /• Laptop ở nhà\n/);
-    assert.equal((await state()).on, false);
-    await answer(0);
-    await on.click();
-    await ui.getByText('Dùng được: Laptop ở nhà.').waitFor();
+  await step('full control: asked for once along with the approval, again only for what is new, and it can be turned off', async () => {
+    const { ui } = A;
     const list = join(windows.ProgramFiles, 'LRemote Input', 'devices.txt');
-    const [owner, host, ...devices] = readFileSync(list, 'utf8').trim().split('\n');
-    assert.equal(host, await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey));
-    assert.equal(devices.length, 1);
-    await ui.getByText('Điều khiển cả cửa sổ quản trị').scrollIntoViewIfNeeded();
-    await shot(ui, '04b-administrator-windows');
-    // A device that is no longer one of ours.
-    await ui.evaluate(([host, key]) => desktop.adminInput({ host, devices: [{ name: 'x', publicKey: key }] }), [host, host]);
-    await ui.getByText('Chưa có trong danh sách: Laptop ở nhà').waitFor();
+    const refuse = join(windows.ProgramData, 'refuse');
+    mkdirSync(windows.ProgramData, { recursive: true });
+    const read = () => readFileSync(list, 'utf8').trim().split('\n');
+    const dialog = ui.getByRole('dialog');
+    const idle = () => until('done', () => ui.evaluate(() => desktop.status().then((s) => !s.admin.busy)));
+    await until('on, without another press', () => existsSync(list));
+    const [, host, ...devices] = read();
+    const pcKey = await (await A.win('agent')).evaluate(() => agent.client.identity.publicKey);
+    const macKey = await (await B.win('ui')).evaluate(() => new Promise((ok) => { const r = indexedDB.open('lremote'); r.onsuccess = () => { const db = r.result, t = db.transaction([...db.objectStoreNames]); const all = [...db.objectStoreNames].map((n) => t.objectStore(n).getAll()); t.oncomplete = () => ok(JSON.stringify(all.map((x) => x.result)).match(/"publicKey":"([^"]+)"/)[1]); }; }));
+    assert.deepEqual([host, ...devices], [pcKey, macKey]);
+    await until('the question is gone', async () => !(await dialog.isVisible()));
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    await ui.getByText('màn hình khoá: Laptop ở nhà.').waitFor();
+    await ui.getByText('Điều khiển đầy đủ').first().scrollIntoViewIfNeeded();
+    await shot(ui, '04b-full-control');
+    // A list without B, as after an approval that nobody answered Windows for.
+    await ui.evaluate(([host, key]) => desktop.adminInput({ host, devices: [key] }), [host, host]);
+    await dialog.getByText('Cho Laptop ở nhà điều khiển đầy đủ').waitFor();
+    writeFileSync(refuse, '3');
+    await dialog.getByRole('button', { name: 'Tiếp tục' }).click();
+    await dialog.getByText('Chưa có quyền quản trị, nên không đổi gì.').waitFor();
+    await shot(ui, '04c-full-control-refused');
+    rmSync(refuse);
+    await dialog.getByRole('button', { name: 'Để sau' }).click();
+    await ui.getByText('Chưa dùng được: Laptop ở nhà').waitFor();
+    assert.equal(await dialog.isVisible(), false, 'does not ask twice');
     await ui.getByRole('button', { name: 'Cập nhật', exact: true }).click();
-    await until('the right device again', () => readFileSync(list, 'utf8') === `${[owner, host, ...devices].join('\n')}\n`);
-    await until('done', async () => !(await state()).busy);
+    await until('the right device again', () => read()[2] === macKey);
+    await idle();
     await ui.getByRole('button', { name: 'Tắt', exact: true }).click();
-    await until('off', async () => { const s = await state(); return !s.on && !s.busy; });
-    assert.ok(!existsSync(list));
+    await until('off', () => !existsSync(list));
+    await idle();
+    await ui.reload();
+    await ui.getByRole('button', { name: 'Cài đặt' }).click();
+    await ui.getByRole('button', { name: 'Bật', exact: true }).waitFor();
+    await sleep(500);
+    assert.equal(await dialog.isVisible(), false, 'off stays off');
+    await ui.getByRole('button', { name: 'Bật', exact: true }).click();
+    await dialog.getByText('Laptop ở nhà').waitFor();
+    await shot(ui, '04d-ask-for-full-control');
+    await dialog.getByRole('button', { name: 'Để sau' }).click();
     await ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
 
@@ -302,9 +323,74 @@ try {
   await step('the picture shrinks when the network is weak and grows back by itself', async () => {
     const lines = () => remote.evaluate(() => document.querySelector('video').videoHeight);
     const full = await lines();
-    await (await A.win('agent')).evaluate(() => { const v = agent.sessions[0].video; v.sharpness.factor = 2; void v.apply(); });
+    await (await A.win('agent')).evaluate(() => { const v = agent.sessions[0].video; v.sharpness.factor = 2; v.sharpness.second = () => false; void v.apply(); });
     await until('half the lines', async () => (await lines()) === full / 2);
-    await until('all lines again', async () => (await lines()) === full, 20_000);
+    await until('says so', () => remote.getByText('Đang giảm nét vì mạng yếu').isVisible());
+    await (await A.win('agent')).evaluate(() => { delete agent.sessions[0].video.sharpness.second; });
+    await until('all lines again', async () => (await lines()) === full, 6000);
+    await until('no longer says so', async () => !(await remote.getByText('Đang giảm nét vì mạng yếu').isVisible()));
+  });
+  await step('files go both ways, keep their names, never replace one, and can be cancelled or switched off', async () => {
+    const agent = await A.win('agent');
+    const data = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7 + (i >> 9)) & 255));
+    writeFileSync(join(tmp, 'báo cáo.pdf'), data.subarray(5));
+    await remote.getByRole('button', { name: 'File', exact: true }).click();
+    const panel = remote.getByRole('dialog', { name: 'Gửi và nhận file' });
+    // Paths do not work here: Electron ignores them in a sandboxed window.
+    const send = () => panel.locator('input[type=file]').setInputFiles({ name: 'ảnh chụp.png', mimeType: 'image/png', buffer: data });
+    await send();
+    await until('there', () => existsSync(join(folder('A'), 'ảnh chụp.png')));
+    await until('says so', () => panel.getByText('đã gửi').isVisible());
+    await send();
+    await until('beside the first', () => existsSync(join(folder('A'), 'ảnh chụp (2).png')));
+    for (const f of ['ảnh chụp.png', 'ảnh chụp (2).png']) assert.ok(readFileSync(join(folder('A'), f)).equals(data), f);
+    await panel.getByRole('button', { name: 'Lấy file từ máy kia' }).click();
+    await until('here', () => existsSync(join(folder('B'), 'báo cáo.pdf')));
+    assert.ok(readFileSync(join(folder('B'), 'báo cáo.pdf')).equals(data.subarray(5)));
+    await shot(remote, '06b-files');
+    // Dropped on the window, large and slow enough to be stopped half way.
+    await remote.evaluate(() => {
+      session.files.setLimit(400_000);
+      const t = new DataTransfer();
+      t.items.add(new File([new Uint8Array(20_000_000)], 'big.bin'));
+      for (const type of ['dragover', 'drop']) dispatchEvent(new DragEvent(type, { dataTransfer: t, bubbles: true, cancelable: true }));
+    });
+    // An offer from the other side that nobody here asked for.
+    await agent.evaluate(() => agent.sessions[0].files.send({ name: 'unwanted.txt', size: 3, read: async () => new Uint8Array(3) }));
+    await until('refused', () => agent.evaluate(() => agent.sessions[0].files.transfers.some((t) => t.name === 'unwanted.txt' && t.why === 'unwanted')));
+    const part = () => readdirSync(folder('A')).filter((f) => f.endsWith('.lremote-part')).length;
+    await until('on its way', () => part() === 1);
+    await panel.getByRole('button', { name: 'Huỷ' }).click();
+    await until('nothing left behind', () => part() === 0);
+    assert.deepEqual(readdirSync(folder('A')).sort(), ['ảnh chụp (2).png', 'ảnh chụp.png'].sort());
+    assert.deepEqual(readdirSync(folder('B')), ['báo cáo.pdf']);
+    await remote.evaluate(() => session.files.setLimit(null));
+    await A.ui.evaluate(() => desktop.setSettings({ files: false }));
+    await until('switched off', () => panel.getByText('Máy kia đang tắt gửi và nhận file').isVisible());
+    assert.equal(await panel.getByRole('button', { name: 'Gửi file' }).isDisabled(), true);
+    await A.ui.evaluate(() => desktop.setSettings({ files: true }));
+    await until('on again', () => panel.getByRole('button', { name: 'Gửi file' }).isEnabled());
+    await panel.getByRole('button', { name: 'Đóng' }).click();
+  });
+  await step('a copied text of 300,000 Vietnamese letters arrives whole, both ways, and a far too long one is announced', async () => {
+    const clip = (X) => X.app.evaluate(({ clipboard }) => clipboard.readText());
+    const copy = (X, unit, times) => X.app.evaluate(({ clipboard }, [unit, times]) => clipboard.writeText(unit.repeat(times)), [unit, times]);
+    const focus = () => remote.evaluate(() => dispatchEvent(new Event('focus')));
+    const there = 'ế ộ ữ '.repeat(50_000);
+    await copy(B, 'ế ộ ữ ', 50_000);
+    await focus();
+    await until('on A', async () => (await clip(A)) === there);
+    await until('says when it may be pasted', () => remote.getByText('Đã chép xong đoạn chữ').isVisible());
+    await copy(A, 'ă đ ừ ', 50_000);
+    await until('on B', async () => (await clip(B)) === 'ă đ ừ '.repeat(50_000));
+    await copy(A, 'x', 2_000_001);
+    await until('too long over there', () => remote.getByText('ở máy kia dài 2.000.001 ký tự').isVisible());
+    await copy(B, 'y', 2_000_001);
+    await focus();
+    await until('too long here', () => remote.getByText('Đoạn chữ vừa chép dài 2.000.001 ký tự').isVisible());
+    await copy(B, 'ngắn', 1);
+    await focus();
+    await until('a short one still works', async () => (await clip(A)) === 'ngắn');
   });
   await step('rests while nobody uses it, sends nothing while its window is hidden, and is back with the first movement', async () => {
     // Playwright tells every page that it is in front, so say it here. Electron tells the page itself, but only with throttling on.

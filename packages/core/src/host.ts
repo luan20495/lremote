@@ -1,6 +1,7 @@
 import type { DisplayInfo, Grant, HostControl, InputEvent, ServerMessage } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
 import { Emitter } from './emitter.js';
+import type { FileSink, FileSource } from './file-link.js';
 import { HostSession } from './host-session.js';
 import { RelayBudget } from './relay-count.js';
 
@@ -19,6 +20,13 @@ export interface HostBridge {
   canInput(): Promise<boolean>;
   clipboardEnabled(): Promise<boolean>;
   writeClipboard(text: string): void;
+  /** Files in both directions. A controlling device never names a path here: it adds new files to one folder, and it gets what a person chose on this screen. */
+  files?: {
+    enabled(): Promise<boolean>;
+    accept(name: string, size: number, from: string): Promise<FileSink>;
+    /** Opens a window to choose files, in the picture. null: one is open already. */
+    pick(to: { id: string; name: string }): Promise<FileSource[] | null>;
+  };
   locked?(): Promise<boolean>;
 }
 
@@ -110,7 +118,7 @@ export class HostAgent extends Emitter<Events> {
     for (const s of this.sessions) if (s !== from) s.sendClipboard(text);
   }
   async refreshInfo(): Promise<void> {
-    await Promise.all(this.sessions.map((s) => s.sendInfo()));
+    await Promise.all(this.sessions.flatMap((s) => [s.sendInfo(), s.files?.hello()]));
   }
   /**
    * The relay's limits are for this machine, not for each session: what the plan allows one is divided among all that
@@ -118,9 +126,8 @@ export class HostAgent extends Emitter<Events> {
    * @internal
    */
   shareRelay(): void {
-    const all = this.sessions.map((s) => s.video);
-    const sum = all.reduce((n, v) => n + v.relayWeight, 0);
-    for (const v of all) v.setRelayShare(this.relay.left, sum ? v.relayWeight / sum : 1);
+    const sum = this.sessions.reduce((n, s) => n + s.relayWeight, 0);
+    for (const s of this.sessions) s.setRelayShare(sum ? s.relayWeight / sum : 1);
   }
   /** @internal */
   changed(): void {

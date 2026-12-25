@@ -34,6 +34,7 @@
     "bench:desktop": "node e2e/desktop.bench.mjs",
     "bench:net": "node e2e/net/bench.mjs",
     "bench:weak": "node e2e/net/weak.mjs",
+    "bench:files": "node e2e/net/files.mjs",
     "bench:rest": "node e2e/net/rest.mjs",
     "bench:viewers": "node e2e/viewers.bench.mjs",
     "e2e:routers": "node e2e/net/routers.mjs"

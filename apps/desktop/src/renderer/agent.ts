@@ -1,5 +1,6 @@
+import { chosenFile, saveFile, type FileCalls } from './files.js';
 import { SecureScreen, type Picture } from './secure-screen.js';
-import { HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
+import { HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
 
 type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostSeat['watchCursor']>>[0], null>>[0];
 /** See cursor-process.ts. */
@@ -17,8 +18,14 @@ interface Bridge {
   locked(): Promise<boolean>;
   refused(id: string): Promise<boolean>;
   input(id: string, e: InputEvent[]): void;
-  guard(id: string, m: { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true }): void;
+  guard(id: string, m: { grant: Grant; deviceKey: string; vouch: string | null } | { event: ArrayBuffer } | { want: true }): void;
   writeClipboard(t: string): void;
+  /** The keys on the list of the helper for administrator windows. */
+  adminDevices(): Promise<string[]>;
+  filesEnabled(): Promise<boolean>;
+  /** null: a window for choosing is open already. */
+  pickFiles(id: string, name: string): Promise<{ id: string; name: string; size: number }[] | null>;
+  files: FileCalls;
   watchCursor(on: boolean): void;
   onCursor(fn: (c: NativeCursor) => void): void;
   state(s: { signedIn: boolean; link: string }): void;
@@ -62,6 +69,13 @@ const screens = new SharedCapture(async (displayId, fps) => {
     video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: d.sourceId, maxFrameRate: fps, maxWidth: 7680, maxHeight: 4320 } } as MediaTrackConstraints,
   });
 });
+
+/** The approvals that let a device in which is not on the helper's list. */
+async function vouch(deviceKey: string): Promise<string | null> {
+  const [listed, all] = await Promise.all([native.adminDevices(), client.devices()]);
+  const id = all.find((d) => d.publicKey === deviceKey)?.id;
+  return id === undefined ? null : vouchFor(client.identity!.accountId, id, all, listed, client.identity!.publicKey);
+}
 
 /** What one controlling device sees and does. */
 class Seat implements HostSeat {
@@ -119,7 +133,7 @@ class Seat implements HostSeat {
     listen: (fn) => {
       this.onNews = fn;
     },
-    grant: (deviceKey, grant) => native.guard(this.id, { grant, deviceKey }),
+    grant: (deviceKey, grant) => void vouch(deviceKey).catch(() => null).then((v) => native.guard(this.id, { grant, deviceKey, vouch: v })),
     pass: (event) => native.guard(this.id, { event }),
   };
   watchCursor(report: ((c: CursorReport) => void) | null): void {
@@ -141,6 +155,11 @@ const bridge: HostBridge = {
   locked: () => native.locked(),
   clipboardEnabled: () => native.clipboardEnabled(),
   writeClipboard: (t) => native.writeClipboard(t),
+  files: {
+    enabled: () => native.filesEnabled(),
+    accept: (name, size, from) => saveFile(native.files, name, size, from),
+    pick: async (to) => (await native.pickFiles(to.id, to.name))?.map((f) => chosenFile(native.files, f)) ?? null,
+  },
 };
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });

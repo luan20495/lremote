@@ -8,6 +8,7 @@
  *   state                                           exit code only: running, stopped or not installed
  *   run                                             used by Windows itself
  *   input-...                                       control of administrator windows, see input.c
+ *   rights <app folder, or -> <key> <key>...        `input-on` and, if the server service is here, `update`; one prompt for both
  *   remove                                          `off` and `input-off`, for the uninstaller; one prompt for both
  *
  * What changes something needs administrator rights and asks for them with the usual Windows prompt.
@@ -424,6 +425,16 @@ int wmain(int argc, WCHAR **argv) {
   if (argc == 2 && !wcscmp(cmd, L"remove")) {
     int input = input_off(), server = turn_off(owner);
     return server && server != NONE ? server : input == NONE ? OK : input;
+  }
+  if (argc > 3 && !wcscmp(cmd, L"rights")) {
+    /* Input first: a server that fails to start with the new version goes back to the old one, and that takes a while. */
+    WCHAR *app = argv[2];
+    int input, server;
+    argv[2] = L"input-on";
+    input = input_command(owner, argc - 1, argv + 1);
+    wcscpy(log_folder, program);
+    server = wcscmp(app, L"-") && service_state(NAME) != NONE ? update(app) : OK;
+    return input ? input : server;
   }
   need = !wcscmp(cmd, L"on") ? 5 : !wcscmp(cmd, L"off") ? 2 : !wcscmp(cmd, L"update") || !wcscmp(cmd, L"config") ? 3 : 0;
   if (!need || argc != need) return USAGE;

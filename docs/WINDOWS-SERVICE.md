@@ -1,6 +1,6 @@
 # Windows service
 
-Status, 2026-12-24: two separate services are built, each with its own switch, off by default. One runs the server at boot (0.1.9). The other presses keys on administrator windows (0.1.11), on Windows' administrator prompts and on the lock screen (0.1.12). Controlling a PC before anyone has signed in, right after a restart, is still a design.
+Status, 2026-12-25: two separate services are built, each with its own switch. Neither runs before someone at the PC agrees; the app asks for the second one by itself (0.1.17). One runs the server at boot (0.1.9). The other presses keys on administrator windows (0.1.11), on Windows' administrator prompts and on the lock screen (0.1.12). Controlling a PC before anyone has signed in, right after a restart, is still a design.
 
 ## The server at boot (built)
 
@@ -24,7 +24,7 @@ This part needs no LocalSystem process at all. What the service can reach:
 - **Requests that need a person at the PC**, such as resetting a password, go through files in `control`, encrypted for the running server. Nothing was added to the network.
 - **Firewall.** `on` opens port 8787 for this one program: everywhere on private and domain networks, for the same subnet on public ones. `off` closes it.
 - **Sleep.** The PC does not sleep while the service runs.
-- **Updates.** Updating the app does not touch the service, because that needs administrator rights. Settings then offer **Cập nhật dịch vụ** ("update service"). A version that does not start is rolled back.
+- **Updates.** Updating the app does not touch the service, because that needs administrator rights. The app then asks once, together with the helper below (0.1.17), and Settings offer **Cập nhật dịch vụ** ("update service"). A version that does not start is rolled back.
 - **Uninstalling the app** removes the service too and leaves the data in `handover`.
 - **Not from a remote session.** The app refuses while the PC is being controlled, and Windows shows its prompt where remote input does not reach.
 
@@ -41,7 +41,18 @@ LRemote runs with ordinary rights, and Windows keeps three things from such a pr
 - **Administrator windows.** Windows drops input that a program sends to a window with more rights than its own. While such a window is in front, it drops input from that program for every window, so not even the pointer moved.
 - **Administrator prompts and the lock screen.** They live on a desktop of their own, the "secure desktop". Only a LocalSystem process may see it or press anything there.
 
-One switch in Settings, **Điều khiển cả cửa sổ quản trị và màn hình khoá** ("control administrator windows and the lock screen too"), lifts both, with one Windows prompt.
+One switch, **Điều khiển đầy đủ** ("full control"), lifts both, with one Windows prompt.
+
+**Asked once, by the app itself (0.1.17).** As soon as the PC allows control and trusts another device, the app says what full control allows, that it can be switched off, and that Windows will ask. The person presses **Tiếp tục** ("continue") and then Windows' own **Yes**. Nothing answers that prompt for them. "Later" is remembered. It asks again only where Windows leaves no other way:
+
+| When | Why |
+|---|---|
+| A new app version brings a new helper or a new server service | Files in `Program Files` can only be replaced by an administrator. `LRemoteService.exe rights <app folder or -> <PC's key> <device keys>` replaces both under one prompt |
+| The very first other device is approved, or one is approved on the PC itself | The list has to be written by an administrator. Pressing approve at the PC goes straight on to Windows' prompt |
+
+A device approved **by a device that is on the list** needs nothing at the PC; see "The list" below.
+
+The app starts this from a remote session only while the helper is already on, because then the controlling person can see and answer the prompt. Turning it on for the first time takes someone at the PC.
 
 | Program, all the same file | Rights | Does |
 |---|---|---|
@@ -66,7 +77,8 @@ The app on the PC only carries the messages and has no key to read them. `packag
 
 **The secure desktop.** The hands notice when Windows switches to it. They show the red sign there, with the names of all controlling devices; pressing the sign makes them stop at once, whatever the app does, and ends the session. Without the sign on that very desktop they send no picture and press nothing. The gatekeeper passes the pictures on only to a connection whose device has signed in, and the app shows them to the viewer in place of its own capture. A password typed there travels encrypted from the controlling device to the gatekeeper.
 
-- **The list is fixed.** `devices.txt` holds the keys of the devices that were approved when an administrator turned this on. A device approved later has to be added in Settings, with the Windows prompt again. The PC's own key does not count, because a program running on the PC could use it.
+- **The list.** `devices.txt` holds the keys of the devices that were trusted when an administrator agreed. Only an administrator can change it.
+- **Devices approved later (0.1.17).** Every approval is signed with the approving device's key. The app hands the gatekeeper this chain, at most 16 approvals, and the gatekeeper checks each signature itself (`vouch()` in `check.c`, `vouchFor()` in `guard.ts`). The chain has to begin at a device on the list. The PC's own key never counts, neither on the list nor in a chain, because a program running on the PC could use it. So a program on the PC cannot let anyone in, and a device approved on the PC still needs the Windows prompt.
 - **Other programs of this person** cannot stop these programs, write to their memory, read it or replace the file.
 - **The red sign, the stop button and revocation** work as before: when the session ends, the app closes the pipe and the hands release every key.
 - **Removing.** Settings, or uninstalling the app, removes the service, its folder and the list.
@@ -75,12 +87,13 @@ The app on the PC only carries the messages and has no key to read them. `packag
 What gets worse, and what stays:
 
 - A stolen device that is approved, unlocked and on the list can now do anything an administrator can on that PC, not only what the person can. At the lock screen it still needs the Windows password. Revoke it, then press **Cập nhật** ("update") on the PC.
+- A device on the list can bring in others by approving them. The gatekeeper has no connection to the server, so it does not learn about revocations: the app refuses a revoked device, but a malicious program that has taken over the app could still use an old approval together with that device's key. **Cập nhật** removes the revoked device itself from the list; what it approved falls with it.
 - Pictures of the lock screen and of prompts pass through the app, so a program that takes over the app during a session can see them. Windows shows passwords there as dots.
 - A program of the same person can keep the gatekeeper's ten connections busy. Input then goes the ordinary way, as if this were off.
 - The controlling device believes the app about the picture and about which key is the gatekeeper's. A malicious program that already runs as this person and takes over the app could show a false picture, hold events back, or pretend to be the gatekeeper and collect what is typed, a Windows password included. It cannot make up events, but it could lead the controlling person to click on something else. Closing this needs the gatekeeper's key stored on the controlling device; not built.
 - The weakness of the per-user installer named above applies here too, and weighs more: a malicious program that already runs as this person could replace `LRemoteService.exe` before they approve the Windows prompt. A signed installer closes it.
 
-Tests: `packages/protocol` checks who is accepted. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, tries to get past the gatekeeper from an ordinary program, unlocks the lock screen by typing the password, starts a session while the PC is locked, and answers an administrator prompt.
+Tests: `packages/protocol` checks who is accepted, and who is vouched for. `e2e/desktop.e2e.mjs` covers switching to the helper and back with a stand-in. The `Windows input` workflow installs the real service, controls a window with higher rights, tries to get past the gatekeeper from an ordinary program, unlocks the lock screen by typing the password, starts a session while the PC is locked, and answers an administrator prompt.
 
 # Before anyone signs in: design
 

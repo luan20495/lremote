@@ -25,6 +25,11 @@ export interface LinkStats {
   hardware: boolean | null;
   /** What is holding quality back on the other machine. */
   limitedBy: 'none' | 'cpu' | 'bandwidth' | null;
+  /** The other machine makes the picture this many times smaller to keep up with the network; 1: it does not, or does not say. */
+  shrunk: number;
+  /** How coarse the picture is, 0 to 51, and what the other machine believes its network can take. */
+  quantiser: number | null;
+  roomKbps: number | null;
   /** Estimate from a change on the remote screen to the frame being ready here: encoding + half a round trip + receiving. Excludes capture and display. */
   latencyMs: number | null;
   /** Share of packets lost in the last second, 0..1. */
@@ -54,7 +59,7 @@ export class LinkStatsReader {
   read(report: RTCStatsReport, host: Extract<HostControl, { t: 'stats' }> | null): LinkStats {
     const out: LinkStats = {
       rttMs: null, rttMinute: null, reach: null, pace: 'full', total: null, fps: null, kbps: null, width: null, height: null, codec: null, route: null, network: null, relayProtocol: null,
-      receiveMs: null, encodeMs: host?.encodeMs ?? null, hardware: host?.hardware ?? null, limitedBy: host?.limitedBy ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: host?.encoder ?? null,
+      receiveMs: null, encodeMs: host?.encodeMs ?? null, hardware: host?.hardware ?? null, limitedBy: host?.limitedBy ?? null, shrunk: host?.shrunk ?? 1, quantiser: host?.quantiser ?? null, roomKbps: host?.roomKbps ?? null, latencyMs: null, loss: null, kbPerPicture: null, keyFrames: null, resent: null, encoder: host?.encoder ?? null,
     };
     const all = new Map<string, StatsEntry>();
     report.forEach((s) => all.set(s.id, s));

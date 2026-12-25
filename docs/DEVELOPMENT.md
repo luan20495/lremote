@@ -27,7 +27,7 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 |---|---|---|
 | `npm run lint` | Mistakes, forgotten promises, React hooks and the style rules. Needs a build first, for the types | Nothing |
 | `npm test` | Protocol, core (gestures, typing and zoom included), desktop input, web keyboard and server | Nothing. `TEST_DATABASE_URL` runs the server tests on a real PostgreSQL |
-| `npm test -w @lremote/desktop` | Input conversion for Mac and Windows | Nothing |
+| `npm test -w @lremote/desktop` | Input conversion for Mac and Windows, storing received files | Nothing |
 | `npm test -w @lremote/web` | What fingers on the on-screen keyboard send | Nothing |
 | `npm run e2e:sim` | A full session against the simulator | A display, or Xvfb on Linux |
 | `E2E_NO_WS=1 npm run e2e:sim` | The same with WebSocket blocked | Same |
@@ -36,7 +36,8 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 | `npm run bench:net` | fps and latency on simulated networks. `BENCH_ROUTES=1`: whether TURN traffic is counted right, and a direct route over IPv6 (skipped where the kernel has no IPv6) | Linux, root, gcc, iproute2, coturn, Xvfb |
 | `npm run bench:rest` | What a session through TURN sends in use, at rest and hidden, and how fast it is back. `BENCH_MOTION=still` is a nearly still page | Same |
 | `npm run e2e:routers` | Which pairs of home routers let two machines connect directly, and whether the viewer names the reason when they do not | Same, and iptables |
-| `npm run bench:weak` | How old each picture is on arrival, fps and sharpness while the network turns weak and strong again. `BENCH_ONLY=<pattern>` picks steps, `BENCH_TRACE=1` prints every second, `BENCH_MOTION=video` shows a film instead of text | Same |
+| `npm run bench:weak` | How old each picture is on arrival, fps and sharpness while the network turns weak and strong again. `BENCH_ONLY=<pattern>` picks steps, `BENCH_TRACE=1` prints every second, `BENCH_MOTION=video` shows a film instead of text, `terminal` a terminal over a picture | Same |
+| `npm run bench:files` | What a file costs the picture and the pointer, and how fast it goes, directly and through a relay. `BENCH_RELAY=1` skips the direct part | Same |
 | `npm run bench:viewers` | Processor time and upload of the controlled machine with one to three devices. `E2E_TURN_URLS` and `E2E_TURN_SECRET` send everything through a relay | Linux, Xvfb |
 | `npm run bench:desktop` | fps, latency, pointer and processor use of two real desktop apps. `BENCH_ROOT=<built checkout>` measures another version | Linux with Xvfb and openbox |
 | `npm run selftest -w @lremote/desktop` | Pointer movement on the machine you sit at | A real desktop |

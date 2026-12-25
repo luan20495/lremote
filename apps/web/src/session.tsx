@@ -1,12 +1,13 @@
 import {
-  attachKeyboardMouse, REST_CHOICES, restMs, restText, savedRest, saveRest, ViewerSession,
+  attachKeyboardMouse, MAX_LONG_TEXT, REST_CHOICES, restMs, restText, savedRest, saveRest, ViewerSession,
   type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
 } from '@lremote/core';
 import type { Mode } from '@lremote/core/touch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from './env.js';
-import { Bolt, Close, Computer, Expand, Finger, Keys, More, Mouse, Shrink, Sliders, Text, Up } from './icons.js';
+import { Bolt, Close, Computer, Expand, FileIcon, Finger, Keys, More, Mouse, Shrink, Sliders, Text, Up } from './icons.js';
 import { attachPaste } from './paste.js';
+import { FilesPanel, takeFile, useFiles } from './session/files.js';
 import { useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
 import { HOME_TEXT, KeysPanel, Stats, TextPanel } from './session/panels.js';
 import { HINTS, LINK_MS, RETRY, WAIT_MS, why } from './session/reasons.js';
@@ -18,7 +19,7 @@ import { Group, Spinner } from './ui.js';
 interface KeyboardLock { lock?(codes?: string[]): Promise<void>; unlock?(): void }
 const keyboard = (navigator as { keyboard?: KeyboardLock }).keyboard;
 
-type Panel = 'keys' | 'text' | 'more' | 'guide' | null;
+type Panel = 'keys' | 'text' | 'files' | 'more' | 'guide' | null;
 
 export function SessionScreen({ client, host, onClose }: { client: LRemoteClient; host: DeviceView; onClose: () => void }) {
   const [attempt, setAttempt] = useState(0);
@@ -40,7 +41,7 @@ export function SessionScreen({ client, host, onClose }: { client: LRemoteClient
 }
 
 function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
-  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
+  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac, takeFile }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
   const [state, setState] = useState<ViewerState>('waiting');
   const [ended, setEnded] = useState('');
   const [info, setInfo] = useState<HostInfo | null>(null);
@@ -55,6 +56,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const [rest, setRest] = useState(savedRest);
   const [incoming, setIncoming] = useState<string | null>(null);
   const [toast, say] = useToast();
+  const files = useFiles(session);
   const [full, setFull] = useState(false);
   const [barOpen, setBarOpen] = useState(true);
   const [touch, setTouch] = useState(touchFirst);
@@ -128,6 +130,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
           say('Đã chép clipboard từ máy kia');
         }, () => setIncoming(text));
       }),
+      session.on('clipboardLong', (n) => say(`Đoạn chữ vừa chép ở máy kia dài ${n.toLocaleString('vi')} ký tự, quá mức. Lưu thành file rồi gửi.`)),
+      session.on('files', (f) => f.on('sending', (x) => say({ moving: 'Đang chép đoạn chữ dài sang máy kia, đợi xong rồi hãy dán', done: 'Đã chép xong đoạn chữ sang máy kia', failed: 'Chưa chép được đoạn chữ dài' }[x]))),
       client.on('link', (l) => {
         clearTimeout(lostTimer);
         if (l !== 'online') lostTimer = setTimeout(() => last === 'waiting' && session.end('link-lost'), LINK_MS);
@@ -236,7 +240,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
     focus();
   };
   const sendClip = (t: string) => {
-    say(session.sendClipboard(t) === false ? 'Đoạn chữ quá dài để gửi' : 'Đã đưa vào clipboard máy kia');
+    if (!session.sendClipboard(t)) say(t.length > MAX_LONG_TEXT ? 'Đoạn chữ quá dài. Lưu thành file rồi gửi.' : 'Máy kia cần bản LRemote mới hơn mới nhận được đoạn dài như vậy');
+    else if (!session.files?.busy) say('Đã đưa vào clipboard máy kia');
     setPanel(null);
     focus();
   };
@@ -301,6 +306,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
               {displayPicker}
               <button aria-expanded={panel === 'keys'} disabled={mute} onClick={toggle('keys')} title="Phím tắt"><Bolt size={20} /><span>Phím tắt</span></button>
               <button aria-expanded={panel === 'text'} onClick={toggle('text')} title="Văn bản"><Text size={20} /><span>Văn bản</span></button>
+              <button aria-expanded={panel === 'files'} onClick={toggle('files')} title="Gửi và nhận file"><FileIcon size={20} /><span>File</span></button>
               <button aria-expanded={panel === 'more'} onClick={toggle('more')} title="Tuỳ chọn"><Sliders size={20} /><span>Tuỳ chọn</span></button>
               {document.fullscreenEnabled && <button onClick={toggleFull} title={full ? 'Thu nhỏ' : 'Toàn màn hình'}>{full ? <Shrink size={20} /> : <Expand size={20} />}<span>{full ? 'Thu nhỏ' : 'Toàn màn hình'}</span></button>}
               {full && <button onClick={() => { setBarOpen(false); setPanel(null); focus(); }} title="Ẩn thanh"><Up size={20} /><span>Ẩn thanh</span></button>}
@@ -318,6 +324,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         <TextPanel canType={info?.canInput !== false} canClip={info?.clipboard === true} sync={syncClip} onSync={setSyncClip}
           onType={typeText} onClip={sendClip} />
       )}
+      {panel === 'files' && <FilesPanel files={files} />}
       {panel === 'more' && (
         <div className="panel" role="group" aria-label={touch ? 'Thêm' : 'Tuỳ chọn'}>
           <Group note={restNote}>
@@ -337,6 +344,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
               <li><button className="row" disabled={info?.clipboard === false} onClick={() => {
                 navigator.clipboard.readText().then((t) => (t ? sendClip(t) : say('Clipboard của thiết bị này đang trống')), () => say('Chưa được phép đọc clipboard'));
               }}>Gửi clipboard sang máy kia</button></li>
+              <li><button className="row" onClick={() => setPanel('files')}>Gửi và nhận file</button></li>
               <li><button className="row" onClick={() => setPanel('text')}>Soạn cả đoạn rồi gửi</button></li>
               <li><button className="row" onClick={() => { api.fit(); setPanel(null); }}>Thu hình về vừa màn hình</button></li>
               <li><button className="row" onClick={() => setPanel('guide')}>Xem cách điều khiển</button></li>
@@ -348,7 +356,17 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       )}
       {panel === 'guide' && <Guide mode={mode} onMode={switchMode} onClose={() => { setGuideSeen(); setPanel(null); }} />}
 
-      <div className={`stage ${actualSize && !touch ? 'actual' : ''}`} ref={stage}>
+      <div className={`stage ${actualSize && !touch ? 'actual' : ''}`} ref={stage}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          const items = [...e.dataTransfer.items];
+          const isFolder = (i: DataTransferItem) => i.webkitGetAsEntry()?.isDirectory === true;
+          setPanel('files');
+          if (items.some(isFolder)) say('Chưa gửi được cả thư mục. Nén lại thành một file rồi gửi.');
+          if (files.ready) files.send(items.filter((i) => !isFolder(i)).flatMap((i) => i.getAsFile() ?? []));
+        }}>
         <div className="surface" ref={surface} tabIndex={0} role="application" aria-label={`Màn hình của ${host.name}`}
           style={actualSize && !touch && size.w ? { width: size.w / dpr, height: size.h / dpr } : undefined}
           onPointerDown={(e) => { setPanel(null); setPeek(false); if (e.pointerType === 'touch') setTouch(true); }}>
@@ -368,8 +386,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         )}
         {state === 'unstable' && picture && <p className="float warn" role="status">Mạng chập chờn, đang giữ kết nối…</p>}
         {live && info?.canInput === false && <p className="float" role="status">Chỉ xem được. Máy kia chưa cấp quyền điều khiển chuột và bàn phím.</p>}
-        {live && info?.canInput !== false && !info?.locked && info?.refused && <p className="float" role="status">Cửa sổ này chạy bằng quyền quản trị, nên Windows không nhận bấm và gõ từ xa. Các cửa sổ khác vẫn dùng bình thường.</p>}
-        {live && info?.canInput !== false && info?.locked && <p className="float" role="status">Máy kia đang ở màn hình khoá, có thể không thấy hình hoặc không gõ được.</p>}
+        {live && info?.canInput !== false && !info?.locked && info?.refused && <p className="float" role="status">Trên máy kia có cửa sổ quản trị ở trước, nên Windows chặn chuột và phím từ xa. Để dùng được luôn: tại máy kia, mở LRemote, vào Cài đặt và bật Điều khiển đầy đủ.</p>}
+        {live && info?.canInput !== false && info?.locked && <p className="float" role="status">{hostIsMac ? 'Máy kia đang ở màn hình khoá, có thể không thấy hình hoặc không gõ được.' : 'Máy kia đang ở màn hình khoá. Muốn mở khoá từ đây: tại máy kia, mở LRemote, vào Cài đặt và bật Điều khiển đầy đủ.'}</p>}
         {incoming !== null && (
           <div className="float low" role="status">Máy kia vừa sao chép.
             <button onClick={() => { const t = incoming; setIncoming(null); navigator.clipboard.writeText(t).then(() => say('Đã chép về máy này'), () => say('Trình duyệt không cho ghi clipboard')); focus(); }}>Chép về máy này</button>

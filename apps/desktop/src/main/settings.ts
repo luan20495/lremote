@@ -16,6 +16,8 @@ export interface Settings {
    */
   unattended: Record<string, string>;
   clipboard: boolean;
+  /** Controlling devices may send files here, and get the ones that a person chooses on this screen. */
+  files: boolean;
   /** The first-run screens are done. */
   onboarded: boolean;
   /** Self-signed certificates the person has confirmed: "host:port" -> SHA-256 fingerprint. */
@@ -28,7 +30,7 @@ export interface Settings {
   service?: boolean;
 }
 
-const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
+const DEFAULTS: Settings = { hosting: false, unattended: {}, clipboard: true, files: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
 const file = () => join(app.getPath('userData'), 'settings.json');
 let cache: Settings | null = null;
 
@@ -57,6 +59,7 @@ export function cleanPatch(v: unknown): Partial<Settings> {
     ...(typeof p['hosting'] === 'boolean' ? { hosting: p['hosting'] } : {}),
     ...(p['access'] === 'direct' || p['access'] === 'ask' ? { access: p['access'] } : {}),
     ...(typeof p['clipboard'] === 'boolean' ? { clipboard: p['clipboard'] } : {}),
+    ...(typeof p['files'] === 'boolean' ? { files: p['files'] } : {}),
     ...(typeof p['keepAwake'] === 'boolean' ? { keepAwake: p['keepAwake'] } : {}),
     ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),
   };

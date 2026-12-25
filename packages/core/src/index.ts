@@ -1,6 +1,8 @@
 export * from '@lremote/protocol';
 export * from './client.js';
 export * from './emitter.js';
+export * from './file-link.js';
+export * from './file-text.js';
 export * from './host.js';
 export { startFast } from './host-video.js';
 export * from './keyboard-mouse.js';

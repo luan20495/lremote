@@ -30,3 +30,4 @@ export const Shrink = line(<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />);
 export const Close = line(<path d="m6 6 12 12M18 6 6 18" />);
 export const Check = line(<path d="m5 12.5 4.5 4.500L19 7.5" />);
 export const Up = line(<path d="m5.5 15 6.5-6.5 6.5 6.5" />);
+export const FileIcon = line(<><path d="M13.500 3H7.600A2.1 2.1 0 0 0 5.5 5.100v13.800A2.1 2.1 0 0 0 7.600 21h8.800a2.1 2.1 0 0 0 2.100-2.100V8z" /><path d="M13.500 3v5h5M12 17.500v-6M9.500 13.800 12 11.300l2.500 2.500" /></>);

@@ -178,6 +178,11 @@ export class HostControl {
     return port2;
   }
 
+  /** The display that this device looks at. */
+  display(id: string): string | undefined {
+    return this.seats.get(id)?.displayId;
+  }
+
   /** What every session needs, once for all of them. */
   private first(): void {
     this.blocker = powerSaveBlocker.start('prevent-display-sleep');

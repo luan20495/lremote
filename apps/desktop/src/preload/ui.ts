@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { fileCalls } from './files.js';
 
 const call = (ch: string) => (...a: unknown[]) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('desktop', {
@@ -32,4 +33,5 @@ contextBridge.exposeInMainWorld('desktop', {
   pinCert: call('app:pin-cert'),
   readClipboard: call('clip:read'),
   writeClipboard: call('clip:write'),
+  files: fileCalls(ipcRenderer),
 });

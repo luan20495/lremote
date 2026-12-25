@@ -1,5 +1,7 @@
+import type { FileCalls } from './files.js';
+
 export interface Status {
-  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; clipboard: boolean; keepAwake: boolean; onboarded: boolean };
+  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; clipboard: boolean; files: boolean; keepAwake: boolean; onboarded: boolean };
   permissions: { needed: boolean; screen: boolean; input: boolean };
   controlledBy: string | null;
   agent: { signedIn: boolean; link: string };
@@ -30,8 +32,11 @@ export interface DesktopApi {
   serverConfig(): Promise<string>;
   /** Windows only. Asks the person, then Windows asks for administrator rights. */
   service(what: 'on' | 'off' | 'update' | 'config'): Promise<void>;
-  /** The same, for control of administrator windows. The list replaces the last one; null turns it off. */
-  adminInput(to: { host: string; devices: { name: string; publicKey: string }[] } | null): Promise<void>;
+  /**
+   * Windows only: control of administrator windows, prompts and the lock screen, for these device keys. Windows asks for
+   * administrator rights once, and the server's service is brought to this version along with it. The list replaces the last one; null turns it off.
+   */
+  adminInput(to: { host: string; devices: string[] } | null): Promise<void>;
   /** These two only work on the machine that runs the server. false: the person pressed Cancel. */
   serverEmails(): Promise<string[]>;
   resetPassword(email: string, next: string): Promise<boolean>;
@@ -52,5 +57,6 @@ export interface DesktopApi {
   pinCert(origin: string, fingerprint: string): Promise<boolean>;
   readClipboard(): Promise<string>;
   writeClipboard(t: string): Promise<void>;
+  files: FileCalls;
 }
 export const desktop = (window as unknown as { desktop: DesktopApi }).desktop;

@@ -12,7 +12,7 @@ import { createBackend, Crew, Injector, type Rect } from './input/index.js';
 /** `seat`: one controlling device; several may be here at the same time. */
 export type ToInput = { seat: string } & ({ do: 'begin'; rect: Rect | null; viewer: string } | { do: 'rect'; rect: Rect } | { do: 'end' });
 /** What the window that receives the network traffic sends here, on a port for each device. */
-export type ToPort = InputEvent | { grant: Grant; deviceKey: string } | { event: ArrayBuffer } | { want: true };
+export type ToPort = InputEvent | { grant: Grant; deviceKey: string; vouch: string | null } | { event: ArrayBuffer } | { want: true };
 /** What it hears back there. */
 export type FromPort = Exclude<FromGuard, { stop: true }>;
 export type FromInput = { trusted: boolean } | { seat: string; refused: boolean } | { stop: true };
@@ -46,7 +46,7 @@ class Seat {
   private hear(x: ToPort): void {
     if (!this.open) return;
     if ('event' in x) this.guard.pass(x.event);
-    else if ('grant' in x) this.guard.grant(x.deviceKey, x.grant);
+    else if ('grant' in x) this.guard.grant(x.deviceKey, x.grant, x.vouch);
     else if ('want' in x) this.guard.want();
     else this.injector.apply(x);
   }

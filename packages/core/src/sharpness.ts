@@ -5,6 +5,8 @@ export interface Second {
   /** Pictures handed to the encoder and pictures it made. */
   offered: number;
   encoded: number;
+  /** How many of those handed over were new and not repeats of a screen on which nothing changed. */
+  changed: number;
   /** What was sent, and what WebRTC believes the network can take. */
   used: number;
   room: number | null;
@@ -21,6 +23,14 @@ const PATIENCE = 4;
 const MAX_FACTOR = 4;
 /** Seconds to wait before trying a larger picture again, longer each time it did not work out. */
 const [FIRST_WAIT, LAST_WAIT] = [3, 60];
+/** Fewer new pictures a second than this, and nothing moves that anybody would follow. */
+const STILL = 3;
+/** A screen on which little happens leaves most of the room empty. */
+const LITTLE = 0.35;
+/** Seconds of rest before the full size returns, whatever happened before. */
+const REST = 2;
+/** The first picture in the larger size is a whole one and takes its time, which says nothing about the size. */
+const SETTLE = 2;
 
 /**
  * Decides when the picture has to shrink for a weak network and when it may grow back.
@@ -28,42 +38,56 @@ const [FIRST_WAIT, LAST_WAIT] = [3, 60];
  * WebRTC can do this by itself, but not well for a screen. It starts with two thirds of the size, and text that scrolls
  * by whole pixels then moves by fractions, which costs nearly twice the bitrate of the full picture. So it stayed blurred
  * after the network had recovered. The full size holds out longest, and halves keep whole pixels whole.
+ *
+ * A smaller picture helps only while much of the screen moves. People read when it does not, and one full picture is
+ * cheap then. So the full size returns as soon as the screen rests, on any network.
  */
 export class Sharpness {
   /** The picture is this many times smaller than it could be. */
   factor = 1;
   private bad = 0;
   private good = 0;
+  private rested = 0;
   private wait = FIRST_WAIT;
   private grewFor = Infinity;
+  /** The size that worked before the last rest. The same movement needs it again, and sooner. */
+  private before = 1;
 
   /** True if `factor` changed. */
   second(s: Second): boolean {
     this.grewFor++;
+    const still = s.changed <= STILL;
+    if (this.grewFor <= SETTLE) return false;
     const starved = s.offered >= 15 && s.encoded < s.offered / 2;
-    if (starved || (s.quantiser !== null && s.quantiser >= COARSE)) {
-      this.good = 0;
+    if (!still && (starved || (s.quantiser !== null && s.quantiser >= COARSE))) {
+      this.good = this.rested = 0;
       this.bad += starved ? 2 : 1;
-      if (this.bad < PATIENCE || this.factor === MAX_FACTOR) return false;
+      if (this.bad < (this.before > this.factor ? PATIENCE / 2 : PATIENCE) || this.factor === MAX_FACTOR) return false;
       if (this.grewFor < 10) this.wait = Math.min(LAST_WAIT, this.wait * 2);
-      this.factor *= 2;
-      this.bad = 0;
-      return true;
+      return this.resize(this.factor * 2);
     }
     this.bad = 0;
     if (this.factor === 1) {
-      if (this.grewFor > 60) this.wait = FIRST_WAIT;
+      if (this.grewFor > 60) [this.wait, this.before] = [FIRST_WAIT, 1];
       return false;
     }
     const q = s.quantiser ?? 0;
+    this.rested = still || (q <= MIDDLING && s.room !== null && s.used < s.room * LITTLE) ? this.rested + 1 : 0;
+    if (this.rested >= REST) {
+      this.before = this.factor;
+      return this.resize(1);
+    }
     const fits = q <= SPARE || (q <= FINE && (s.room === null || s.room >= Math.min(ENOUGH, s.used * 1.8)));
     // Text at full size may well cost less than at half size, so a middling picture deserves a try too, only later.
     if (fits || q <= MIDDLING) this.good += fits ? 1 : 0.25;
     else this.good = 0;
-    if (this.good < this.wait) return false;
-    this.factor /= 2;
-    this.good = 0;
-    this.grewFor = 0;
+    return this.good >= this.wait && this.resize(this.factor / 2);
+  }
+
+  private resize(factor: number): true {
+    if (factor < this.factor) this.grewFor = 0;
+    this.factor = factor;
+    this.good = this.bad = this.rested = 0;
     return true;
   }
 }

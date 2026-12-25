@@ -10,12 +10,15 @@ export interface DisplayInfo {
 
 export type QualityMode = 'auto' | 'sharp' | 'smooth';
 
+/** In characters, for one message. Longer texts, and those with more bytes than one message may have, take the `files` channel. */
 export const MAX_CLIPBOARD = 200_000;
 
 /** Controlled machine -> controlling machine, `control` channel. */
 export type HostControl =
   | { t: 'info'; name: string; platform: string; displays: DisplayInfo[]; active: string; clipboard: boolean; canInput: boolean; /** The machine is at its lock screen. */ locked?: boolean; /** The window in use runs as administrator, and Windows drops input for it. */ refused?: boolean }
   | { t: 'clip'; text: string }
+  /** What was copied over there is too long to send, with its length in characters. */
+  | { t: 'clip-long'; length: number }
   /**
    * The pointer of the controlled machine changed shape. Only for viewers that asked with `view`. `png` is base64 and
    * comes once per id; x and y are the hot spot and `scale` the pixels per point, for sharp displays. No id: hidden.
@@ -28,8 +31,12 @@ export type HostControl =
    */
   | { t: 'guard'; key: string }
   | { t: 'guard'; on: boolean }
-  /** Sent every 2 seconds. `encodeMs` is the average time to encode one frame. */
-  | { t: 'stats'; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };
+  /**
+   * Sent every 2 seconds. `encodeMs` is the average time to encode one frame. `shrunk`: the picture is that many times
+   * smaller than the plan has it, because of the network. `quantiser` (0 to 51, high is coarse) and `roomKbps`, what the
+   * network can take, tell why.
+   */
+  | { t: 'stats'; shrunk?: number; quantiser?: number | null; roomKbps?: number | null; encodeMs: number | null; hardware: boolean | null; encoder: string | null; limitedBy: 'none' | 'cpu' | 'bandwidth' | null };
 
 /** Controlling machine -> controlled machine, `control` channel. */
 export type Pace = 'full' | 'slow' | 'none';

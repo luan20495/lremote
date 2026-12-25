@@ -191,6 +191,11 @@ dialog { --bg: light-dark(#f2f2f7, #1c1c1e); --card: light-dark(#fff, #2c2c2e); 
 .panel .grid small { display: block; color: var(--quiet); font-size: .8125rem; font-weight: 400; }
 .panel > label:not(.check) { display: grid; gap: .5rem; font-weight: 600; }
 .panel > .stats, .panel > .note { padding: 0 1rem; }
+.files .transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .75rem; align-items: center; padding-top: .75rem; border-top: 1px solid #48484a; font-size: .9375rem; }
+.files .transfer .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .transfer button { min-height: 2rem; padding: .125rem .75rem; font-size: .875rem; }
+.files .transfer progress, .files .transfer > :last-child { grid-column: 1 / -1; width: 100%; }
+.files .transfer progress { height: .375rem; accent-color: var(--accent); }
 .panel > .big { position: sticky; bottom: 0; }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .stage { flex: 1; min-height: 0; position: relative; }
