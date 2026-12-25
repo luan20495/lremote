@@ -27,6 +27,8 @@ export interface Me {
   device: DeviceView;
   /** New devices also need a code from an authenticator app. Missing: this server does not know that step yet. */
   secondStep?: boolean;
+  /** Set before 0.1.19, when the password itself still went to the server, through Cloudflare for example. Worth a new one. */
+  oldPassword?: boolean;
 }
 
 export interface AuthResult {

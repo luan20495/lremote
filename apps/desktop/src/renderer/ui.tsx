@@ -37,6 +37,7 @@ function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) =>
   const rows = (ds: DeviceView[]) => ds.map((d) => <DeviceRow key={d.id} d={d} all={live} self={d.id === me.device.id} trusted={trust[d.id] ?? false} s={s} act={act} />);
   const others = live.filter((d) => !d.canHost);
   const review = client.toReview(live);
+  const [later, setLater] = useState(false);
   return (
     <div className="app">
       <header><img className="logo" src="logo.svg" alt={APP_NAME} /><span className={`dot ${link === 'online' ? 'on' : ''}`} /><span className="muted small">{link === 'online' ? 'Đã nối máy chủ' : 'Đang nối lại máy chủ…'}</span>
@@ -52,6 +53,9 @@ function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) =>
         {list?.filter((d) => d.status === 'pending').map((d) => <PendingCard key={d.id} d={d} act={act} windowsAsks={s.admin.supported && s.settings.hosting && (s.admin.on || localStorage.getItem('lremote-rights-later') !== 'new')} />)}
         {s.settings.hosting && s.permissions.needed && !(s.permissions.screen && s.permissions.input) && <div className="card warn"><h2>Máy này còn thiếu quyền</h2><Permissions s={s} /></div>}
         <RelayWarning />
+        {me.oldPassword && !later && <div className="card warn"><h2>Nên đổi mật khẩu một lần</h2>
+          <p>Mật khẩu hiện tại đặt từ bản cũ, khi nó còn được gửi qua mạng lúc đăng nhập. Từ bản này mật khẩu không rời thiết bị nữa. Cập nhật {APP_NAME} trên mọi máy trước, rồi đặt mật khẩu mới.</p>
+          <div className="row"><button onClick={() => setLater(true)}>Để sau</button><button className="primary" onClick={() => setTab('settings')}>Đổi mật khẩu</button></div></div>}
         <div className="card"><h2>Máy tính</h2>{list ? rows(live.filter((d) => d.canHost)) : <p className="muted">Đang tải…</p>}
           {list && live.filter((d) => d.canHost).length < 2 && <p className="muted" style={{ marginTop: 12 }}>Cài {APP_NAME} lên máy tính khác rồi đăng nhập cùng tài khoản, máy đó sẽ hiện ở đây.</p>}</div>
         {s.server && <ServerCard server={s.server} />}

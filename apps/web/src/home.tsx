@@ -45,6 +45,8 @@ export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
   // A device that asks to join shows by itself below.
   useEffect(() => client.on('alert', (a) => a.kind !== 'device.requested' && setAlert(alertText(a))), [client]);
 
+  const [later, setLater] = useState(false);
+
   const close = () => setOpen((o) => (o && 'inList' in o && o.inList ? { kind: 'devices' } : null));
   const done = () => {
     close();
@@ -95,6 +97,8 @@ export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
         {problem && <div className="problem" role="alert">{problem} <button className="plain" onClick={() => void reload()}>Thử lại</button></div>}
 
         {alert && <div className="problem notice" role="alert"><strong>{alert.title}</strong><span>{alert.body}</span><button className="plain" onClick={() => setAlert(null)}>Đã hiểu</button></div>}
+
+        {me.oldPassword && !later && <div className="problem notice" role="alert"><strong>Nên đổi mật khẩu một lần</strong><span>Mật khẩu hiện tại đặt từ bản cũ, khi nó còn được gửi qua mạng lúc đăng nhập. Cập nhật {APP_NAME} trên mọi máy trước, rồi đặt mật khẩu mới.</span><span className="row-of"><button className="plain" onClick={() => setOpen({ kind: 'password' })}>Đổi mật khẩu</button><button className="plain" onClick={() => setLater(true)}>Để sau</button></span></div>}
 
         {review.length > 0 && <div className="problem notice" role="alert"><strong>Những thiết bị này có phải của bạn không?</strong><span>{review.map((d) => d.name).join(', ')} do một thiết bị đã bị thu hồi duyệt vào từ trước. Không nhận ra máy nào thì mở chi tiết của nó rồi thu hồi.</span><button className="plain" onClick={() => void client.reviewed().then(reload)}>Đều là của tôi</button></div>}
 
@@ -184,7 +188,7 @@ export function Home({ client, me, link, onMe, onConnect, onSignOut }: {
           <Group><li><button className="row danger" onClick={() => setOpen({ kind: 'signout' })}>Đăng xuất</button></li></Group>
         </Sheet>
       )}
-      {open?.kind === 'password' && <Password client={client} second={me.secondStep === true} onClose={close} />}
+      {open?.kind === 'password' && <Password client={client} second={me.secondStep === true} onMe={onMe} onClose={close} />}
       {open?.kind === 'second' && <SecondStep client={client} on={me.secondStep === true} onMe={onMe} onClose={close} />}
       {open?.kind === 'signout' && (
         <Ask title="Đăng xuất khỏi trình duyệt này?" onClose={close} buttons={<button className="danger" onClick={() => void onSignOut()}>Đăng xuất</button>}>

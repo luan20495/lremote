@@ -2,7 +2,7 @@ import { ApiError, MemoryStore, LRemoteClient, approvalMessage, enroller, genera
 import assert from 'node:assert/strict';
 import { argon2id } from 'hash-wasm';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1163,6 +1163,143 @@ test('neither the password nor any code or secret can be read by whoever carries
   await s.close();
 });
 
+test('an answer that whoever carries the messages made up is refused, wherever a password was asked for', async () => {
+  const s = await start(settings({ webSignInMs: 1500 }));
+  /** What the edge answers in place of the server. Null: hand on what the server says. */
+  let lie: ((path: string) => unknown) | null = null;
+  const lying: typeof fetch = async (u, o) => {
+    const path = new URL(String(u)).pathname.slice('/api/v1'.length);
+    const made = path === '/auth/token' && !String(o?.body).includes('proof') ? null : lie?.(path);
+    return made === undefined || made === null ? fetch(u, o) : new Response(made === '' ? null : JSON.stringify(made), { status: made === '' ? 204 : 200 });
+  };
+  const dev = (store = new MemoryStore()) => { const c = new LRemoteClient({ store, fetch: lying }); clients.push(c); return c; };
+  const at = (extra = {}) => ({ ...p(mail('liar'), extra), serverUrl: s.url });
+  const pc = dev();
+  await pc.register(at());
+  const webStore = new MemoryStore();
+  await dev(webStore).login(at({ name: 'Browser', platform: 'web', canHost: false }));
+  const web = (await pc.devices()).find((d) => d.status === 'pending')!;
+  const { secret } = await pc.offerSecondStep(PASS);
+  const step = stepAt(Date.now());
+  await pc.turnOnSecondStep(codeAt(secret, step - 1));
+  const { answer } = await prover(await stretch(PASS, newSalt())).then(async (h) => ({ answer: h.start }));
+  const session = { token: 'x', expiresAt: new Date(Date.now() + 900_000).toISOString(), me: { accountId: randomUUID(), email: mail('liar'), device: web } };
+  const calls: [string, unknown, () => Promise<unknown>][] = [
+    ['/pairing', { until: new Date(Date.now() + 600_000).toISOString() }, () => pc.allowNewDevice(PASS)],
+    ['/auth/recovery-codes', { recoveryCodes: ['FAKE-FAKE-FAKE-FAKE'] }, () => pc.renewRecoveryCodes(PASS)],
+    ['/auth/second', { secret: 'A'.repeat(32), uri: 'otpauth://totp/x' }, () => pc.offerSecondStep(PASS)],
+    ['/auth/second/off', { ok: true }, () => pc.turnOffSecondStep(PASS, '000000')],
+    ['/auth/password/start', { answer }, () => pc.changePassword(PASS, 'the next long password 2026')],
+    [`/devices/${web.id}/approve`, { ok: true }, () => pc.approve(web, PASS)],
+    [`/devices/${web.id}/revoke`, { ok: true }, () => pc.revoke(web.id, PASS)],
+    ['/auth/login', session, () => dev().login(at({ name: 'Phone', platform: 'ios' }))],
+    ['/auth/token', session, async () => { await pc.approve(web, PASS); await new Promise((r) => setTimeout(r, 1600)); const again = dev(webStore); await assert.rejects(again.restore(), code('sign_in_again')); return again.signInAgain(PASS); }],
+  ];
+  for (const [path, plain, act] of calls) {
+    for (const said of [plain, '', { sealed: 'AAAA' }]) {
+      if (path === '/auth/token' && said !== plain) continue;
+      let asked = 0;
+      lie = (x) => (x === path ? (asked++, said) : null);
+      await assert.rejects(act(), (e) => code('bad_response')(e) || assert.fail(`${path} answered ${JSON.stringify(said)}: ${String(e)}`));
+      assert.equal(asked, 1, path);
+      // Proofs that the edge swallowed count as wrong passwords until a right one comes.
+      lie = null;
+      if (path !== '/auth/token') await pc.allowNewDevice(PASS);
+    }
+  }
+  // The new password is on its way, and the edge says that all went well.
+  lie = (x) => (x === '/auth/password' ? { ok: true } : null);
+  await assert.rejects(pc.changePassword(PASS, 'the next long password 2026', codeAt(secret, step)), code('bad_response'));
+  // None of it reached the server, so the password is what it was.
+  lie = null;
+  assert.ok((await pc.allowNewDevice(PASS)).getTime() > Date.now());
+  await s.close();
+});
+
+test('strangers who start proofs and leave them take no place of those the server knows', async () => {
+  const s = await start(settings({ ipLimitScale: 100 }));
+  const at = (extra = {}) => ({ ...p(mail('begun'), extra), serverUrl: s.url });
+  const owner = make();
+  await owner.register(at());
+  await owner.allowNewDevice(PASS);
+  const { start: half } = await prover(await stretch('a wrong password', newSalt()));
+  const begin = async (i: number, email: string) => {
+    const key = await generateDeviceKey();
+    const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `2001:db8:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const { nonce } = await post('/auth/nonce', {});
+    const r = await post('/auth/proof', { email, nonce, signature: await sign(key.privateKey, loginMessage(nonce!, email)), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey }, start: half });
+    return r['answer'] ? 'answer' : r['code']!;
+  };
+  const all = async (from: number, email: (i: number) => string) => {
+    const said: string[] = [];
+    for (let i = 0; i < 160; i += 40) said.push(...(await Promise.all(Array.from({ length: 40 }, (_x, n) => begin(from + i + n, email(i + n))))));
+    return said;
+  };
+  // Whoever does not know the email takes nothing from the door that is open for the owner's new phone.
+  const nobody = await all(1, (i) => `nobody${i}@example.test`);
+  assert.equal(nobody.filter((x) => x === 'answer').length, 100);
+  assert.equal(await begin(0x900, mail('begun')), 'answer');
+  const door = await all(0x1000, () => mail('begun'));
+  assert.equal(door.filter((x) => x === 'answer').length, 99);
+  assert.ok([...nobody, ...door].every((x) => x === 'answer' || x === 'busy'), 'nothing else is said');
+  // Whom the server knows, and the local network, notice nothing.
+  assert.equal((await owner.renewRecoveryCodes(PASS)).length, 8);
+  assert.equal((await make().login(at({ name: 'Laptop' }))).device.status, 'pending');
+  await s.close();
+  // And all of them together get only so many tries a minute.
+  const small = await start(settings({ ipLimitScale: 1 }));
+  const host = make();
+  await host.register({ ...at(), serverUrl: small.url });
+  await host.allowNewDevice(PASS);
+  const tries: string[] = [];
+  for (let i = 0; i < 70; i++) {
+    const key = await generateDeviceKey();
+    const post = async (path: string, body: object) => (await fetch(`${small.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `2001:db8:${i.toString(16)}::1` }, body: JSON.stringify(body) })).json() as Promise<Record<string, string>>;
+    const { nonce } = await post('/auth/nonce', {});
+    const r = await post('/auth/proof', { email: mail('begun'), nonce, signature: await sign(key.privateKey, loginMessage(nonce!, mail('begun'))), device: { name: 'x', platform: 'ios', canHost: false, publicKey: key.publicKey }, start: half });
+    tries.push(r['answer'] ? 'answer' : r['code']!);
+  }
+  assert.equal(tries.filter((x) => x === 'answer').length, 60);
+  assert.ok(tries.slice(60).every((x) => x === 'rate_limited'));
+  assert.equal((await host.renewRecoveryCodes(PASS)).length, 8);
+  await small.close();
+});
+
+test('without its key file the server still runs, and a password set on the machine puts things right', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-key-'));
+  const config = () => settings({ dataDir: dir });
+  const at = (url: string, extra = {}) => ({ ...p(mail('key'), extra), serverUrl: url });
+  let s = await start(config());
+  const pc = make();
+  await pc.register(at(s.url));
+  await s.close();
+  const file = join(dir, 'server.key');
+  const kept = readFileSync(file);
+  rmSync(file);
+  s = await start(config());
+  await pc.setServer(s.url, 'main');
+  assert.equal((await pc.restore())!.device.status, 'approved', 'known devices go on');
+  await assert.rejects(pc.allowNewDevice(PASS), code('server_key'));
+  await assert.rejects(make().login(at(s.url)), code('server_key'));
+  await s.close();
+  // The old file back: all as before.
+  writeFileSync(file, kept);
+  s = await start(config());
+  await pc.setServer(s.url, 'main');
+  await pc.allowNewDevice(PASS);
+  await s.close();
+  rmSync(file);
+  s = await start(config());
+  await assert.rejects(s.resetPassword(mail('nobody'), 'the next long password 2026'), /tài khoản/);
+  await s.resetPassword(mail('key'), 'the next long password 2026');
+  await pc.setServer(s.url, 'main');
+  await assert.rejects(pc.allowNewDevice(PASS), /không đúng/);
+  await pc.allowNewDevice('the next long password 2026');
+  assert.equal((await make().login(at(s.url, { password: 'the next long password 2026' }))).device.status, 'pending');
+  await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('a proof is good for one request, one device and one minute; unfinished ones count as guesses', async () => {
   const s = await start(settings());
   const at = (extra = {}) => ({ ...p(mail('proof'), extra), serverUrl: s.url });
@@ -1180,7 +1317,7 @@ test('a proof is good for one request, one device and one minute; unfinished one
   const b = await proof();
   assert.equal((await post('/pairing', { proof: b.proof, sealed: 'AAAA' }, token))['code'], 'invalid');
   const c = await proof();
-  assert.ok((await post('/pairing', { proof: c.proof, sealed: await seal(c.key, 'server', 'POST /pairing', {}) }, token))['until']);
+  assert.ok((await post('/pairing', { proof: c.proof, sealed: await seal(c.key, 'server', 'POST /pairing', {}) }, token))['sealed']);
   // Someone on the way signs in with a device of their own in place of the person's.
   const [mine, theirs] = [await generateDeviceKey(), await generateDeviceKey()];
   const { nonce } = await post('/auth/nonce', {});
@@ -1192,7 +1329,7 @@ test('a proof is good for one request, one device and one minute; unfinished one
   // A sign-up answer for an account that exists would let people guess without being counted.
   assert.match((await post('/auth/enroll', { email: mail('proof'), start: (await enroller(stretched)).start, signupCode: 'invite-me' }))['code'], /email_taken/);
   // Ten starts, none finished: the eleventh is refused.
-  for (let i = 0; i < 8; i++) await post('/auth/proof/device', { start: h.start }, token);
+  for (let i = 0; i < 10; i++) await post('/auth/proof/device', { start: h.start }, token);
   assert.equal((await post('/auth/proof/device', { start: h.start }, token))['code'], 'rate_limited');
   // An email without an account looks like one with.
   const [x, y] = [await post('/auth/proof', { email: 'nobody@example.test' }), await post('/auth/proof', { email: 'nobody@example.test' })];
@@ -1214,13 +1351,17 @@ test('accounts from before 0.1.19 move over by themselves, and apps from before 
   await db.close();
   s = await start(config());
   const phone = make();
-  assert.equal((await phone.login(at(s.url, { name: 'Phone', platform: 'ios' }))).device.status, 'pending');
+  const me = await phone.login(at(s.url, { name: 'Phone', platform: 'ios' }));
+  assert.equal(me.device.status, 'pending');
+  assert.equal(me.oldPassword, true, 'worth a new one');
   await assert.rejects(make().login(at(s.url, { password: 'not this one' })), code('bad_credentials'));
   const key = await generateDeviceKey();
   const post = async (path: string, body: object) => (await fetch(`${s.url}/api/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
   const send = async (password: string) => { const { nonce } = await post('/auth/nonce', {}); return post('/auth/login', { email: mail('old'), password, nonce, signature: await sign(key.privateKey, loginMessage(nonce, mail('old'))), device: { name: 'Old app', platform: 'mac', canHost: true, publicKey: key.publicKey } }); };
   assert.equal((await send('not this one'))['code'], 'bad_credentials');
   assert.equal((await send(PASS))['me'].device.status, 'pending');
+  await s.resetPassword(mail('old'), 'the next long password 2026');
+  assert.equal((await phone.reloadMe()).oldPassword, false);
   await s.close();
   const after = await openDb(null, dir);
   const row = (await after.query('select password_hash, record, salt from accounts'))[0]!;

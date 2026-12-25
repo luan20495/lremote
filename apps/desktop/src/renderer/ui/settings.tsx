@@ -122,7 +122,7 @@ export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; on
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
         <RelayLine here={!!s.server} />
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next, pw.code.trim() || undefined).then(() => { setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '', code: '' }); }, (x) => setMsg(errorText(x))); }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); const weak = passwordProblem(pw.next); if (weak) return setMsg(weak); client.changePassword(pw.current, pw.next, pw.code.trim() || undefined).then(() => { void client.reloadMe().then(onMe, () => undefined); setMsg('Đã đổi mật khẩu.'); setPw({ current: '', next: '', code: '' }); }, (x) => setMsg(errorText(x))); }}>
         <h2>Tài khoản {me.email}</h2>
         <Password label="Mật khẩu hiện tại" value={pw.current} onChange={(current) => setPw({ ...pw, current })} />
         <Password label="Mật khẩu mới" value={pw.next} onChange={(next) => setPw({ ...pw, next })} create hint={PASSWORD_HINT} />

@@ -87,6 +87,7 @@ const MIGRATIONS: string[] = [
   `
   alter table accounts add column record text;
   alter table accounts add column salt text;
+  alter table accounts add column moved boolean not null default false;
   create table kept (
     name text primary key,
     value text not null

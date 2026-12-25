@@ -9,6 +9,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLab, sleep } from './lab.mjs';
+import { stretch } from '../../packages/protocol/dist/index.js';
+import { codeAt, stepAt } from '../../apps/server/dist/second.js';
 
 const PASSWORD = 'lremote-sim-2026';
 const SECRETS = {
@@ -21,6 +23,8 @@ const SECRETS = {
   'the name of a file': 'named-dingo-6127',
 };
 const PLAIN = 'plain-emu-4480';
+const TO_SERVER = 'sent-bilby-9176';
+const NEXT = 'a-second-potoroo-6603';
 /** As it is, in UTF-16, in hex, and in base64 wherever it may begin in it. */
 const shapes = (t) => [Buffer.from(t), Buffer.from(t, 'utf16le'), Buffer.from(Buffer.from(t).toString('hex')),
   ...[0, 1, 2].flatMap((n) => ['base64', 'base64url'].map((c) => Buffer.from(Buffer.concat([Buffer.alloc(n), Buffer.from(t)]).toString(c).slice(n ? n + 1 : 0, -4))))];
@@ -53,6 +57,8 @@ try {
     const [packets, edge] = ['packets', 'edge'].map((n) => join(dir, `${route}-${n}`));
     const lab = await openLab({ packets, edge });
     const { host, view, link, until, sh, NS } = lab;
+    /** Made during the session, and shown to nobody but the person. */
+    const made = {};
     try {
       if (route === 'relay') link(1, 2, { delay: 15, block: 1 });
       await view(`(async () => {
@@ -80,7 +86,18 @@ try {
       await sleep(6000);
       assert.equal(await view('last.route'), route);
       assert.ok(await view('document.getElementById("video").videoWidth > 0'), 'no picture');
-      // The listener has to be able to hear: this goes by unencrypted.
+      // Everything the account keeps secret crosses the edge once: the second step, its codes, recovery codes, a new password.
+      const step = stepAt(Date.now());
+      const { secret } = await view(`c.offerSecondStep(${JSON.stringify(PASSWORD)})`);
+      const code = (by) => JSON.stringify(codeAt(secret, step + by));
+      await view(`c.turnOnSecondStep(${code(-1)})`);
+      const codes = await view(`c.renewRecoveryCodes(${JSON.stringify(PASSWORD)}, ${code(0)})`);
+      await view(`c.changePassword(${JSON.stringify(PASSWORD)}, ${JSON.stringify(NEXT)}, ${code(1)})`);
+      assert.equal(codes.length, 8);
+      Object.assign(made, { 'the new password': NEXT, 'the secret of the authenticator app': secret }, Object.fromEntries(codes.map((c, i) => [`recovery code ${i + 1}`, c])));
+      made.codes = [codeAt(secret, step), codeAt(secret, step + 1)];
+      // The listeners have to be able to hear: these go by unencrypted.
+      await view(`c.ws.send(JSON.stringify({ t: 'ping', word: ${JSON.stringify(TO_SERVER)} }))`);
       sh('ip', ['netns', 'exec', NS[0], process.execPath, '-e', `const s = require('dgram').createSocket('udp4'); s.send(${JSON.stringify(PLAIN)}, 9999, '10.9.3.2', () => s.close())`]);
       await sleep(500);
       link(2, 3, { delay: 1 });
@@ -118,9 +135,19 @@ try {
 
     const web = readFileSync(edge);
     assert.ok(web.includes('/auth/proof') && web.includes('sim@lremote.local') && web.includes('sessionId'), 'the listener at the edge hears nothing');
-    for (const [what, t] of Object.entries(SECRETS)) assert.ok(!holds(web, t), `${what} can be read where the encryption of the web ends`);
+    assert.ok(web.includes(TO_SERVER), 'the listener at the edge does not hear what apps send over the message link');
+    // What the app makes of the password would do as well as the password itself.
+    const { codes, ...words } = { ...SECRETS, ...made };
+    const salts = [...new Set([...web.toString('latin1').matchAll(/"salt":"([\w-]{22})"/g)].map((m) => m[1]))];
+    assert.ok(salts.length, 'no salt went by');
+    for (const salt of salts) for (const [what, t] of [['the password', PASSWORD], ['the new password', NEXT]]) {
+      const hash = await stretch(t, salt);
+      for (const form of [hash, Buffer.from(hash, 'base64url'), Buffer.from(hash, 'base64url').toString('hex'), Buffer.from(hash, 'base64url').toString('base64')]) assert.ok(!web.includes(form), `the hash of ${what} can be read where the encryption of the web ends`);
+    }
+    for (const c of codes) assert.ok(!web.includes(`"${c}"`), 'a code of the authenticator app can be read where the encryption of the web ends');
+    for (const [what, t] of Object.entries(words)) assert.ok(!holds(web, t), `${what} can be read where the encryption of the web ends`);
     assert.ok(!/"password"\s*:\s*"/.test(web.toString('latin1')), 'a password field');
-    console.log(`ok   ${route}, in front of the server: ${web.length} bytes of requests and messages, without the password or anything of the session`);
+    console.log(`ok   ${route}, in front of the server: ${web.length} bytes of requests and messages, without the password, its hash, any code or secret of the account, or anything of the session`);
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });

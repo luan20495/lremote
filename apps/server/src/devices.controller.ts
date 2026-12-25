@@ -32,15 +32,16 @@ export class DeviceController {
   /** Lets a device the server does not know sign in from the internet: once, within ten minutes. */
   @Post('pairing')
   async pair(@Who() who: Principal, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
-    await this.auth.confirm(who, b ?? {}, 'POST /pairing');
+    const c = await this.auth.confirm(who, b ?? {}, 'POST /pairing');
     await this.devices.notable(who.accountId, who.device.id, 'pairing.opened', null, this.place(q));
-    return { until: new Date(this.pairing.open(who.accountId)).toISOString() };
+    return c.reply({ until: new Date(this.pairing.open(who.accountId)).toISOString() });
   }
   @Post('devices/:id/approve')
-  @HttpCode(204)
+  @HttpCode(200)
   async approve(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
-    const { body } = await this.auth.confirm(who, b ?? {}, `POST /devices/${uuid(id)}/approve`);
+    const { body, reply } = await this.auth.confirm(who, b ?? {}, `POST /devices/${uuid(id)}/approve`);
     await this.devices.approve(who.accountId, who.device, uuid(id), str(body['signature'], 'signature', 200), this.place(q));
+    return reply({ ok: true });
   }
   @Patch('devices/:id')
   @HttpCode(204)
@@ -49,16 +50,17 @@ export class DeviceController {
   }
   /** Takes a device out of the account. With the password, or one unlocked device in the wrong hands could throw out all the others. */
   @Post('devices/:id/revoke')
-  @HttpCode(204)
+  @HttpCode(200)
   async takeOut(@Who() who: Principal, @Param('id') id: string, @Body() b: Record<string, unknown> | undefined, @Req() q: Request) {
     const target = uuid(id);
-    const { body } = await this.auth.confirm(who, b ?? {}, `POST /devices/${target}/revoke`);
+    const { body, reply } = await this.auth.confirm(who, b ?? {}, `POST /devices/${target}/revoke`);
     const cascade = body['cascade'] === true;
     const keep = Array.isArray(body['keep']) ? (body['keep'] as unknown[]) : [];
     // Whoever takes out a stolen device has to see what else came in through it.
     const others = cascade ? [] : letInBy(target, await this.devices.list(who.accountId)).filter((d) => !keep.includes(d.id));
     if (others.length) throw fail(409, 'also_let_in', `Thiết bị này đã duyệt thêm: ${others.map((d) => d.name).join(', ')}. Tải lại danh sách rồi chọn có thu hồi chúng không.`);
     await this.devices.revoke(who.accountId, who.device, target, cascade, this.place(q));
+    return reply({ ok: true });
   }
   /** Turns a waiting device away, or signs oneself out. A pending device can only cancel its own request. */
   @Delete('devices/:id')

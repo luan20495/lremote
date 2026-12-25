@@ -67,20 +67,20 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 | `POST /auth/proof/device` | token | `{start}` | `{id, answer}` for calls that take a proof and have a token |
 | `POST /auth/enroll` | nothing | `{email, start, signupCode?}` | `{answer}` for the record of a new account |
 | `POST /auth/register` | nothing | `{email, record, salt, nonce, signature, device, signupCode?}` | `AuthResult`. Ask for recovery codes right after it |
-| `POST /auth/login` | nothing | proof with `{publicKey, code?}` | `AuthResult`; a new device is `pending`. `code_needed`: the password is right and the account has a second step; start again with a new proof, and `code` (authenticator app or recovery code) |
-| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token. `sign_in_again`: a browser has been signed in for a day; send it again with a proof, and `code` in it where asked |
-| `POST /pairing` | token | proof | `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
-| `GET /me` | token, pending allowed | | `Me` |
+| `POST /auth/login` | nothing | proof with `{publicKey, code?}` | sealed `AuthResult`; a new device is `pending`. `code_needed`: the password is right and the account has a second step; start again with a new proof, and `code` (authenticator app or recovery code) |
+| `POST /auth/token` | nothing | `{deviceId, nonce, signature}` | `AuthResult` with a new token. `sign_in_again`: a browser has been signed in for a day; send it again with a proof, and `code` in it where asked; that answer is sealed |
+| `POST /pairing` | token | proof | sealed `{until}`. After `pairing_closed`: lets one unknown device sign in from the internet within ten minutes |
+| `GET /me` | token, pending allowed | | `Me`. `oldPassword`: set before 0.1.19, so advise a new one |
 | `POST /auth/recover` | token of a pending device | `{code}` | `Me`, approved |
 | `POST /auth/password/start` | token | proof with `{start, key, code?}` | sealed `{answer}`. `key`: 32 new random bytes for the next call |
-| `POST /auth/password` | token | `{sealed}`: `{record, salt}` under that `key` | `{ok}` |
+| `POST /auth/password` | token | `{sealed}`: `{record, salt}` under that `key` | sealed `{ok}` |
 | `POST /auth/second` | token | proof | sealed `{secret, uri}` for an authenticator app. Nothing is on yet |
 | `POST /auth/second/on` | token | `{code}` | `{ok}`; the code proves that the app has the secret |
-| `POST /auth/second/off` | token | proof with `{code}` | `{ok}`; a recovery code will do |
+| `POST /auth/second/off` | token | proof with `{code}` | sealed `{ok}`; a recovery code will do |
 | `POST /auth/recovery-codes` | token | proof with `{code?}` | sealed `{recoveryCodes}`; all old codes stop working |
 | `GET /devices` | token | | `DeviceView[]`, including revoked ones |
-| `POST /devices/:id/approve` | token | proof with `{signature}` | 204 |
-| `POST /devices/:id/revoke` | token | proof with `{cascade: true}` or `{keep: [ids]}` | 204. `also_let_in` (409): the device has let in others that `keep` does not name |
+| `POST /devices/:id/approve` | token | proof with `{signature}` | sealed `{ok}` |
+| `POST /devices/:id/revoke` | token | proof with `{cascade: true}` or `{keep: [ids]}` | sealed `{ok}`. `also_let_in` (409): the device has let in others that `keep` does not name |
 | `PATCH /devices/:id` | token | `{name}` | 204 |
 | `DELETE /devices/:id` | token | | 204. Turns away a pending device, or signs oneself out |
 | `GET /history` | token | | `HistoryItem[]`: the latest 200, and the latest 50 lines about sign-ins apart. `count`: failures of one day and address, joined. `place`: address, and country where known |
@@ -90,7 +90,7 @@ Base path `/api/v1`, JSON bodies. Errors always look like `{ "code": "...", "mes
 
 `device` is `{name, platform, canHost, publicKey}` and `platform` is `mac|windows|linux|ios|android|web`. Web and phone apps always send `canHost: false`. The token goes in `Authorization: Bearer` and lives for 15 minutes.
 
-Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `proof_gone` (too slow; ask for the password again), `old_server`, `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
+Codes to handle: `bad_credentials`, `signup_closed`, `signup_code`, `email_taken`, `weak_password`, `rate_limited`, `device_pending`, `unauthorized` (get a new token), `revoked` (erase the key and go back to sign-in), `code_needed`, `bad_code`, `sign_in_again`, `password_needed` (an app from before 0.1.18), `proof_gone` (too slow; ask for the password again), `old_server`, `bad_response` (somebody between the app and the server answered; the change may not have happened), `server_key` (`server.key` is lost; set a new password on the server machine), `also_let_in`, `busy`, `pairing_closed` (strangers have used up the day's password tries for this account from the internet; show the message, it says what to do).
 
 ### The password is proved, not sent
 
@@ -100,7 +100,7 @@ Since 0.1.19. The server never gets the password, and neither does whoever carri
 2. `prover().start` goes to `/auth/proof` or `/auth/proof/device`, which counts it as one try and answers `{id, answer}`.
 3. `prover().finish(answer)` gives `finish` and a `key`, or null when the password is wrong. Send it within 60 seconds, also when it is wrong, with an empty `finish`: a proof without its second half counts as a wrong password.
 
-A call that takes a **proof** has the body `{proof: {id, finish}, sealed}`. `sealed` holds what the table lists, encrypted with AES-256-GCM under a key made from `key` by HKDF, one for each direction, and tied to the method and path, so nobody on the way can move it to another request. **Sealed** answers come as `{sealed}` in the same way. Errors are not encrypted.
+A call that takes a **proof** has the body `{proof: {id, finish}, sealed}`. `sealed` holds what the table lists, encrypted with AES-256-GCM under a key made from `key` by HKDF, one for each direction, and tied to the method and path, so nobody on the way can move it to another request. **Sealed** answers come as `{sealed}` in the same way. Every success after a proof is sealed, also a mere yes, and an app refuses any other as `bad_response`: whoever carries the messages could have made it up. Errors are not encrypted.
 
 Requests with `password` in place of a proof, as apps before 0.1.19 send them, are still answered, with the same fields unencrypted. An app of 0.1.19 or later never falls back to them: it refuses an older server with `old_server`.
 

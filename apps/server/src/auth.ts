@@ -93,7 +93,7 @@ export class AuthService {
   }
 
   private async result(accountId: string, mail: string, deviceId: string, recoveryCodes?: string[]): Promise<AuthResult> {
-    const me: Me = { accountId, email: mail, device: await this.devices.view(accountId, deviceId), secondStep: await this.hasSecond(accountId) };
+    const me: Me = { accountId, email: mail, device: await this.devices.view(accountId, deviceId), ...(await this.aboutPassword(accountId)) };
     return { ...this.tokens.issueToken(accountId, deviceId), me, ...(recoveryCodes ? { recoveryCodes } : {}) };
   }
 
@@ -113,7 +113,7 @@ export class AuthService {
     this.perAddress(from.ip);
     const device = await this.proveKey(body, mail);
     const gate = await this.gate(mail, device.publicKey, from);
-    return this.passwords.begin<Purpose>(mail, body['start'], { for: 'sign-in', mail, device, gate }, () => void this.wrongAtSignIn(mail, from.place));
+    return this.passwords.begin<Purpose>(mail, body['start'], { for: 'sign-in', mail, device, gate }, () => void this.wrongAtSignIn(mail, from.place), gate.turn);
   }
   async proofFor(who: Principal, body: Fields): Promise<ProofAnswer> {
     this.countTry(who);
@@ -201,7 +201,8 @@ export class AuthService {
   private async gate(mail: string, publicKey: string, { ip, outside, place }: From): Promise<Gate> {
     const accountId = (await this.db.query('select id from accounts where email = $1', [mail]))[0]?.['id'] as string | undefined;
     const open = !!accountId && !!this.pairing.until(accountId);
-    const known = !!accountId && (await this.known(accountId, publicKey));
+    // The same questions to the database for an unknown email, so that it takes as long.
+    const known = (await this.known(accountId ?? NOBODY, publicKey)) && !!accountId;
     const stranger = outside && !known;
     const tries = known ? `login-key:${publicKey}` : stranger ? `login-out:${ip}:${mail}` : `login:${mail}`;
     try {
@@ -214,21 +215,26 @@ export class AuthService {
     }
     const turn = !stranger ? 'first' : open ? 'door' : 'stranger';
     // All strangers together, whatever addresses and emails they use.
-    if (turn === 'stranger') this.limiter.hit('strangers', 60 * this.config.ipLimitScale, 60_000);
+    if (turn !== 'first') this.limiter.hit(turn === 'door' ? 'at-the-door' : 'strangers', 60 * this.config.ipLimitScale, 60_000);
     return { stranger, turn, tries };
   }
   private async wrongAtSignIn(mail: string, place: string): Promise<void> {
-    const acc = (await this.db.query('select id from accounts where email = $1', [mail]))[0];
-    if (acc) await this.failed(acc['id'], 'login.failed', place);
+    try {
+      const acc = (await this.db.query('select id from accounts where email = $1', [mail]))[0];
+      if (acc) await this.failed(acc['id'], 'login.failed', place);
+    } catch (e) {
+      console.error('history:', e instanceof Error ? e.message : e);
+    }
   }
 
-  async login(body: Fields, from: From): Promise<AuthResult> {
+  async login(body: Fields, from: From): Promise<AuthResult | { sealed: string }> {
     const { place, outside } = from;
     let mail: string;
     let device: DeviceRegistration;
     let gate: Gate;
     let ok: boolean;
     let code = body['code'];
+    let answer = plainly;
     if (body['proof'] === undefined) {
       // Apps from before 0.1.19 send the password itself.
       mail = email(body['email']);
@@ -243,6 +249,7 @@ export class AuthService {
       ({ mail, device, gate } = data);
       ok = key !== null;
       if (key !== null) {
+        answer = sealedWith(key, 'POST /auth/login');
         const sent = await this.open(key, 'POST /auth/login', body['sealed']);
         // The person's own device, not one that somebody on the way put in its place.
         if (sent['publicKey'] !== device.publicKey) throw fail(401, 'bad_signature', 'Thiết bị không chứng minh được khoá của nó.');
@@ -252,7 +259,8 @@ export class AuthService {
     const { stranger, tries, turn } = gate;
     const acc = (await this.db.query('select id, second_secret from accounts where email = $1', [mail]))[0];
     if (!acc || !ok) {
-      await this.wrongAtSignIn(mail, place);
+      // Without waiting, because only an existing account has a history to write.
+      void this.wrongAtSignIn(mail, place);
       throw fail(401, 'bad_credentials', 'Email hoặc mật khẩu không đúng.');
     }
     const accountId = acc['id'] as string;
@@ -281,7 +289,7 @@ export class AuthService {
     });
     this.devices.tell(accountId, deviceId, 'device.requested', device.name, place);
     this.devices.changed(accountId);
-    return this.result(accountId, mail, deviceId);
+    return answer(await this.result(accountId, mail, deviceId));
   }
 
   /** Writes a wrong try down. The devices hear of it at the third of its kind within six hours; one or two are typing mistakes. */
@@ -296,6 +304,10 @@ export class AuthService {
 
   // --- The second step ---
 
+  private async aboutPassword(accountId: string): Promise<Pick<Me, 'secondStep' | 'oldPassword'>> {
+    const a = (await this.db.query('select second_secret is not null as second, moved from accounts where id = $1', [accountId]))[0]!;
+    return { secondStep: a['second'] as boolean, oldPassword: a['moved'] as boolean };
+  }
   private async hasSecond(accountId: string): Promise<boolean> {
     return !!(await this.db.query('select 1 from accounts where id = $1 and second_secret is not null', [accountId])).length;
   }
@@ -364,10 +376,11 @@ export class AuthService {
     await this.db.query('update accounts set second_secret = $2, second_step = $3 where id = $1', [who.accountId, lock(this.secret, who.accountId, o.secret), step]);
     await this.devices.notable(who.accountId, who.device.id, 'second.on', null, place);
   }
-  async turnOffSecond(who: Principal, body: Fields, place: string): Promise<void> {
-    await this.confirm(who, body, 'POST /auth/second/off', 'either');
+  async turnOffSecond(who: Principal, body: Fields, place: string): Promise<Done> {
+    const c = await this.confirm(who, body, 'POST /auth/second/off', 'either');
     await this.db.query('update accounts set second_secret = null where id = $1', [who.accountId]);
     await this.devices.notable(who.accountId, who.device.id, 'second.off', null, place);
+    return c.reply({ ok: true });
   }
 
   private async known(accountId: string, publicKey: string): Promise<boolean> {
@@ -387,19 +400,21 @@ export class AuthService {
     return row;
   }
 
-  async token(body: Fields, { ip, place }: From): Promise<AuthResult> {
+  async token(body: Fields, { ip, place }: From): Promise<AuthResult | { sealed: string }> {
     this.limiter.hit(`token:${ip}`, 300 * this.config.ipLimitScale, QUARTER);
     const row = await this.signedDevice(body);
     const [accountId, deviceId] = [row['account_id'] as string, row['id'] as string];
     // A browser is easier to leave open somewhere than an app, so the password is asked again every day. Key and approval stay.
-    if (webSignInOver(row as Pick<DeviceRow, 'platform' | 'signed_in_at'>, this.config)) {
+    let answer = plainly;
+    if (body['proof'] !== undefined || webSignInOver(row as Pick<DeviceRow, 'platform' | 'signed_in_at'>, this.config)) {
       if (body['password'] === undefined && body['proof'] === undefined) throw fail(401, 'sign_in_again', 'Trang web hỏi lại mật khẩu mỗi ngày một lần.');
       const c = await this.checkPassword({ accountId, device: (await this.devices.row(accountId, deviceId))! }, body, 'POST /auth/token');
+      answer = c.reply;
       if (await this.hasSecond(accountId)) await this.secondStep(accountId, c.body['code'], deviceId, place);
       await this.db.query('update devices set signed_in_at = now() where id = $1', [deviceId]);
       await event(this.db.query, accountId, deviceId, 'web.signed-in', null, place);
     }
-    return this.result(accountId, row['email'], deviceId);
+    return answer(await this.result(accountId, row['email'], deviceId));
   }
 
   async recover(who: Principal, body: Fields, place: string): Promise<Me> {
@@ -459,9 +474,10 @@ export class AuthService {
       await this.wrongHere(who);
       throw fail(403, 'bad_credentials', 'Mật khẩu không đúng.');
     }
-    if (key === null) return { body, reply: (v) => Promise.resolve(v) };
-    const k = key;
-    return { body: await this.open(k, about, body['sealed']), reply: async (v) => ({ sealed: await seal(k, 'client', about, v) }) };
+    // As at the sign-in, so that putting the devices in order does not end after ten of them.
+    for (const kind of ['password', 'password-day']) this.limiter.clearForGood(`${kind}:${who.device.id}`);
+    if (key === null) return { body, reply: plainly };
+    return { body: await this.open(key, about, body['sealed']), reply: sealedWith(key, about) };
   }
 
   /** The first half of a new password: the old one, and the code where there is a second step. */
@@ -475,30 +491,34 @@ export class AuthService {
     return (await c.reply({ answer })) as { sealed: string };
   }
 
-  async changePassword(who: Principal, body: Fields, place: string): Promise<void> {
+  async changePassword(who: Principal, body: Fields, place: string): Promise<Done> {
+    let answer = plainly;
     let next: { record: string; salt: string };
     if (body['sealed'] !== undefined) {
       const c = this.changing.get(who.device.id);
       this.changing.delete(who.device.id);
       if (!c || c.until < Date.now()) throw fail(409, 'proof_gone', 'Đã quá lâu, hãy nhập lại mật khẩu.');
       next = kept(await this.open(c.key, 'POST /auth/password', body['sealed']));
+      answer = sealedWith(c.key, 'POST /auth/password');
     } else {
       await this.confirm(who, { ...body, password: body['current'] ?? '' }, 'POST /auth/password', 'app');
       next = await this.passwords.make((await this.db.query('select email from accounts where id = $1', [who.accountId]))[0]!['email'], newPassword(body['next']));
     }
-    await this.db.query('update accounts set record = $2, salt = $3 where id = $1', [who.accountId, next.record, next.salt]);
+    await this.db.query('update accounts set record = $2, salt = $3, moved = false where id = $1', [who.accountId, next.record, next.salt]);
     // Whoever is waiting came in with the old password.
     for (const d of await this.db.query("select id from devices where account_id = $1 and status = 'pending'", [who.accountId])) await this.devices.revoke(who.accountId, who.device, d['id'], false);
     await this.newPasswordFor(who.accountId, who.device.id);
     await this.devices.notable(who.accountId, who.device.id, 'password.changed', null, place);
+    return answer({ ok: true });
   }
 
   /** Only for the machine running the server; no API calls it. The new password still only creates pending devices. Also the way out for whoever lost the authenticator app. */
   async resetPassword(mail: string, next: string): Promise<void> {
     const to = email(mail);
-    const { record, salt } = await this.passwords.make(to, newPassword(next));
-    const acc = (await this.db.query('update accounts set record = $2, salt = $3, second_secret = null where email = $1 returning id', [to, record, salt]))[0];
-    if (!acc) throw fail(404, 'not_found', 'Máy chủ này không có tài khoản đó.');
+    // Before anything is written, because makeHere can end every other password.
+    if (!(await this.emails()).includes(to)) throw fail(404, 'not_found', 'Máy chủ này không có tài khoản đó.');
+    const { record, salt } = await this.passwords.makeHere(to, newPassword(next));
+    const acc = (await this.db.query('update accounts set record = $2, salt = $3, moved = false, second_secret = null where email = $1 returning id', [to, record, salt]))[0]!;
     await this.newPasswordFor(acc['id'], null);
     await this.devices.notable(acc['id'], null, 'password.reset', null, null);
   }
@@ -513,15 +533,22 @@ export class AuthService {
 
   async me(who: Principal): Promise<Me> {
     const acc = (await this.db.query('select email from accounts where id = $1', [who.accountId]))[0]!;
-    return { accountId: who.accountId, email: acc['email'], device: await this.devices.view(who.accountId, who.device.id), secondStep: await this.hasSecond(who.accountId) };
+    return { accountId: who.accountId, email: acc['email'], device: await this.devices.view(who.accountId, who.device.id), ...(await this.aboutPassword(who.accountId)) };
   }
 }
 
 export const webSignInOver = (d: Pick<DeviceRow, 'platform' | 'signed_in_at'>, config: Config): boolean => d.platform === 'web' && Date.now() - new Date(d.signed_in_at).getTime() > config.webSignInMs;
 
+type Done = { ok: true } | { sealed: string };
+/** For apps from before 0.1.19, which cannot open anything. */
+const plainly = <T extends object>(v: T): Promise<T | { sealed: string }> => Promise.resolve(v);
+/** After a proof every answer but an error is encrypted, also a mere yes, so that nobody on the way can make one up. */
+const sealedWith = (key: string, about: string): typeof plainly => async (v) => ({ sealed: await seal(key, 'client', about, v) });
+
 const emailTaken = () => fail(409, 'email_taken', 'Email này đã có tài khoản. Hãy đăng nhập.');
 /** The record of a new password and its salt, as an app made them. */
 const kept = (body: Fields) => ({ record: str(body['record'], 'record', 1000, 100), salt: str(body['salt'], 'salt', 22, 22) });
+const NOBODY = '00000000-0000-0000-0000-000000000000';
 const signupClosed = () => fail(403, 'signup_closed', 'Máy chủ này không mở đăng ký. Hỏi người quản trị mã mời.');
 
 const recoveryCode = () => {
@@ -617,9 +644,8 @@ export class AuthController {
   }
   @Post('auth/password')
   @UseGuards(AuthGuard)
-  async password(@Who() who: Principal, @Body() b: unknown, @Req() q: Request) {
-    await this.auth.changePassword(who, obj(b), this.from(q).place);
-    return { ok: true };
+  password(@Who() who: Principal, @Body() b: unknown, @Req() q: Request) {
+    return this.auth.changePassword(who, obj(b), this.from(q).place);
   }
   @Post('auth/second')
   @UseGuards(AuthGuard)
@@ -634,8 +660,7 @@ export class AuthController {
   }
   @Post('auth/second/off')
   @UseGuards(AuthGuard)
-  async secondOff(@Who() who: Principal, @Body() b: unknown, @Req() q: Request) {
-    await this.auth.turnOffSecond(who, obj(b), this.from(q).place);
-    return { ok: true };
+  secondOff(@Who() who: Principal, @Body() b: unknown, @Req() q: Request) {
+    return this.auth.turnOffSecond(who, obj(b), this.from(q).place);
   }
 }

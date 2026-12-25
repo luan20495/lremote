@@ -30,6 +30,36 @@ async function serverWorker() {
   console.log('READY');
 }
 
+/** What a browser sends over a WebSocket is masked (RFC 6455), so it has to be opened before anyone can look for words in it. */
+function unmasked(write) {
+  let [open, rest] = [false, Buffer.alloc(0)];
+  return (d) => {
+    if (!open) {
+      write(d);
+      rest = Buffer.concat([rest, d]);
+      const ask = rest.toString('latin1').search(/^upgrade: *websocket/im);
+      const end = ask < 0 ? -1 : rest.indexOf('\r\n\r\n', ask);
+      if (end < 0) return;
+      open = true;
+      d = rest.subarray(end + 4);
+      rest = Buffer.alloc(0);
+    }
+    rest = Buffer.concat([rest, d]);
+    while (rest.length >= 2) {
+      const short = rest[1] & 127;
+      const at = short === 126 ? 4 : short === 127 ? 10 : 2;
+      if (rest.length < at + 4) return;
+      const length = short === 126 ? rest.readUInt16BE(2) : short === 127 ? Number(rest.readBigUInt64BE(2)) : short;
+      const mask = rest.subarray(at, at + 4);
+      if (rest.length < at + 4 + length) return;
+      if (!(rest[1] & 128)) throw new Error('a frame of a client that is not masked');
+      if (rest[0] & 64) throw new Error('a compressed frame, which this listener cannot read');
+      write(rest.subarray(at + 4, at + 4 + length).map((b, i) => b ^ mask[i % 4]));
+      rest = rest.subarray(at + 4 + length);
+    }
+  };
+}
+
 async function readingEdge(file) {
   const { generate } = await import('selfsigned');
   const { private: key, cert } = await generate([{ name: 'commonName', value: 'edge' }], { keyType: 'ec', algorithm: 'sha256' });
@@ -37,7 +67,8 @@ async function readingEdge(file) {
   createTlsServer({ key, cert }, (c) => {
     const s = connect(8786, '127.0.0.1');
     for (const [from, to] of [[c, s], [s, c]]) {
-      from.on('data', (d) => log.write(d));
+      const read = from === c ? unmasked((d) => log.write(d)) : (d) => log.write(d);
+      from.on('data', read);
       from.on('error', () => to.destroy());
       from.pipe(to);
     }

@@ -95,8 +95,8 @@ export class LRemoteClient extends Emitter<Events> {
   async signInAgain(password: string, code?: string): Promise<Me> {
     await this.refreshing?.catch(() => undefined);
     const id = this.need();
-    const { proof, sealed } = await this.prove(id.serverUrl, id.email, password, 'POST /auth/token', { code }, async (start) => ['/auth/proof', { email: id.email, start, ...(await this.signFor(id)) }]);
-    await this.refresh({ proof, sealed });
+    const { proof, sealed, key } = await this.prove(id.serverUrl, id.email, password, 'POST /auth/token', { code }, async (start) => ['/auth/proof', { email: id.email, start, ...(await this.signFor(id)) }]);
+    await this.refresh({ proof, sealed }, key);
     this.probe();
     return this.me!;
   }
@@ -138,8 +138,8 @@ export class LRemoteClient extends Emitter<Events> {
       const kept = await this.newRecord(p.password, (start) => this.raw<{ answer: string }>(serverUrl, 'POST', '/auth/enroll', { email, start, ...signupCode }));
       r = await this.raw<AuthResult>(serverUrl, 'POST', '/auth/register', { ...(await signed()), ...kept, ...signupCode });
     } else {
-      const { proof, sealed } = await this.prove(serverUrl, email, p.password, 'POST /auth/login', { publicKey: key.publicKey, code: p.code }, async (start) => ['/auth/proof', { ...(await signed()), start }]);
-      r = await this.raw<AuthResult>(serverUrl, 'POST', '/auth/login', { proof, sealed });
+      const { proof, sealed, key: secret } = await this.prove(serverUrl, email, p.password, 'POST /auth/login', { publicKey: key.publicKey, code: p.code }, async (start) => ['/auth/proof', { ...(await signed()), start }]);
+      r = await this.opened<AuthResult>(secret, 'POST /auth/login', await this.raw(serverUrl, 'POST', '/auth/login', { proof, sealed }));
     }
     this.identity = {
       serverUrl, accountId: r.me.accountId, email: r.me.email, deviceId: r.me.device.id,
@@ -178,8 +178,15 @@ export class LRemoteClient extends Emitter<Events> {
     if (!this.token || this.token.expiresAt - Date.now() < 30_000) await this.refresh();
     const id = this.need();
     const { proof, sealed, key } = await this.prove(id.serverUrl, id.email, password, about, body, (start) => Promise.resolve(['/auth/proof/device', { start }, this.token!.value]));
-    const r = await this.call<T | { sealed: string }>('POST', path, { proof, sealed });
-    return r && typeof r === 'object' && 'sealed' in r ? unseal<T>(key!, 'client', about, r.sealed) : (r as T);
+    return this.opened<T>(key, about, await this.call('POST', path, { proof, sealed }));
+  }
+  /** Only someone who has the key as well can have sent this. Anything else would let whoever carries the messages make up a yes. */
+  private async opened<T>(key: string | null, about: string, answer: unknown): Promise<T> {
+    try {
+      return await unseal<T>(key!, 'client', about, (answer as { sealed: string }).sealed);
+    } catch {
+      throw new ApiError(0, 'bad_response', 'Câu trả lời không đúng là của máy chủ của bạn, nên chưa chắc việc này đã xong. Có thể có ai đó ở giữa. Thử lại ở mạng khác, hoặc ngay trên máy làm máy chủ.');
+    }
   }
   /** What the server keeps for a new password. */
   private async newRecord(password: string, ask: (start: string) => Promise<{ answer: string }>): Promise<{ record: string; salt: string }> {
@@ -201,11 +208,12 @@ export class LRemoteClient extends Emitter<Events> {
   }
 
   /** Gets a new token by signing with the device key; no password or refresh token is ever stored. */
-  private refresh(again?: { proof: Proof; sealed: string }): Promise<void> {
+  private refresh(again?: { proof: Proof; sealed: string }, key: string | null = null): Promise<void> {
     return (this.refreshing ??= (async () => {
       const id = this.need();
       try {
-        this.accept(await this.raw<AuthResult>(id.serverUrl, 'POST', '/auth/token', { ...(await this.signFor(id)), ...again }));
+        const r = await this.raw<AuthResult>(id.serverUrl, 'POST', '/auth/token', { ...(await this.signFor(id)), ...again });
+        this.accept(again ? await this.opened<AuthResult>(key, 'POST /auth/token', r) : r);
       } catch (e) {
         if (e instanceof ApiError && e.code === 'sign_in_again') this.emit('signInAgain', undefined);
         if (e instanceof ApiError && e.code === 'revoked') await this.forget();
@@ -271,7 +279,8 @@ export class LRemoteClient extends Emitter<Events> {
   changePassword = async (current: string, next: string, code?: string): Promise<void> => {
     const key = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     const kept = await this.newRecord(next, (start) => this.confirmed<{ answer: string }>('/auth/password/start', current, { start, key, code }));
-    await this.call('POST', '/auth/password', { sealed: await seal(key, 'server', 'POST /auth/password', kept) });
+    const about = 'POST /auth/password';
+    await this.opened(key, about, await this.call('POST', '/auth/password', { sealed: await seal(key, 'server', about, kept) }));
   };
 
   /** The second step for new devices: first the secret for an authenticator app, then a code that proves the app has it. */
