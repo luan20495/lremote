@@ -3,6 +3,7 @@ import type { HostBridge } from './host.js';
 import { isPrivate, sameSubnet } from './network.js';
 import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
 import type { StatsEntry, StatsReport } from './rtc-stats.js';
+import { RoomTest, Sharpness, type Second } from './sharpness.js';
 import { steady, type Steady } from './steady.js';
 import { videoPlan, type VideoPlan } from './video-plan.js';
 
@@ -21,6 +22,11 @@ export class HostVideo {
   /** Of the last picture. A capture that has just started may still report the largest size it was allowed. */
   private height = 0;
   private last: StatsEntry | null = null;
+  private readonly sharpness = new Sharpness();
+  private before: { out: StatsEntry; offered: number } | null = null;
+  private readonly roomTest = new RoomTest();
+  /** Makes the bitrate limit differ from the one before, see adapt(). */
+  private nudge = 0;
   private swap: Promise<void> = Promise.resolve();
   private losses = 0;
   private closed = false;
@@ -92,8 +98,33 @@ export class HostVideo {
     return {
       t: 'stats', encodeMs,
       hardware: o.powerEfficientEncoder ?? null, encoder: o.encoderImplementation ?? null,
-      limitedBy: limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
+      limitedBy: this.plan.adapts && this.sharpness.factor > 1 ? 'bandwidth' : limit === 'cpu' || limit === 'bandwidth' || limit === 'none' ? limit : null,
     };
+  }
+
+  /** Call every second with a full report of getStats(): follows the network within what the plan allows. */
+  adapt(all: StatsReport): void {
+    const values = [...all.values()];
+    const out = values.find((x) => x.type === 'outbound-rtp' && x.kind === 'video');
+    const pair = all.get(values.find((x) => x.type === 'transport')?.selectedCandidatePairId);
+    if (!out || !this.feed) return;
+    const before = this.before;
+    const offered = this.feed.sent;
+    this.before = { out, offered };
+    // The encoder starts counting anew when the capture was swapped.
+    if (!before || out.framesEncoded < before.out.framesEncoded || offered < before.offered) return;
+    const encoded = out.framesEncoded - before.out.framesEncoded;
+    const now: Second = {
+      quantiser: encoded > 0 && out.qpSum !== undefined ? (out.qpSum - before.out.qpSum) / encoded : null,
+      offered: offered - before.offered, encoded,
+      used: ((out.bytesSent - before.out.bytesSent) * 8000) / (out.timestamp - before.out.timestamp),
+      room: pair?.availableOutgoingBitrate ?? null,
+    };
+    const resized = this.sharpness.second(now);
+    // WebRTC tests the network when the limit changes, so change it a little.
+    const test = !this.rest.capped && this.roomTest.second(now, this.plan.bitrate);
+    if (test) this.nudge = this.nudge ? 0 : 0.01;
+    if (resized || test) void this.apply();
   }
 
   /** Hands the current plan to the encoder. */
@@ -105,9 +136,9 @@ export class HostVideo {
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
-    p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : q.bitrate;
+    p.encodings[0]!.maxBitrate = this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round(q.bitrate * (1 - this.nudge));
     p.encodings[0]!.maxFramerate = q.fps;
-    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight);
+    p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * (q.adapts ? this.sharpness.factor : 1);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
   }
 

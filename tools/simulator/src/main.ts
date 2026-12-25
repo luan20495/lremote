@@ -2,6 +2,7 @@
  * Simulator: a "computer" drawn on a canvas that speaks the real app's protocol.
  * For development ONLY. It can approve any device by itself, so never point it at a real server.
  */
+import { FIELD_TRIALS } from '@lremote/core/field-trials';
 import { app, BrowserWindow, net, protocol } from 'electron';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +19,7 @@ if (!viewer && !process.env['SIM_ANY'] && !['localhost', '127.0.0.1'].includes(s
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 // Same as the real app: show frames at once and use real IPs on the local network.
-if (!process.env['SIM_NO_TUNE']) app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
+if (!process.env['SIM_NO_TUNE']) app.commandLine.appendSwitch('force-fieldtrials', process.env['SIM_TRIALS'] ?? FIELD_TRIALS);
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 if (process.getuid?.() === 0) app.commandLine.appendSwitch('no-sandbox');
 app.setPath('userData', arg('data', join(app.getPath('appData'), viewer ? 'lremote-test-viewer' : 'lremote-sim')));
@@ -33,7 +34,7 @@ void app.whenReady().then(() => {
   win.webContents.on('console-message', (e) => console.log(e.message));
   const q = new URLSearchParams({
     server: server.origin, email: arg('email', 'sim@lremote.local'), password: arg('password', 'lremote-sim-2026'),
-    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Simulator'), platform: arg('platform', 'windows'), motion: arg('motion', '0'),
+    signup: arg('signup', ''), consent: arg('consent', 'yes'), approve: arg('approve', 'auto'), name: arg('name', 'Simulator'), platform: arg('platform', 'windows'), motion: arg('motion', '0'), stamp: arg('stamp', ''),
   });
   void win.loadURL(`app://lremote/${viewer ? 'viewer.html' : 'sim.html'}?${q}`);
 });

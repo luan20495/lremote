@@ -597,6 +597,12 @@ await step('picture rate and encoder', async () => {
     assert.ok(rate > 25, `${name}: only ${rate.toFixed(1)} pictures a second reach the encoder`);
     await A.app.evaluate(() => film.destroy());
   }
+  // As on a weak network: half the size, and back by itself.
+  const lines = () => remote.evaluate(() => document.querySelector('video').videoHeight);
+  const full = await lines();
+  await (await A.win('agent')).evaluate(() => { const v = agent.current.video; v.sharpness.factor = 2; void v.apply(); });
+  await until('half the lines', async () => (await lines()) === full / 2);
+  await until('all lines again', async () => (await lines()) === full, 30_000);
   return `\n     ${out.join('\n     ')}`;
 });
 

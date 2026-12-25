@@ -62,6 +62,36 @@ function draw(): void {
     for (let y = 0; y * 20 < h - 380; y++) g.fillText(`${first + y}  ${((first + y) * 2654435761 % 4294967296).toString(36).repeat(9)}`, 50, 390 + y * 20 - top);
     g.restore();
   }
+  if (get('motion') === 'video') {
+    // Like a film in a window: soft shapes that drift, turn and change colour, with grain.
+    const t = performance.now() / 1000;
+    const [x, y, vw, vh] = [40, 370, w * 0.7, h - 400];
+    g.save();
+    g.beginPath();
+    g.rect(x, y, vw, vh);
+    g.clip();
+    for (let i = 0; i < 14; i++) {
+      const [cx, cy, r] = [x + vw * (0.5 + 0.5 * Math.sin(t * 0.7 + i * 1.7)), y + vh * (0.5 + 0.5 * Math.cos(t * 0.9 + i * 2.3)), vh * (0.25 + 0.1 * Math.sin(t + i))];
+      const s = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+      s.addColorStop(0, `hsl(${(i * 47 + t * 40) % 360} 80% 55%)`);
+      s.addColorStop(1, `hsl(${(i * 47 + t * 40) % 360} 80% 55% / 0)`);
+      g.fillStyle = s;
+      g.fillRect(x, y, vw, vh);
+    }
+    for (let i = 0; i < 1500; i++) {
+      g.fillStyle = `rgb(255 255 255 / ${Math.random() * 0.25})`;
+      g.fillRect(x + Math.random() * vw, y + Math.random() * vh, 3, 3);
+    }
+    g.restore();
+  }
+  if (get('stamp')) {
+    // The time this was drawn, as 16 black or white squares, so that a test can tell how old a picture is when it arrives.
+    const now = Date.now();
+    for (let i = 0; i < 16; i++) {
+      g.fillStyle = (now >> i) & 1 ? '#fff' : '#000';
+      g.fillRect(i * 48, h - 48, 48, 48);
+    }
+  }
   g.beginPath();
   g.arc(cursor.x * w, cursor.y * h, 12, 0, 7);
   g.fillStyle = buttons.size ? '#facc15' : '#ef4444';

@@ -1,4 +1,5 @@
 import { APP_NAME, isKey } from '@lremote/core';
+import { FIELD_TRIALS } from '@lremote/core/field-trials';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, Tray, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -13,8 +14,7 @@ import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-// Tell receivers to show frames as soon as they are decoded, without the smoothing buffer used for films.
-app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
+app.commandLine.appendSwitch('force-fieldtrials', FIELD_TRIALS);
 // Use real local IPs instead of .local names, so direct links work even when the router blocks mDNS.
 // CalculateNativeWinOcclusion: Windows must not stop drawing a window because it seems covered.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');

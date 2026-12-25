@@ -151,7 +151,7 @@ export class HostSession {
       clearInterval(this.restartTimer);
       this.failTimer = this.restartTimer = undefined;
       void this.video.apply();
-      this.statsTimer ??= setInterval(() => void this.sendStats().catch((e: unknown) => console.warn('stats:', e)), 2000);
+      this.statsTimer ??= setInterval(() => void this.everySecond().catch((e: unknown) => console.warn('stats:', e)), 1000);
     } else if ((s === 'disconnected' || s === 'failed') && this.statsTimer) {
       // The route died mid-session: look for another and keep the session for up to 45 seconds.
       this.failTimer ??= setTimeout(() => this.end('link-failed'), 45_000);
@@ -263,9 +263,16 @@ export class HostSession {
     this.control.send(JSON.stringify(info));
   }
 
-  private async sendStats(): Promise<void> {
+  private async everySecond(): Promise<void> {
     if (!this.pc) return;
     const all = await this.pc.getStats() as unknown as StatsReport;
+    if (this.ended) return;
+    this.video.adapt(all);
+    if (++this.seconds % 2 === 0) await this.sendStats(all);
+  }
+  private seconds = 0;
+
+  private async sendStats(all: StatsReport): Promise<void> {
     this.relay.read(all);
     this.reportRelay(false);
     if (this.relay.spent) return this.end('relay-limit');

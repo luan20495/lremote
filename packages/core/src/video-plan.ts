@@ -6,6 +6,8 @@ export interface VideoPlan {
   maxHeight: number;
   hint: string;
   prefer: RTCDegradationPreference;
+  /** The picture may shrink on a weak network, see sharpness.ts. In sharp mode it gets slower instead. */
+  adapts: boolean;
   /** Made for a route through TURN. */
   relayed: boolean;
 }
@@ -26,9 +28,9 @@ export interface VideoFacts {
 }
 
 const BASE: Record<QualityMode, Omit<VideoPlan, 'relayed'>> = {
-  auto: { fps: 60, bitrate: 15_000_000, maxHeight: 1440, hint: 'motion', prefer: 'maintain-framerate' },
-  sharp: { fps: 60, bitrate: 30_000_000, maxHeight: 4320, hint: 'detail', prefer: 'maintain-resolution' },
-  smooth: { fps: 60, bitrate: 12_000_000, maxHeight: 1080, hint: 'motion', prefer: 'maintain-framerate' },
+  auto: { fps: 60, bitrate: 15_000_000, maxHeight: 1440, hint: 'motion', prefer: 'maintain-resolution', adapts: true },
+  sharp: { fps: 60, bitrate: 30_000_000, maxHeight: 4320, hint: 'detail', prefer: 'maintain-resolution', adapts: false },
+  smooth: { fps: 60, bitrate: 12_000_000, maxHeight: 1080, hint: 'motion', prefer: 'maintain-resolution', adapts: true },
 };
 export const MAX_FPS = 120;
 /** At most 3.6 GB an hour, 5.4 GB in sharp mode; a screen at rest takes far less. */
