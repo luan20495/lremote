@@ -2,7 +2,8 @@
  * How a session holds up when the network turns weak and strong again, always through TURN. Every picture carries the time
  * it was drawn, so its age on arrival is measured, not estimated. Needs what lab.mjs needs. Run: npm run bench:weak
  * BENCH_ONLY=<pattern> runs only the steps whose name matches, BENCH_TRACE=1 prints every second, and BENCH_HOST=<code> runs
- * in the host's page first. SIM_TRIALS=<name/value/...> replaces the WebRTC field trials.
+ * in the host's page before the first step, BENCH_FIRST=<code> before the session. BENCH_LINES=720 shows the small display,
+ * BENCH_ROUTES=1 prints the candidate pairs at the end. SIM_TRIALS=<name/value/...> replaces the WebRTC field trials.
  */
 import { spawn } from 'node:child_process';
 import { openLab, sleep } from './lab.mjs';
@@ -66,7 +67,7 @@ try {
     window.lastWire = all8;
     const room = all.find((x) => x.type === 'candidate-pair' && x.nominated && x.availableOutgoingBitrate)?.availableOutgoingBitrate;
     return (room / 1e6).toFixed(1) + (o.qualityLimitationReason === 'none' ? '' : ' ' + o.qualityLimitationReason) + ' q' + Math.round((o.qpSum - l.qpSum) / (o.framesEncoded - l.framesEncoded))
-      + ' ' + Math.round(1000 * all.find((x) => x.type === 'remote-inbound-rtp')?.roundTripTime) + 'ms ' + (o.targetBitrate / 1e6).toFixed(1) + '->' + ((o.bytesSent + o.headerBytesSent - l.bytesSent - l.headerBytesSent) * 8e-6).toFixed(1) + '->' + wire.toFixed(1) + 'Mb <' + (sim.agent.current.video.thrift.ceiling / 1e6).toFixed(1);
+      + ' ' + Math.round(1000 * all.find((x) => x.type === 'remote-inbound-rtp')?.roundTripTime) + 'ms ' + (o.targetBitrate / 1e6).toFixed(1) + '->' + ((o.bytesSent + o.headerBytesSent - l.bytesSent - l.headerBytesSent) * 8e-6).toFixed(1) + '->' + wire.toFixed(1) + 'Mb';
   })`;
   const measure = async (name, ms) => {
     await view('log.length = 0, seen.length = 0, window.t0 = performance.now()');
@@ -105,7 +106,6 @@ try {
       on = false;
       await waves;
     }],
-    ['steady 6 Mb/s', async (n) => { set({ kbit: 6000 }); await sleep(12_000); await measure(n, 60_000); }],
     ['9 Mb/s, 1 % loss', async (n) => { set({ kbit: 9000, loss: 1 }); await sleep(15_000); await measure(n, 25_000); }],
     ['50 Mb/s, busy Wi-Fi', async (n) => {
       let on = true;

@@ -71,7 +71,7 @@ Cloudflare charges 0.05 USD per GB above 1,000 GB a month and offers no cap (rea
 - Without the server, the controlled machine still stops at what was left when they last spoke.
 - Hosts older than 0.1.10 cannot count, so they get no Cloudflare TURN.
 - Through TURN everything together gets at most 8 Mb/s, 12 in sharp mode, and 2 Mb/s while the screen rests if the encoder pads. Until 0.1.14 spare packets came on top, up to 5 Mb/s on a network that loses packets.
-- `thrift.ts` stays below that while the picture is finer than anyone can see. Scrolling text takes 4 Mb/s instead of 5.
+- Tried and dropped: a lower limit while the picture is finer than anyone can see. Scrolling text then froze for 150 to 190 ms now and then, against 30, and took about as much as before.
 - When little is left of the 900 GB, the picture gets coarser instead of the session ending: 5 Mb/s below 300 GB, 3.5 below 150, 2.5 below 50.
 - A host may see the other machine's relay as an unknown address, if the message about it got lost. Until 0.1.14 such a session was neither counted nor limited. Now the viewer says how it is connected, and until it does, an unknown address counts as a relay.
 
@@ -135,6 +135,10 @@ What was wrong and what changed:
 Still true: an upload that fills the queue of the same router delays the session too, about 160 to 190 ms here. Only the router can put one before the other.
 
 **The 276 ms of 2026-12-25.** The owner's session showed 20 fps, 276 ms and 3.4 Mb/s at 09:47, and 42 fps and 73 ms eleven minutes later on the same route, with pings of 19 and 28 to 41 ms to Cloudflare from the two sides. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
+
+**Why the owner's two machines use the relay** is not known yet. `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. Asking the router to open a port (UPnP) could help in some of these cases, but it changes the owner's router, so it is their decision, and it does nothing behind a provider's shared address.
+
+**The 135 ms of 2026-12-25, 11:19**: 0.1.14 on both sides, 42 fps, 9.9 Mb/s, through the relay. 9.9 is more than the 8 the picture may take, so it included spare packets, or the relay was not recognised; 0.1.15 closes both gaps. In the simulation a steady session adds about 5 ms of waiting; 30 to 95 ms came for some seconds after the bandwidth dropped. Holding the bitrate 15 % below the last level that had filled a queue was tried for this and showed no gain, so it is not in the code.
 
 **Targets on real machines**, not yet measured: 55 to 60 fps and under 50 ms on one network; over the internet, one round trip more.
 

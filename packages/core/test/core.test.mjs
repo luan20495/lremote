@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readWheel } from '../dist/keyboard-mouse.js';
 import { RelayCount } from '../dist/relay-count.js';
 import { RestingScreen } from '../dist/resting-screen.js';
-import { videoPlan } from '../dist/video-plan.js';
+import { relayAllowance, videoPlan } from '../dist/video-plan.js';
 import { mayReconnect, reasonText } from '../dist/reasons.js';
 
 test('a wheel step counts the same at any zoom or display scaling, and a trackpad keeps its pixels', () => {
@@ -100,4 +100,8 @@ test('why a session ended, in words, and which ends are worth another try', () =
   for (const r of ['disconnected', 'offline', 'link-failed', 'host_offline']) assert.equal(mayReconnect(r), true, r);
   for (const r of ['viewer-ended', 'host-stopped', 'denied', 'revoked', 'relay-limit', undefined]) assert.equal(mayReconnect(r), false, String(r));
   for (const r of ['lost', 'offline', 'no-relay', 'relay-limit']) assert.notEqual(reasonText(r), reasonText('nonsense'), r);
+});
+
+test('the relay takes less when the month runs low, and never nothing', () => {
+  assert.deepEqual([Infinity, 900e9, 200e9, 100e9, 1e9].map(relayAllowance), [Infinity, Infinity, 5e6, 3.5e6, 2.5e6]);
 });

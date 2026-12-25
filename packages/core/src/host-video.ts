@@ -6,8 +6,7 @@ import { isRelayed } from './route.js';
 import type { StatsEntry, StatsReport } from './rtc-stats.js';
 import { RoomTest, Sharpness, type Second } from './sharpness.js';
 import { steady, type Steady } from './steady.js';
-import { relayAllowance, Thrift } from './thrift.js';
-import { videoPlan, type VideoPlan } from './video-plan.js';
+import { relayAllowance, videoPlan, type VideoPlan } from './video-plan.js';
 
 /** While nobody uses the session: enough to see that something happens over there, and for text to become sharp. */
 const SLOW_FPS = 3;
@@ -35,7 +34,6 @@ export class HostVideo {
   private readonly sharpness = new Sharpness();
   private before: { out: StatsEntry; offered: number } | null = null;
   private readonly roomTest = new RoomTest();
-  private readonly thrift = new Thrift();
   private pace: Pace = 'full';
   /** The encoder has to stay this many times below the limit, because spare packets come on top or it overshoots. */
   private excess = 1;
@@ -141,11 +139,10 @@ export class HostVideo {
     const trimmed = excess !== this.excess;
     this.excess = excess;
     const resized = this.sharpness.second(now);
-    const thrifty = this.plan.relayed && this.plan.adapts && this.thrift.second(encoded >= 10 ? now.quantiser : 0, now.used, limit);
     // WebRTC tests the network when the limit changes, so change it a little.
     const test = !this.rest.capped && this.roomTest.second(now, limit);
     if (test) this.nudge = this.nudge ? 0 : 0.01;
-    if (resized || test || thrifty || trimmed) void this.apply();
+    if (resized || test || trimmed) void this.apply();
   }
 
   /** Bits a second for everything that is sent. */
@@ -173,7 +170,7 @@ export class HostVideo {
     const p = this.sender.getParameters();
     if (!p.encodings?.length) return;
     p.degradationPreference = q.prefer;
-    p.encodings[0]!.maxBitrate = this.pace !== 'full' ? SLOW_BITRATE : this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round(Math.min((this.limit * (1 - this.nudge)) / this.excess, q.relayed && q.adapts ? this.thrift.ceiling : Infinity));
+    p.encodings[0]!.maxBitrate = this.pace !== 'full' ? SLOW_BITRATE : this.rest.capped ? Math.min(q.bitrate, RESTING_BITRATE) : Math.round((this.limit * (1 - this.nudge)) / this.excess);
     p.encodings[0]!.maxFramerate = q.fps;
     p.encodings[0]!.scaleResolutionDownBy = Math.max(1, this.height / q.maxHeight) * (q.adapts ? this.sharpness.factor : 1);
     await this.sender.setParameters(p).catch((e: unknown) => console.warn('setParameters:', e));
