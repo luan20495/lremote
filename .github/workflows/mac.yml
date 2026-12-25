@@ -1,6 +1,9 @@
-# Packages the app on a real Mac and starts it. Manual trigger only.
+# Packages the app on a real Mac and starts it. Started by hand, and by itself when this file, its test or the packaging changes.
 name: Mac package
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/mac.yml, e2e/mac-package.e2e.mjs, tools/mac-fuses.mjs]
 permissions:
   contents: read
 jobs:
