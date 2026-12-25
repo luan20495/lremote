@@ -24,7 +24,8 @@ export async function launchViewer({ data, env = {}, ...account }) {
     key: () => page.evaluate(() => c.identity.publicKey),
     /** Starts to control the first machine that takes it. `rtc`: for the RTCPeerConnection. */
     async open(rtc = {}) {
-      await page.waitForFunction(async () => (await c.reloadMe()).device.status === 'approved');
+      // waitForFunction would take the promise itself for a yes.
+      while (await page.evaluate(async () => (await c.reloadMe()).device.status !== 'approved')) await new Promise((r) => setTimeout(r, 100));
       await page.evaluate(async (rtc) => {
         window.ended = null;
         const s = (window.session = new nd.ViewerSession(c, (await c.devices()).find((d) => d.hosting), { viewerIsMac: false, rtc }));
