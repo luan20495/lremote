@@ -8,6 +8,7 @@ import { Onboarding, Pending, RecoveryCodes, SignIn } from './ui/sign-in.js';
 import { AccessNotice, AddDevice, DeviceRow, History, PendingCard } from './ui/devices.js';
 import { AskForRights } from './ui/rights.js';
 import { Permissions, SettingsPage } from './ui/settings.js';
+import { UpdateNews } from './ui/update.js';
 
 /** The two sides of this app have a link of their own each, so this window can be online while nobody can control the machine. */
 function NotWithinReach({ away }: { away: boolean }) {
@@ -61,6 +62,7 @@ function Main({ me, s, onMe, onSignOut }: { me: Me; s: Status; onMe: (me: Me) =>
       {s.settings.hosting && !s.settings.access && <AccessNotice />}
       {s.admin.supported && <AskForRights s={s} me={me} />}
       {tab === 'devices' && <>
+        <UpdateNews s={s} />
         {review.length > 0 && <div className="card warn"><h2>Những thiết bị này có phải của bạn không?</h2>
           <p><b>{review.map((d) => d.name).join(', ')}</b> do một thiết bị đã bị thu hồi duyệt vào từ trước. Không nhận ra máy nào thì bấm nút ⋯ cạnh máy đó rồi thu hồi.</p>
           <div className="row"><button onClick={() => act(client.reviewed())}>Đều là của tôi</button></div></div>}

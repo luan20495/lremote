@@ -119,9 +119,9 @@ main.devices { max-width: 980px; }
 .session { position: fixed; inset: 0; display: flex; flex-direction: column; background: #0b100e; color: #e8eeea; }
 .stage { position: relative; flex: 1; min-width: 0; min-height: 0; margin: var(--t) var(--r) 0 var(--l); overflow: hidden; }
 .surface { position: absolute; inset: 0; overflow: hidden; touch-action: none; outline: 0; -webkit-touch-callout: none; }
-.surface video { position: absolute; top: 0; left: 0; transform-origin: 0 0; max-width: none; pointer-events: none; object-fit: fill; }
+.surface video { position: absolute; top: 0; left: 0; transform-origin: 0 0; max-width: none; pointer-events: none; object-fit: fill; will-change: transform; }
 .surface video.off { visibility: hidden; }
-.arrow { position: absolute; top: 0; left: 0; pointer-events: none; }
+.arrow { position: absolute; top: 0; left: 0; pointer-events: none; will-change: transform; }
 .arrow svg { display: block; height: 100%; width: auto; overflow: visible; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .45)); }
 .arrow path { transition: fill .25s; }
 .arrow.down path { fill: #ffd15c; transition: none; }

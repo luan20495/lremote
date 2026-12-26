@@ -1,7 +1,7 @@
 import type { ViewerSession } from '@lremote/core';
 import { asNamed, FieldTyping, mainKeys, MOD_CODE, modLabel, modOrder, moreKeys, TouchPointer, type Mod, type Mode, type SingleKey } from '@lremote/core/touch';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Keyboard, useRedraw } from '../keyboard/keyboard.js';
+import { Keyboard } from '../keyboard/keyboard.js';
 import { Presses } from '../keyboard/presses.js';
 import { systemFirst } from './shortcuts.js';
 
@@ -24,14 +24,13 @@ export function useTouch({ on, session, mode, mac, size, stage, surface, video, 
   /** Our own keyboard, or the phone's with a hidden text field, for dictation, emoji and accents typed on the phone. */
   const [board, setBoard] = useState<'own' | 'phone' | null>(null);
   const typing = board !== null;
-  const redraw = useRedraw();
   const [mods, setMods] = useState<ReadonlySet<Mod>>(new Set());
   const field = useRef<HTMLTextAreaElement>(null);
   // The functions below run from DOM events, so they read current values through live instead of the render snapshot.
   const live = useRef({ mode, mods, typing, mac, board });
   live.current = { mode, mods, typing, mac, board };
 
-  const [presses] = useState(() => new Presses((code, down) => asNamed(session, (s) => s.key(code, down)), redraw));
+  const [presses] = useState(() => new Presses((code, down) => asNamed(session, (s) => s.key(code, down))));
   const held = () => modOrder(live.current.mac).filter((m) => live.current.mods.has(m)).map((m) => MOD_CODE[m]);
   const dropMods = useCallback(() => {
     if (live.current.mods.size) setMods((live.current.mods = new Set()));

@@ -3,10 +3,11 @@ import {
   type DeviceView, type DisplayInfo, type HostControl, type InputEvent, type MouseButton, type Pace, type QualityMode, type ServerMessage, type SignalPayload, type ViewerControl, type WhoAnswer,
 } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
+import { Door, type AskDoor } from './door.js';
 import { Emitter } from './emitter.js';
 import { FileLink, FileRefusal, type FileSink, WantedFiles } from './file-link.js';
 import { LinkStatsReader, type LinkStats } from './link-stats.js';
-import { hasRelay, ReachReader } from './route.js';
+import { goesDirectly, hasRelay, ReachReader } from './route.js';
 
 /** waiting: calling the other machine, which may be asking the person there. */
 export type ViewerState = 'waiting' | 'connecting' | 'connected' | 'unstable' | 'ended';
@@ -110,6 +111,8 @@ export class ViewerSession extends Emitter<Events> {
   /** Which ways in each machine has, to explain why there is no direct route. */
   private readonly reach = { mine: new ReachReader(), theirs: new ReachReader() };
   private saidRelay: boolean | null = null;
+  private readonly door: Door;
+  private doorTimer?: ReturnType<typeof setInterval>;
   /**
    * Milliseconds without mouse or keyboard after which the other machine sends only a few pictures a second, and none
    * while this page is hidden. null: never. The first input brings everything back.
@@ -134,9 +137,10 @@ export class ViewerSession extends Emitter<Events> {
   constructor(
     private readonly client: LRemoteClient,
     readonly host: DeviceView,
-    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean; /** Where a file goes that the person chose over there. Without it this app only sends. */ takeFile?(name: string, size: number): Promise<FileSink>; /** The other machine asks who is there, see who.ts in the protocol package. For a password call `client.confirmSession()` first. `challenge` is what a passkey signs. null: the person does not want to. */ whoIsThere?(session: ViewerSession, challenge: string): Promise<WhoAnswer | null> },
+    private readonly opts: { viewerIsMac: boolean; rtc?: RTCConfiguration; /** See door.ts. */ door?: AskDoor; /** This app shows the remote pointer's shape itself, see the `cursor` event. */ drawCursor?: boolean; /** Where a file goes that the person chose over there. Without it this app only sends. */ takeFile?(name: string, size: number): Promise<FileSink>; /** The other machine asks who is there, see who.ts in the protocol package. For a password call `client.confirmSession()` first. `challenge` is what a passkey signs. null: the person does not want to. */ whoIsThere?(session: ViewerSession, challenge: string): Promise<WhoAnswer | null> },
   ) {
     super();
+    this.door = new Door(opts.door, (candidate) => void this.signal({ kind: 'ice', candidate }).catch(() => undefined));
   }
 
   async start(): Promise<void> {
@@ -215,7 +219,17 @@ export class ViewerSession extends Emitter<Events> {
 
   private async onOffer(sdp: string, n?: number): Promise<void> {
     if (!this.pc) {
-      const { iceServers, relayLeft } = await this.client.ice();
+      let ice: Awaited<ReturnType<LRemoteClient['ice']>>;
+      try {
+        ice = await this.client.ice();
+      } catch (e) {
+        // The server was out of reach for a moment. That says nothing about the other machine, and is worth another try.
+        console.warn('ice:', e);
+        return this.end('disconnected');
+      }
+      const { iceServers, relayLeft } = ice;
+      // Someone pressed stop in the meantime.
+      if ((this.state as ViewerState) === 'ended') return;
       this.relaySpent = relayLeft === 0;
       this.relayOffered = hasRelay(iceServers) || hasRelay(this.opts.rtc?.iceServers);
       const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.opts.rtc }));
@@ -223,6 +237,7 @@ export class ViewerSession extends Emitter<Events> {
       pc.onicecandidate = (e) => {
         if (!e.candidate) return;
         this.reach.mine.add(e.candidate.candidate);
+        this.door.add(e.candidate.toJSON());
         void this.signal({ kind: 'ice', candidate: e.candidate.toJSON() });
       };
       pc.ontrack = (e) => {
@@ -232,6 +247,7 @@ export class ViewerSession extends Emitter<Events> {
       };
       pc.ondatachannel = (e) => this.onChannel(e.channel);
       pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
+      if (this.opts.door) this.doorTimer = setInterval(() => void goesDirectly(pc, null).then((yes) => this.door.look(yes), () => undefined), 1000);
     }
     // The search for a route starts anew, on both sides.
     this.reach.mine.clear();
@@ -325,15 +341,17 @@ export class ViewerSession extends Emitter<Events> {
     this.ctl({ t: 'view', pace });
   };
 
+  /** The remote pointer's shape now, see the `cursor` event. */
+  cursor: CursorShape | null = null;
   private onCursor(m: Extract<HostControl, { t: 'cursor' }>): void {
-    if (typeof m.id !== 'string') return this.emit('cursor', null);
+    if (typeof m.id !== 'string') return this.emit('cursor', (this.cursor = null));
     if (typeof m.png === 'string' && m.png.length < 400_000 && /^[A-Za-z0-9+/=]+$/.test(m.png)) {
       const n = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? v : or);
       if (this.shapes.size > 200) this.shapes.clear();
       this.shapes.set(m.id, { url: `data:image/png;base64,${m.png}`, x: Math.max(0, n(m.x, 0)), y: Math.max(0, n(m.y, 0)), scale: Math.max(0.5, Math.min(8, n(m.scale, 1))) });
     }
     const shape = this.shapes.get(m.id);
-    if (shape) this.emit('cursor', shape);
+    if (shape) this.emit('cursor', (this.cursor = shape));
   }
 
   private set(state: ViewerState, reason?: string, cause?: string): void {
@@ -467,6 +485,8 @@ export class ViewerSession extends Emitter<Events> {
     this.files?.ask();
   }
 
+  /** For whoever starts to listen in the middle of a second. */
+  lastStats: LinkStats | null = null;
   private async stats(): Promise<void> {
     if (!this.pc) return;
     const out = this.reader.read(await this.pc.getStats(), this.hostStats);
@@ -475,7 +495,7 @@ export class ViewerSession extends Emitter<Events> {
     if (out.route && this.control?.readyState === 'open' && (out.route === 'relay') !== this.saidRelay) this.ctl({ t: 'view', relay: (this.saidRelay = out.route === 'relay') });
     this.keepPace();
     out.pace = this.pace;
-    this.emit('stats', out);
+    this.emit('stats', (this.lastStats = out));
   }
 
   /** By the person, unless a reason is given. Also after the session broke off, when they do not want it back. */
@@ -502,6 +522,8 @@ export class ViewerSession extends Emitter<Events> {
     this.files?.close();
     this.client.keep(this.id, false);
     clearInterval(this.statsTimer);
+    clearInterval(this.doorTimer);
+    this.door.close();
     clearInterval(this.rerouteTimer);
     clearInterval(this.heartTimer);
     clearTimeout(this.failTimer);

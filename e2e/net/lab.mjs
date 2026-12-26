@@ -86,6 +86,14 @@ async function worker(name, data, ...extra) {
     args: ['--no-sandbox', '--ignore-certificate-errors', join(root, 'tools/simulator'), `--data=${data}`, '--server=https://10.9.3.2:8787', `--motion=${process.env.BENCH_MOTION ?? '1'}`, ...(name === 'viewer' ? ['--viewer'] : []), ...extra.filter(Boolean)],
   });
   const page = await app.firstWindow();
+  if (process.env.LAB_DOOR) {
+    const { RouterDoor } = await import('../../apps/desktop/dist/door-tools.mjs');
+    const door = new RouterDoor({ changed() {}, memory: { read: () => [], write() {} }, anyAddress: true });
+    await door.on();
+    if (door.state.is !== 'ready') throw new Error(`the router says ${JSON.stringify(door.state)}`);
+    await page.exposeFunction('labOpenDoor', (mine) => door.open(mine));
+    await page.exposeFunction('labCloseDoor', (inner) => door.close(inner));
+  }
   console.log('READY');
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, js } = JSON.parse(line);
@@ -101,9 +109,10 @@ async function worker(name, data, ...extra) {
 /**
  * Starts everything and signs the viewer in as window.c. Machines: 1 the host, 2 the viewer, 3 the server with the relay.
  * `packets`, `edge`: files for every packet between the machines, and for what whoever ends the encryption of the web can read.
+ * `doors`: which of these routers open ports when asked, and how: 'nat-pmp' or 'upnp', see router.mjs.
  * `routers`: puts the host and the viewer each behind a router of its own, 'steady' or 'shifting', see Reach in route.ts.
  */
-export async function openLab({ ipv6 = false, routers = null, packets = '', edge = '' } = {}) {
+export async function openLab({ ipv6 = false, routers = null, doors = [], packets = '', edge = '' } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'nd-net-'));
   const id = process.env.BENCH_ID ?? '';
   const NS = ['ndA', 'ndB', 'ndS'].map((n) => n + id);
@@ -140,6 +149,15 @@ export async function openLab({ ipv6 = false, routers = null, packets = '', edge
       sh('ip', ['netns', 'exec', home, 'sh', '-c', `ip link set lo up && ip addr add ${inside}.2/24 dev eth0 && ip link set eth0 up && ip route add default via ${inside}.1`]);
     });
 
+    /** What those routers opened and closed. */
+    const opened = [];
+    await Promise.all(doors.map((kind, i) => kind && new Promise((ok, no) => {
+      const p = spawn('ip', ['netns', 'exec', NS[i], process.execPath, join(import.meta.dirname, 'router.mjs'), kind, `192.168.${i + 1}.1`, `10.9.${i + 1}.2`], { stdio: ['ignore', 'pipe', 'inherit'] });
+      procs.push(p);
+      p.on('exit', (c) => no(new Error(`router.mjs exited with ${c}`)));
+      createInterface({ input: p.stdout }).on('line', (l) => (l === 'READY' ? ok() : opened.push(`${i + 1} ${l}`)));
+    })));
+
     for (const d of [DA, DB]) procs.push(spawn('Xvfb', [d, '-screen', '0', '1300x800x24'], { stdio: 'ignore' }));
     await sleep(1200); // Until the displays accept windows.
     const start = (ns, args, env = {}) => new Promise((ok, no) => {
@@ -157,14 +175,14 @@ export async function openLab({ ipv6 = false, routers = null, packets = '', edge
     });
     await start(NS[2], ['server'], { DATA: join(tmp, 'srv'), TURN_PID: pid, ...(edge ? { LAB_EDGE: edge } : {}) });
     const extra = process.env.BENCH_ARG ?? '';
-    const host = await start(homes[0] ?? NS[0], ['worker', 'sim', join(tmp, 'sim'), extra], { DISPLAY: DA });
+    const host = await start(homes[0] ?? NS[0], ['worker', 'sim', join(tmp, 'sim'), extra], { DISPLAY: DA, ...(doors[0] ? { LAB_DOOR: '1' } : {}) });
     const until = async (what, fn, ms = 15_000) => {
       const t = Date.now();
       while (Date.now() - t < ms) { if (await fn().catch(() => false)) return Date.now() - t; await sleep(40); }
       throw new Error(`Timed out: ${what}`);
     };
     await until('simulator', () => host('window.sim?.client.link === "online"'));
-    const view = await start(homes[1] ?? NS[1], ['worker', 'viewer', join(tmp, 'view'), extra], { DISPLAY: DB });
+    const view = await start(homes[1] ?? NS[1], ['worker', 'viewer', join(tmp, 'view'), extra], { DISPLAY: DB, ...(doors[1] ? { LAB_DOOR: '1' } : {}) });
     await until('trang xem', () => view('!!window.nd'));
     await view(`(async () => {
       window.c = new nd.LRemoteClient({ store: new nd.IndexedDbStore('v') });
@@ -177,7 +195,7 @@ export async function openLab({ ipv6 = false, routers = null, packets = '', edge
       await sleep(800);
       clean();
     };
-    return { host, view, link, until, sh, procs, NS, v6, fast, close };
+    return { host, view, link, opened, until, sh, procs, NS, v6, fast, close };
   } catch (e) {
     clean();
     throw e;

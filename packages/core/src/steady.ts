@@ -1,3 +1,5 @@
+import { fingerprint } from './second-capture.js';
+
 /**
  * Windows hands out a new picture only when the screen changes, and a hardware encoder divides its bits over the
  * pictures it expects each second. After a quiet spell it expects one, so the next picture got a whole second's worth:
@@ -10,6 +12,19 @@ export const STEADY_FPS = 30;
  * So a new picture goes out again soon. While the screen keeps moving, the next one always comes first.
  */
 const FIRST_REPEAT_MS = 20;
+/**
+ * A capture that is slower than that still moves. A repeat between every two of its pictures would take the encoder's
+ * time from the new ones, so wait until the next one is overdue, up to this long.
+ */
+const OVERDUE = 1.6;
+const LAST_FIRST_REPEAT_MS = 70;
+/** How long after a new picture to repeat it, given the times between the latest ones. */
+export function firstRepeat(gaps: readonly number[]): number {
+  const longest = Math.max(...gaps);
+  // Fewer than three say nothing yet, and a longer pause means that the screen had come to rest.
+  if (gaps.length < 3 || longest * OVERDUE > LAST_FIRST_REPEAT_MS) return FIRST_REPEAT_MS;
+  return Math.max(FIRST_REPEAT_MS, longest * OVERDUE);
+}
 
 interface Processor { readable: ReadableStream<VideoFrame> }
 interface Generator extends MediaStreamTrack { writable: WritableStream<VideoFrame> }
@@ -23,12 +38,20 @@ export interface Steady {
   track: MediaStreamTrack;
   /** New pictures so far, and all that were handed on, repeats included. */
   readonly pictures: number;
+  /** The same without those that look like the one before, which two captures of one screen give. */
+  readonly fresh: number;
+  /** Those of `source` alone. It gives one only after a change, so there were at least that many new ones, wherever on the screen. */
+  readonly own: number;
   readonly sent: number;
   /**
    * At most this many pictures a second, and after a while none at all until the screen changes. 0: none. null: as many
    * as come, and the newest one at once.
    */
   pace(fps: number | null): void;
+  /** Takes pictures from a second capture of the same screen as well, see second-capture.ts. `ended` is called if it ends by itself. */
+  join(track: MediaStreamTrack, ended: () => void): void;
+  /** Ends the second capture. */
+  part(): void;
   /** A copy of the newest picture, for another session that starts on the same screen. */
   newest(): Promise<Copy | null>;
   stop(): void;
@@ -60,8 +83,10 @@ const BORROW_MS = 150;
 export function steady(source: MediaStreamTrack, onPicture: (height: number) => void = () => undefined, like: () => Steady | null = () => null, fps = STEADY_FPS): Steady {
   const { MediaStreamTrackProcessor: Processor, MediaStreamTrackGenerator: Generator } = api();
   // Only Chromium has these, and only Chromium captures for us.
-  if (!Processor || !Generator) return { track: source, pictures: 0, sent: 0, pace: () => undefined, newest: () => Promise.resolve(null), stop: () => undefined };
-  const reader = new Processor({ track: source, maxBufferSize: 1 }).readable.getReader();
+  if (!Processor || !Generator) return { track: source, pictures: 0, fresh: 0, own: 0, sent: 0, pace: () => undefined, join: (t) => t.stop(), part: () => undefined, newest: () => Promise.resolve(null), stop: () => undefined };
+  const readerOf = (track: MediaStreamTrack) => new Processor({ track, maxBufferSize: 1 }).readable.getReader();
+  const reader = readerOf(source);
+  let other: { track: MediaStreamTrack; reader: ReturnType<typeof readerOf> } | null = null;
   const out = new Generator({ kind: 'video' });
   const writer = out.writable.getWriter();
   let last: VideoFrame | null = null;
@@ -69,7 +94,25 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
   let at = 0;
   let stamp = -Infinity;
   let stopped = false;
-  let [pictures, sent] = [0, 0];
+  let [pictures, sent, same, own] = [0, 0, 0, 0];
+  let print: number | null = null;
+  let gaps: number[] = [];
+  let newestAt = -Infinity;
+  let looking = false;
+  /** Only while there are two captures: one alone gives a picture only after a change. */
+  const look = async (frame: VideoFrame) => {
+    if (looking) return;
+    looking = true;
+    const probe = frame.clone();
+    try {
+      const now = await fingerprint(probe);
+      if (now === print) same++;
+      print = now;
+    } finally {
+      looking = false;
+      probe.close();
+    }
+  };
   let repeat: ReturnType<typeof setTimeout> | undefined;
   let slow: number | null = null;
   let repeats = 0;
@@ -107,11 +150,16 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
     if (slow === null) send(new VideoFrame(c.data, { ...c.init, timestamp: c.timestamp }), performance.now(), FIRST_REPEAT_MS);
     else if (slow) void again();
   }).catch((e: unknown) => console.warn('borrow:', e)), BORROW_MS);
-  void (async () => {
+  const pump = async (from: typeof reader) => {
     for (;;) {
-      const { done, value: frame } = await reader.read();
+      const { done, value: frame } = await from.read();
       if (done || stopped) return frame?.close();
       pictures++;
+      if (from === reader) own++;
+      const arrived = performance.now();
+      gaps = [...gaps.slice(-2), arrived - newestAt];
+      newestAt = arrived;
+      if (other) void look(frame).catch(() => undefined);
       onPicture(frame.visibleRect?.height ?? frame.codedHeight);
       last?.close();
       last = frame.clone();
@@ -124,18 +172,39 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
         if (slow) repeat = setTimeout(() => void again().catch((e: unknown) => console.warn('slow:', e)), Math.max(0, at + 1000 / slow - performance.now()));
         continue;
       }
-      // A repeat may already have used a later time.
-      if (frame.timestamp > stamp) send(frame, performance.now(), FIRST_REPEAT_MS);
+      // A repeat may already have used a later time, and a second capture counts from another moment.
+      if (from === reader && !other && frame.timestamp > stamp) send(frame, arrived, firstRepeat(gaps));
       else {
-        send(new VideoFrame(frame, { timestamp: stamp + 1 }), performance.now(), FIRST_REPEAT_MS);
+        send(new VideoFrame(frame, { timestamp: Math.max(stamp + 1, stamp + Math.round((arrived - at) * 1000)) }), arrived, firstRepeat(gaps));
         frame.close();
       }
     }
-  })().catch(() => undefined);
+  };
+  void pump(reader).catch(() => undefined);
+  const part = () => {
+    const was = other;
+    other = null;
+    print = null;
+    void was?.reader.cancel().catch(() => undefined);
+    was?.track.stop();
+  };
   return {
     track: out,
     get pictures() { return pictures; },
+    get fresh() { return pictures - same; },
+    get own() { return own; },
     get sent() { return sent; },
+    join(track, ended) {
+      part();
+      if (stopped) return track.stop();
+      const joined = (other = { track, reader: readerOf(track) });
+      void pump(joined.reader).catch(() => undefined).then(() => {
+        if (other !== joined) return;
+        part();
+        ended();
+      });
+    },
+    part,
     pace(next) {
       if (next === slow) return;
       slow = next;
@@ -156,6 +225,7 @@ export function steady(source: MediaStreamTrack, onPicture: (height: number) => 
     stop() {
       if (stopped) return;
       stopped = true;
+      part();
       clearTimeout(borrow);
       clearTimeout(repeat);
       last?.close();

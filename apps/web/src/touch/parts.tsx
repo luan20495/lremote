@@ -1,8 +1,33 @@
 import { GESTURES, type Mode } from '@lremote/core/touch';
-import { useRef, useState } from 'react';
+import type { CursorShape, ViewerSession } from '@lremote/core';
+import { useEffect, useRef, useState } from 'react';
 
-/** Outline of the usual arrow pointer. Its tip touches the top-left corner of the box, which sits on the click point. */
-export const Arrow = () => (
+/** Width and height of a PNG given as a data: URL, from its first bytes. */
+export function pngSize(url: string): { w: number; h: number } | null {
+  try {
+    const head = atob(url.slice(url.indexOf(',') + 1, url.indexOf(',') + 33));
+    const at = (i: number) => [0, 1, 2, 3].reduce((n, k) => n * 256 + head.charCodeAt(i + k), 0);
+    const [w, h] = [at(16), at(20)];
+    return head.startsWith('\x89PNG') && w > 0 && h > 0 && w <= 512 && h <= 512 ? { w, h } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pointer in the shape it has over there, so a text field or a link shows before the picture arrives. Its click point
+ * touches the top-left corner of the box. The usual arrow until the shape is known, and while it is hidden over there,
+ * because on a phone nothing else says where a tap will land.
+ */
+export function Arrow({ session }: { session: ViewerSession }) {
+  const [shape, setShape] = useState<CursorShape | null>(session.cursor);
+  useEffect(() => session.on('cursor', setShape), [session]);
+  const size = shape && pngSize(shape.url);
+  if (!shape || !size) return <Usual />;
+  const [w, h] = [size.w / shape.scale, size.h / shape.scale];
+  return <svg viewBox="0 0 12.4 19.4" aria-hidden="true"><image href={shape.url} x={-shape.x / shape.scale} y={-shape.y / shape.scale} width={w} height={h} /></svg>;
+}
+const Usual = () => (
   <svg viewBox="0 0 12.4 19.4" aria-hidden="true"><path d="M.6.6v15.6l3.7-3.3 2.5 5.9 2.5-1.1-2.5-5.7h5z" fill="#fff" stroke="#101614" strokeWidth="1.2" strokeLinejoin="round" /></svg>
 );
 /** Floating group in full screen: opens the keyboard and the toolbar. Draggable, so it never blocks a spot the user needs. */

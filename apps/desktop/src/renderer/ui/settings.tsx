@@ -2,10 +2,15 @@ import { APP_NAME, passwordProblem, qrPath, type Me } from '@lremote/core';
 import { useEffect, useState } from 'react';
 import { desktop, type Status } from '../desktop-api.js';
 import { client, CodeField, Confirm, Dialog, errorText, Password, PASSWORD_HINT } from './common.js';
+import { DoorSetting } from './door.js';
 import { RightsSetting } from './rights.js';
 import { AccessLine, RelayLine, ResetPassword, ServerAddress } from './server.js';
+import { TunnelSetting } from './tunnel.js';
+import { UpdateCard } from './update.js';
 
 export function Permissions({ s }: { s: Status }) {
+  const [names, setNames] = useState<Awaited<ReturnType<typeof desktop.info>>['macNames']>();
+  useEffect(() => void desktop.info().then((i) => setNames(i.macNames)), []);
   if (!s.permissions.needed) return null;
   const Row = ({ ok, kind, title, why }: { ok: boolean; kind: 'screen' | 'input'; title: string; why: string }) => (
     <div className="device"><span className={`dot ${ok ? 'on' : ''}`} /><div className="grow"><div className="name">{title}</div><div className="muted small">{why}</div></div>
@@ -13,8 +18,8 @@ export function Permissions({ s }: { s: Status }) {
   );
   return (
     <div>
-      <Row ok={s.permissions.screen} kind="screen" title="Ghi màn hình" why={`Để thiết bị khác thấy màn hình. macOS có thể đòi mở lại ${APP_NAME}.`} />
-      <Row ok={s.permissions.input} kind="input" title="Trợ năng" why="Để thiết bị khác dùng được chuột và bàn phím." />
+      <Row ok={s.permissions.screen} kind="screen" title={names?.screen.title ?? 'Ghi màn hình'} why={`Để thiết bị khác thấy màn hình. macOS có thể đòi mở lại ${APP_NAME}.`} />
+      <Row ok={s.permissions.input} kind="input" title={names?.input.title ?? 'Trợ năng'} why={`Để thiết bị khác dùng được chuột và bàn phím.${!s.permissions.input && names?.input.how ? ` ${names.input.how}` : ''}`} />
     </div>
   );
 }
@@ -128,11 +133,14 @@ export function SettingsPage({ s, me, onMe, onSignOut }: { s: Status; me: Me; on
         <label className="check"><input type="checkbox" checked={s.settings.files} onChange={(e) => void desktop.setSettings({ files: e.target.checked })} /><span>Cho gửi và nhận file khi đang điều khiển<br /><span className="muted small">File gửi tới nằm trong thư mục Tải về, không bao giờ ghi đè. Máy này chỉ gửi đi file được chọn trên chính màn hình của nó.</span></span></label>
         <label className="check"><input type="checkbox" checked={s.autostart} onChange={(e) => void desktop.setAutostart(e.target.checked)} /><span>Mở {APP_NAME} khi đăng nhập vào máy</span></label>
         <label className="check"><input type="checkbox" checked={s.settings.keepAwake} onChange={(e) => void desktop.setSettings({ keepAwake: e.target.checked })} /><span>Không cho máy ngủ, để vào được khi vắng mặt<br /><span className="muted small">Màn hình vẫn tắt như thường. Laptop đóng nắp vẫn có thể ngủ.</span></span></label>
+        <DoorSetting s={s} />
         <Permissions s={s} />
         {s.admin.supported && <RightsSetting s={s} me={me} />}</div>
+      <UpdateCard s={s} />
       <div className="card"><h2>Máy chủ</h2><ServerAddress as="main" /><ServerAddress as="alt" />
         {s.server && <div className="row"><button onClick={() => void desktop.serverConfig()}>Cấu hình qua internet</button>{!s.service.on && <button disabled={s.service.busy} onClick={() => void desktop.stopServer()}>Ngừng làm máy chủ</button>}</div>}
         {s.service.supported && (s.server || s.service.on || s.service.busy) && <Service s={s} />}
+        {s.server && <TunnelSetting s={s} />}
         {s.server && <AccessLine server={s.server} />}
         <RelayLine here={!!s.server} />
         {s.server && <p className="muted small">{s.server.tunnel ? <>Địa chỉ cho Cloudflare Tunnel trên máy này: <span className="code">http://127.0.0.1:{s.server.tunnel}</span></> : 'Cổng 8788 đang có chương trình khác dùng, nên chưa đi qua Cloudflare Tunnel được.'}</p>}</div>

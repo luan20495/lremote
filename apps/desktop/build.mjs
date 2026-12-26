@@ -10,7 +10,9 @@ const node = { ...common, platform: 'node', target: 'node24', format: 'esm', out
 // Passwords are hashed in a worker thread. Its code goes into the server as text, because a worker cannot start from a file in the app's archive.
 const hashWorker = (await build({ bundle: true, write: false, minify: true, platform: 'node', target: 'node24', format: 'cjs', logLevel: 'warning', entryPoints: ['../server/src/hash-worker.ts'] })).outputFiles[0].text;
 await Promise.all([
-  build({ ...node, entryPoints: { main: 'src/main/main.ts', 'input-process': 'src/main/input-process.ts', 'cursor-process': 'src/main/cursor-process.ts', 'mac-keys-process': 'src/main/mac-keys-process.ts', selftest: 'src/main/input/selftest.ts', 'input.test': 'src/main/input/input.test.ts', 'file-store.test': 'src/main/file-store.test.ts', 'server-env.test': 'src/main/server-env.test.ts' } }),
+  // For tools/sign-update.mjs and e2e/net, so that they and the app agree on the formats.
+  build({ ...node, entryPoints: { 'update-tools': 'src/main/update/tools.ts', 'door-tools': 'src/main/door/door.ts' } }),
+  build({ ...node, entryPoints: { main: 'src/main/main.ts', 'input-process': 'src/main/input-process.ts', 'cursor-process': 'src/main/cursor-process.ts', 'mac-keys-process': 'src/main/mac-keys-process.ts', selftest: 'src/main/input/selftest.ts', 'input.test': 'src/main/input/input.test.ts', 'file-store.test': 'src/main/file-store.test.ts', 'server-env.test': 'src/main/server-env.test.ts', 'update.test': 'src/main/update/update.test.ts', 'small.test': 'src/main/small.test.ts', 'door.test': 'src/main/door/door.test.ts' } }),
   // The embedded server, so trying it on a local network takes a single app.
   build({
     ...node, entryPoints: { server: 'src/main/server-entry.ts', service: 'src/main/service-entry.ts' }, external: ['electron', '@electric-sql/pglite', 'pg-native', '@nestjs/microservices', '@nestjs/microservices/*', '@nestjs/websockets', '@nestjs/websockets/*', 'class-transformer', 'class-transformer/*', 'class-validator'],

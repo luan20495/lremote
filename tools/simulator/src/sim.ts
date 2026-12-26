@@ -76,6 +76,22 @@ function drawTerminal(w: number, h: number): void {
   g.fillText(`${'|/-\\'[printed.turn % 4]} working, ${printed.turn} steps`, 24, 40 + (rows - 1) * 20);
 }
 
+/** A desktop on which every press opens or closes a window full of text, with a yellow corner that shows when all of it has arrived. */
+let opened = 0;
+function drawWindow(w: number, h: number): void {
+  if (wall?.width !== w || wall.height !== h) wall = filmPicture(w, h, 3);
+  g.drawImage(wall, 0, 0);
+  if (!(opened % 2)) return;
+  const [x, y, ww, wh] = [w * 0.1, h * 0.08, w * 0.8, h * 0.84];
+  g.fillStyle = '#f8fafc';
+  g.fillRect(x, y, ww, wh);
+  g.font = '15px system-ui';
+  g.fillStyle = '#1e293b';
+  for (let i = 0; i * 21 < wh - 60; i++) g.fillText(`${(((i + opened * 50) * 2654435761) % 4294967296).toString(36)} `.repeat(3 + ((i * 7) % 14)), x + 20, y + 40 + i * 21, ww - 40);
+  g.fillStyle = '#facc15';
+  g.fillRect(x + ww - 90, y + wh - 90, 80, 80);
+}
+
 /** For tests: a screen on which nothing changes, not even the clock. */
 let frozen = false;
 function draw(): void {
@@ -128,6 +144,7 @@ function draw(): void {
     g.drawImage(film[i < 30 ? i : 58 - i]!, 40, 370);
   }
   if (get('motion') === 'terminal') drawTerminal(w, h);
+  if (get('motion') === 'window') drawWindow(w, h);
   if (get('stamp')) {
     // The time this was drawn, as 16 black or white squares, so that a test can tell how old a picture is when it arrives.
     const now = Date.now();
@@ -152,7 +169,10 @@ function apply(id: string, e: InputEvent): void {
   const { keys, buttons } = seat;
   if (e.t === 'm' || e.t === 'b') cursor = { x: e.x, y: e.y };
   if (e.t === 'b') {
-    if (e.d) buttons.add(e.b);
+    if (e.d) {
+      buttons.add(e.b);
+      opened++;
+    }
     else if (buttons.delete(e.b)) clicks++;
   } else if (e.t === 'w') scroll += e.dy;
   else if (e.t === 'x') text += e.s;
@@ -174,7 +194,7 @@ function apply(id: string, e: InputEvent): void {
 }
 
 const screens = new SharedCapture(async (_id, fps) => {
-  if (get('motion') !== 'still') return canvas.captureStream(fps);
+  if (get('motion') !== 'still' && get('motion') !== 'window') return canvas.captureStream(fps);
   const stream = canvas.captureStream(0);
   captured = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
   draw();
@@ -243,7 +263,15 @@ const testBytes = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 7
 const sumOf = (b: Uint8Array) => b.reduce((n, x) => (n * 31 + x) >>> 0, 0);
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote-sim'), role: 'host' });
-const agent = new HostAgent(client, bridge, { platform: get('platform') });
+/** e2e/net/lab.mjs answers for the router. */
+const lab = window as unknown as { labOpenDoor?(mine: { address: string; port: number }[]): Promise<{ address: string; port: number; inner: number } | null>; labCloseDoor(inner: number): void };
+const agent = new HostAgent(client, bridge, {
+  platform: get('platform'),
+  door: async (mine) => {
+    const d = await lab.labOpenDoor?.(mine);
+    return d ? { address: d.address, port: d.port, close: () => lab.labCloseDoor(d.inner) } : null;
+  },
+});
 Object.assign(window, { sim: { client, password: get('password'), agent, received, testBytes, sumOf, askWho: (on: boolean) => { asksWho = on; answers.clear(); }, takeFiles: (on: boolean) => { takesFiles = on; void agent.refreshInfo(); }, freeze: (on: boolean) => (frozen = on), state: () => ({ text, clip, cursor, clicks, scroll, keys: held((s) => s.keys), buttons: held((s) => s.buttons), shown: shown.id, controlled: controlled() }) } });
 
 async function signIn(): Promise<void> {

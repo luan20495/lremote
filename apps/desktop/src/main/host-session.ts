@@ -1,10 +1,11 @@
 import { APP_NAME, type Consent, type DisplayInfo, type InputEvent } from '@lremote/core';
-import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, MessageChannelMain, powerSaveBlocker, screen, systemPreferences, utilityProcess, type Display, type MessagePortMain, type UtilityProcess } from 'electron';
+import { BrowserWindow, clipboard, desktopCapturer, ipcMain, MessageChannelMain, powerSaveBlocker, screen, systemPreferences, utilityProcess, type Display, type MessagePortMain, type UtilityProcess } from 'electron';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { createBackend, Crew, Injector, type Backend, type Rect } from './input/index.js';
 import type { FromCursor } from './cursor-process.js';
 import type { FromInput, ToInput } from './input-process.js';
+import { macPermissionNames } from './mac-names.js';
 import { settings } from './settings.js';
 import { listNames } from './names.js';
 import { Sign } from './sign.js';
@@ -289,11 +290,10 @@ export async function requestPermission(kind: unknown): Promise<string | null> {
   if (process.platform !== 'darwin') return null;
   if (kind === 'input') {
     systemPreferences.isTrustedAccessibilityClient(true);
-    return 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+    return macPermissionNames(process.getSystemVersion()).inputLink;
   }
   // Call it once so macOS lists the app under Screen Recording.
   await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
   return 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
 }
 
-export const appVersion = () => app.getVersion();

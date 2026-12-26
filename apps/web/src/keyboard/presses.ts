@@ -33,9 +33,9 @@ export class Presses {
   private latchedAt = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly send: (code: string, down: boolean) => void;
-  private readonly changed: () => void;
+  /** Runs after a modifier or Caps Lock changed, so the keyboard can be drawn again. */
+  changed: () => void;
 
-  /** `changed` runs after a modifier or Caps Lock changed, so the keyboard can be drawn again. */
   constructor(send: (code: string, down: boolean) => void, changed: () => void = () => {}) {
     this.send = send;
     this.changed = changed;

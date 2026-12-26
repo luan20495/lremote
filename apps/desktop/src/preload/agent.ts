@@ -21,6 +21,7 @@ ipcRenderer.on('host:input-port', (e, id: string) => {
 });
 contextBridge.exposeInMainWorld('host', {
   displays: call('host:displays'),
+  allowSecond: call('host:allow-second'),
   consent: call('host:consent'),
   begin: (id: string, p: unknown, onGuard: (m: unknown) => void) => {
     closeWay(id);
@@ -50,6 +51,8 @@ contextBridge.exposeInMainWorld('host', {
   filesEnabled: call('host:files-enabled'),
   pickFiles: call('host:pick-files'),
   files: fileCalls(ipcRenderer),
+  openDoor: call('door:open'),
+  closeDoor: call('door:close'),
   watchCursor: send('host:watch-cursor'),
   onCursor: (fn: (c: unknown) => void) => void ipcRenderer.on('host:cursor', (_e, c) => fn(c)),
   writeClipboard: send('host:clip-write'),

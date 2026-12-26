@@ -3,6 +3,7 @@ import { isPrivate, sameSubnet } from './network.js';
 import { RESTING_BITRATE, RestingScreen } from './resting-screen.js';
 import { isRelayed } from './route.js';
 import type { StatsEntry, StatsReport } from './rtc-stats.js';
+import { SecondCapture } from './second-capture.js';
 import { RoomTest, Sharpness, type Second } from './sharpness.js';
 import { steady, type Steady } from './steady.js';
 import { relayAllowance, videoPlan, type VideoPlan } from './video-plan.js';
@@ -31,7 +32,8 @@ export class HostVideo {
   private height = 0;
   private last: StatsEntry | null = null;
   private readonly sharpness = new Sharpness();
-  private before: { out: StatsEntry; offered: number; changed: number } | null = null;
+  private readonly helper = new SecondCapture();
+  private before: { out: StatsEntry; offered: number; changed: number; own: number } | null = null;
   /** What the viewer may see of it, to tell a weak network from a weak machine. */
   private latest: Second | null = null;
   private readonly roomTest = new RoomTest();
@@ -46,6 +48,8 @@ export class HostVideo {
 
   constructor(private readonly on: {
     capture(displayId: string, fps: number): Promise<MediaStream>;
+    /** One more capture of the same screen that runs beside the first, null where that brings nothing. */
+    second(displayId: string, fps: number): Promise<MediaStream | null>;
     /** There is no way to get a picture any more. */
     lost(): void;
     /** Another session that shows the same screen already. */
@@ -164,20 +168,27 @@ export class HostVideo {
     const out = values.find((x) => x.type === 'outbound-rtp' && x.kind === 'video');
     const pair = all.get(values.find((x) => x.type === 'transport')?.selectedCandidatePairId);
     if (!out || !this.feed) return;
-    if (this.pace !== 'full') return void (this.before = null);
+    if (this.pace !== 'full') {
+      this.feed.part();
+      this.helper.reset();
+      return void (this.before = null);
+    }
     const before = this.before;
-    const { sent: offered, pictures: changed } = this.feed;
-    this.before = { out, offered, changed };
+    const { sent: offered, fresh: changed, own } = this.feed;
+    this.before = { out, offered, changed, own };
     // The encoder starts counting anew when the capture was swapped.
     if (!before || out.framesEncoded < before.out.framesEncoded || offered < before.offered) return;
     const encoded = out.framesEncoded - before.out.framesEncoded;
     const now: Second = {
       quantiser: encoded > 0 && out.qpSum !== undefined ? (out.qpSum - before.out.qpSum) / encoded : null,
-      offered: offered - before.offered, encoded, changed: changed - before.changed,
+      offered: offered - before.offered, encoded, changed: Math.max(changed - before.changed, own - before.own),
       used: ((out.bytesSent - before.out.bytesSent) * 8000) / (out.timestamp - before.out.timestamp),
       room: pair?.availableOutgoingBitrate ?? null,
     };
     this.latest = now;
+    const help = this.helper.second({ fresh: now.changed, encoded: now.offered > 0 ? now.changed * Math.min(1, encoded / now.offered) : 0 }, this.captureFps);
+    if (help === 'start') void this.speedUp().catch((e: unknown) => console.warn('second capture:', e));
+    else if (help === 'stop') this.feed.part();
     const limit = this.limit;
     const over = now.used / limit;
     const excess = over > 1.02 ? Math.min(2, this.excess * Math.min(over, 1.2) ** 0.7) : over < 0.85 ? Math.max(1, this.excess * 0.98) : this.excess;
@@ -188,6 +199,15 @@ export class HostVideo {
     const test = !this.rest.capped && this.roomTest.second(now, limit);
     if (test) this.nudge = this.nudge ? 0 : 0.01;
     if (resized || test || trimmed) void this.apply();
+  }
+
+  private async speedUp(): Promise<void> {
+    const feed = this.feed;
+    const more = await this.on.second(this.displayId, this.captureFps).catch((e: unknown) => (console.warn('second capture:', e), null));
+    if (!more) return;
+    // Another display, a pause or the end of the session in the meantime.
+    if (this.closed || this.feed !== feed || this.pace !== 'full' || !this.helper.active) return stopStream(more);
+    feed?.join(more.getVideoTracks()[0]!, () => this.helper.broke());
   }
 
   /** Bits a second for everything that is sent. */
@@ -273,6 +293,7 @@ export class HostVideo {
       }
       this.feed?.stop();
       this.feed = feed;
+      this.helper.reset();
       if (this.pace !== 'full') feed.pace(this.pace === 'slow' ? SLOW_FPS : 0);
       if (this.stream) stopStream(this.stream);
       this.stream = next;

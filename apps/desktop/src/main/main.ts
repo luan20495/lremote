@@ -5,7 +5,7 @@ import { X509Certificate } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { appVersion, HostControl, permissions, requestPermission } from './host-session.js';
+import { HostControl, permissions, requestPermission } from './host-session.js';
 import { adminInput, changeAdminInput, listedDevices } from './admin-input.js';
 import { askServer, changeService, localServer, serverConfigFile, serverSettings, serviceStatus, startLocalServer, stopLocalServer, withService } from './local-server.js';
 import { useDataFolder } from './data-folder.js';
@@ -15,6 +15,11 @@ import { askForPass } from './pass.js';
 import { askPerson } from './who.js';
 import type { FromMacKeys } from './mac-keys-process.js';
 import { accessUndecided, cleanPatch, saveSettings, settings } from './settings.js';
+import { macPermissionNames } from './mac-names.js';
+import { Tunnel } from './tunnel.js';
+import { RELEASES, VERSION } from './update/place.js';
+import { Updater } from './update/updater.js';
+import { DoorService } from './door/service.js';
 import { DIST, ORIGIN, pageUrl, preload } from './windows.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -58,7 +63,11 @@ const host = new HostControl({
   cursor: (c) => agent?.webContents.send('host:cursor', c),
 });
 
-const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), admin: adminInput(), autostart: app.getLoginItemSettings().openAtLogin });
+const status = () => ({ settings: { ...settings(), pins: undefined }, permissions: permissions(), controlledBy: host.controlledBy, agent: agentState, server: localServer(), service: serviceStatus(), admin: adminInput(), autostart: app.getLoginItemSettings().openAtLogin, update: updater.state, tunnel: tunnel.status, door: door.state });
+const door = new DoorService(() => broadcast(), (e) => ([...remotes].some((r) => r.webContents === e.sender) || (fromAgent(e.sender) && !!host.controlledBy)) && !!e.senderFrame?.url.startsWith(`${ORIGIN}/`), (w) => (fromAgent(w) ? 8 : 2));
+/** The server's listener for the tunnel, inside this app or in the service. */
+const tunnel = new Tunnel(() => localServer()?.tunnel ?? null, () => broadcast());
+const updater = new Updater({ changed: () => broadcast(), closing: () => { quitting = true; stopSession(); } }, () => settings().lookForUpdates);
 /** Every window looks at its link to the server now, instead of waiting for its next try. */
 const wake = () => {
   agent?.webContents.send('host:resume');
@@ -69,7 +78,13 @@ const broadcast = () => {
   const up = !!localServer();
   if (up && !serverUp) wake();
   serverUp = up;
-  ui?.webContents.send('status', status());
+  try {
+    tunnel.follow();
+  } catch (e) {
+    // Whatever it is, the windows must still hear how things stand.
+    console.error('tunnel:', e);
+  }
+  if (!quitting) ui?.webContents.send('status', status());
 };
 
 // --- Windows ---
@@ -253,10 +268,11 @@ function listen<A extends unknown[]>(who: (w: WebContents) => boolean, channel: 
 }
 
 const PLATFORM = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux';
-handle(fromUi, 'app:info', () => ({ platform: PLATFORM, name: hostname().replace(/\.local$/, ''), version: appVersion() }));
+handle(fromUi, 'app:info', () => ({ platform: PLATFORM, name: hostname().replace(/\.local$/, ''), version: VERSION, ...(process.platform === 'darwin' ? { macNames: macPermissionNames(process.getSystemVersion()) } : {}) }));
 handle(fromUi, 'app:status', status);
 handle(fromUi, 'app:settings', (p: unknown) => {
   const patch = cleanPatch(p);
+  if (patch.lookForUpdates === false && settings().lookForUpdates && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
   if (((patch.access === 'direct' && settings().access !== 'direct') || (patch.askWho === false && settings().askWho)) && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi đổi ngay trên máy này.');
   const { hosting, ...rest } = patch;
   saveSettings(rest);
@@ -367,6 +383,29 @@ handle(fromUi, 'app:permission', async (kind: unknown) => {
 });
 handle(fromUi, 'app:identity-changed', () => restartAgent());
 // Asked for by a person who reads that this machine is out of reach. A session that goes on without the server must not end by it.
+/** Opens this machine's server to the internet, so only for someone who sits here. Closing it works from anywhere. */
+handle(fromUi, 'app:tunnel', (on: unknown) => {
+  if (on === true && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi bật ngay trên máy này.');
+  saveSettings({ tunnel: on === true });
+  broadcast();
+});
+handle(fromUi, 'app:tunnel-config', async () => {
+  if (!ui || host.controlledBy) return;
+  const { filePaths } = await dialog.showOpenDialog(ui, { title: 'Chọn tệp cấu hình của đường hầm', properties: ['openFile'], filters: [{ name: 'YAML', extensions: ['yml', 'yaml'] }] });
+  if (!filePaths[0] || host.controlledBy) return;
+  saveSettings({ tunnelConfig: filePaths[0] });
+  tunnel.stop();
+  broadcast();
+});
+/** Changes something on this person's router, so only for someone who sits here. Switching it off works from anywhere. */
+handle(fromUi, 'app:door', async (on: unknown) => {
+  if (on === true && host.controlledBy) throw new Error('Máy đang bị điều khiển từ xa. Kết thúc phiên rồi bật ngay trên máy này.');
+  await door.set(on === true);
+});
+handle(fromUi, 'app:look-for-update', () => updater.look(true));
+/** Also from afar: it takes nothing but a newer version signed by the maker, and gives nobody more rights. */
+handle(fromUi, 'app:update', () => updater.install());
+handle(fromUi, 'app:releases', () => shell.openExternal(RELEASES));
 handle(fromUi, 'app:reach-again', () => {
   if (!host.controlledBy) restartAgent();
 });
@@ -443,6 +482,18 @@ handle(fromUi, 'clip:read', () => clipboard.readText());
 handle(fromUi, 'clip:write', (t: unknown) => typeof t === 'string' && clipboard.writeText(t));
 
 handle(fromAgent, 'host:displays', () => host.displays());
+/** The display that the next getDisplayMedia() of the agent window may capture. */
+let secondTimer: NodeJS.Timeout | undefined;
+let second: Awaited<ReturnType<typeof host.displays>>[number] | null = null;
+handle(fromAgent, 'host:allow-second', async (id: unknown) => {
+  // Never without the sign, which is there from begin() on.
+  second = process.platform !== 'darwin' && host.controlledBy ? (await host.displays()).find((d) => d.id === id) ?? null : null;
+  if (!host.controlledBy) second = null;
+  // It is asked for at once; later it would be somebody else's.
+  clearTimeout(secondTimer);
+  secondTimer = setTimeout(() => (second = null), 5000);
+  return !!second;
+});
 handle(fromAgent, 'host:consent', (p: Parameters<typeof host.consent>[0]) => host.consent(p));
 handle(fromAgent, 'host:begin', (id: string, p: Parameters<typeof host.begin>[1]) => agent?.webContents.postMessage('host:input-port', id, [host.begin(id, p)]));
 handle(fromAgent, 'host:display', (id: string, displayId: string) => host.setDisplay(id, displayId));
@@ -490,6 +541,15 @@ else {
   app.on('before-quit', () => {
     quitting = true;
     host.end();
+    tunnel.end();
+    updater.quit();
+  });
+  // A port in the router is worth a moment more. Asked again, it holds none.
+  app.on('will-quit', (e) => {
+    const closing = door.end();
+    if (!closing) return;
+    e.preventDefault();
+    void closing.finally(() => app.exit());
   });
   app.on('window-all-closed', () => {
     if (!settings().hosting && !settings().runServer) app.quit();
@@ -505,6 +565,7 @@ else {
     }
     // Awake after sleep: the old link is dead, so reopen it at once instead of waiting.
     powerMonitor.on('resume', wake);
+    powerMonitor.on('resume', () => door.lookAgain());
     protocol.handle('app', (req) => {
       const u = new URL(req.url);
       const file = u.pathname.slice(1);
@@ -518,17 +579,26 @@ else {
       !!w && ((fromAgent(w) && ['media', 'display-capture'].includes(p)) || (fromUi(w) && ['fullscreen', 'keyboardLock', 'pointerLock'].includes(p)));
     ses.setPermissionRequestHandler((w, p, cb) => cb(allow(w, p)));
     ses.setPermissionCheckHandler((w, p) => allow(w, p));
+    ses.setDisplayMediaRequestHandler((r, cb) => {
+      const d = agent && r.frame === agent.webContents.mainFrame && host.controlledBy ? second : null;
+      second = null;
+      // Null: the request fails, and the session goes on with one capture.
+      cb(d ? { video: { id: d.sourceId, name: d.label } } : (null as unknown as Electron.Streams));
+    });
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     fixAutostart();
     tray = new Tray(nativeImage.createFromPath(join(DIST, 'tray.png')));
     tray.on('double-click', showUi);
     updateTray();
+    tunnel.endLeftOver();
     const up = settings().runServer ? startLocalServer(broadcast).catch((e: Error) => console.error(e.message)) : Promise.resolve();
     // A service may still be starting; the receiving side keeps trying by itself.
     void (settings().service ? Promise.resolve() : up).then(startAgent);
     if (accessUndecided()) showUi();
     else if (!process.argv.includes('--hidden') && !app.getLoginItemSettings().wasOpenedAtLogin) showUi();
     setInterval(watchAgent, 5000);
+    updater.start();
+    door.start();
     // macOS does not tell us when permissions change in System Settings.
     let last = JSON.stringify(permissions());
     setInterval(() => {

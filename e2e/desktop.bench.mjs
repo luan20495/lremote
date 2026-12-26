@@ -3,7 +3,8 @@
  * `npm run bench:desktop` takes about 40 seconds.
  * - Linux: each app has its own Xvfb display. Needs Xvfb.
  * - Windows and Mac: both apps share the screen, so B's small window is part of the picture, and pointer latency is skipped.
- * BENCH_ROOT measures another built checkout, BENCH_SIZE sets the Linux display, BENCH_QUALITY picks auto, sharp or smooth.
+ * BENCH_CONTENT=scroll is a picture that costs little to draw; clicks are not measured then.
+ * BENCH_ROOT measures another built checkout, BENCH_VIEW makes the viewer's window this wide, BENCH_SETTLE waits longer before measuring, BENCH_TRACE prints every second, BENCH_SIZE sets the Linux display, BENCH_QUALITY picks auto, sharp or smooth.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -103,7 +104,8 @@ async function pointer(remote) {
 
 let code = 0;
 try {
-  procs.push(spawn(electronPath, [...flags, join(here, 'bench/content.mjs')], { env: env(displays[0]), stdio: 'ignore' }));
+  const light = process.env.BENCH_CONTENT === 'scroll';
+  procs.push(spawn(light ? process.execPath : electronPath, light ? [join(here, 'bench/scroll.mjs')] : [...flags, join(here, 'bench/content.mjs')], { env: env(displays[0]), stdio: 'ignore' }));
   const A = await launch('A', displays[0]);
   await account(A, 'A', true);
   await A.ui.getByRole('button', { name: 'Đã lưu' }).click();
@@ -125,7 +127,7 @@ try {
   await B.app.evaluate(({ BrowserWindow, screen }, [linux, W, H]) => {
     const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/remote.html'));
     const { workArea: a } = screen.getPrimaryDisplay();
-    w.setBounds(linux ? { x: 0, y: 0, width: W, height: H } : { x: a.x, y: a.y + a.height - 320, width: 520, height: 320 });
+    w.setBounds(linux ? { x: 0, y: 0, width: Math.min(W, Number(process.env.BENCH_VIEW ?? W)), height: Math.min(H, Math.round(Number(process.env.BENCH_VIEW ?? W) * H / W)) } : { x: a.x, y: a.y + a.height - 320, width: 520, height: 320 });
     if (!linux) w.setAlwaysOnTop(true);
   }, [linux, W, H]);
   if (process.env.BENCH_QUALITY) await remote.evaluate((q) => session.setQuality(q), process.env.BENCH_QUALITY);
@@ -137,8 +139,15 @@ try {
     window.log = [];
     session.on('stats', (s) => log.push(s));
   });
-  await sleep(4000); // Let the bandwidth estimate settle.
-  const hostStats = () => agent.evaluate(async () => { const o = {}; (await pc.getStats()).forEach((s) => { if (s.type === 'media-source' && s.kind === 'video') o.src = s; if (s.type === 'outbound-rtp' && s.kind === 'video') o.out = s; if (s.type === 'codec') o.codec = s; }); return o; });
+  // Let the bandwidth estimate settle, and a second capture start where one is needed.
+  const settle = Number(process.env.BENCH_SETTLE ?? 4);
+  for (let i = 0; i < settle; i++) {
+    await sleep(1000);
+    if (!process.env.BENCH_TRACE) continue;
+    const v = await agent.evaluate(() => { const v = window.agent.sessions[0].video; return { new: v.latest?.changed, encoded: v.latest?.encoded, quantiser: Math.round(v.latest?.quantiser ?? 0), smaller: v.sharpness.factor, 'second capture': v.helper?.state }; });
+    console.log(i + 1, JSON.stringify(v));
+  }
+  const hostStats = () => agent.evaluate(async () => { const o = {}; (await pc.getStats()).forEach((s) => { if (s.type === 'media-source' && s.kind === 'video') o.src = s; if (s.type === 'outbound-rtp' && s.kind === 'video') o.out = s; if (s.type === 'codec') o.codec = s; }); const f = window.agent.sessions[0].video.feed; o.fresh = f.fresh ?? f.pictures; return o; });
   const mark = async () => ({ t: performance.now(), a: await cpu(A), b: await cpu(B), h: await hostStats() });
   const used = (x, y, k) => Math.round(Object.keys(y[k]).reduce((n, id) => n + y[k][id] - (x[k][id] ?? 0), 0) / ((y.t - x.t) / 1000) * 100);
 
@@ -151,7 +160,7 @@ try {
   const s = (m1.h.out.framesEncoded - m0.h.out.framesEncoded) || 1;
 
   // From a click to the picture of its effect, timed in B.
-  const trials = await remote.evaluate(async () => {
+  const trials = light ? [] : await remote.evaluate(async () => {
     const v = document.querySelector('video');
     const k = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
     const yellow = () => { k.drawImage(v, v.videoWidth * 0.93, v.videoHeight * 0.3, 2, 2, 0, 0, 1, 1); const d = k.getImageData(0, 0, 1, 1).data; return d[0] > 180 && d[1] > 140; };
@@ -171,7 +180,7 @@ try {
   });
   const row = {
     'fps shown': r1(frames.length / ((m1.t - m0.t) / 1000)), 'fps captured': r1((m1.h.src.frames - m0.h.src.frames) / ((m1.t - m0.t) / 1000)),
-    'fps encoded': r1(s / ((m1.t - m0.t) / 1000)), 'gap p95 ms': pct(gaps, 0.95), 'worst gap ms': pct(gaps, 1),
+    'new pictures/s': r1((m1.h.fresh - m0.h.fresh) / ((m1.t - m0.t) / 1000)), 'fps encoded': r1(s / ((m1.t - m0.t) / 1000)), 'gap p95 ms': pct(gaps, 0.95), 'worst gap ms': pct(gaps, 1),
     'click to picture, median ms': pct(trials, 0.5), 'click to picture, p90 ms': pct(trials, 0.9),
     'encode ms': r1((m1.h.out.totalEncodeTime - m0.h.out.totalEncodeTime) / s * 1000), 'send wait ms': r1((m1.h.out.totalPacketSendDelay - m0.h.out.totalPacketSendDelay) / Math.max(1, m1.h.out.packetsSent - m0.h.out.packetsSent) * 1000),
     'receive ms': r1(log.at(-1)?.receiveMs), 'Mb/s': r1((m1.h.out.bytesSent - m0.h.out.bytesSent) * 8 / (m1.t - m0.t) / 1000), 'size': `${m1.h.out.frameWidth}x${m1.h.out.frameHeight}`,

@@ -23,6 +23,12 @@ export function Keyboard({ mac, presses, onPhone, onHide }: { mac: boolean; pres
   const [fn, setFn] = useState(false);
   const [small, setSmall] = useState(() => innerWidth < FULL_FROM);
   const box = useRef<HTMLDivElement>(null);
+  const redraw = useReducer((n: number) => n + 1, 0)[1];
+  // Only the keyboard, not the whole session around it: this happens with every capital letter.
+  useEffect(() => {
+    presses.changed = redraw;
+    return () => void (presses.changed = () => undefined);
+  }, [presses, redraw]);
 
   useEffect(() => {
     const measure = () => setSmall(innerWidth < FULL_FROM);
@@ -161,6 +167,3 @@ export function Keyboard({ mac, presses, onPhone, onHide }: { mac: boolean; pres
     </div>
   );
 }
-
-/** Draws the component again when a latch changes. */
-export const useRedraw = () => useReducer((n: number) => n + 1, 0)[1];

@@ -2,17 +2,18 @@
  * Tests the web app in a real browser against the real server and the simulated host.
  * Run: npm run build && npm run e2e -w @lremote/web
  * Browser: E2E_BROWSER=/path/to/chromium; empty uses the installed Chrome. E2E_ENGINE=firefox|webkit changes the engine.
- * E2E_BROWSER=electron runs the page in Electron. E2E_SHOTS=<folder> saves screenshots.
+ * E2E_BROWSER=electron runs the page in Electron, touch steps included. E2E_SHOTS=<folder> saves screenshots.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as playwright from 'playwright-core';
 import electronPath from 'electron';
 import { start } from '../../server/dist/app.js';
 import { loadConfig } from '../../server/dist/config.js';
+import { electronPhone, shell } from './electron-phone.mjs';
 import { codeAt, stepAt } from '../../server/dist/second.js';
 
 const root = join(import.meta.dirname, '../../..');
@@ -65,11 +66,7 @@ let newPage;
 const electron = process.env.E2E_BROWSER === 'electron';
 const engine = process.env.E2E_ENGINE ?? 'chromium';
 if (electron) {
-  const dir = join(tmp, 'shell');
-  mkdirSync(dir);
-  writeFileSync(join(dir, 'package.json'), '{"main":"main.cjs"}');
-  writeFileSync(join(dir, 'main.cjs'), "const {app,BrowserWindow}=require('electron');app.setPath('userData',__dirname+'/data');app.whenReady().then(()=>new BrowserWindow({width:1280,height:860,useContentSize:true}).loadURL('about:blank'))");
-  const app = await playwright._electron.launch({ executablePath: electronPath, args: [...sandbox, dir] });
+  const app = await playwright._electron.launch({ executablePath: electronPath, args: [...sandbox, shell(join(tmp, 'shell'))] });
   closers.push(() => app.close());
   version = `Electron, Chromium ${await app.evaluate(() => process.versions.chrome)}`;
   const first = await app.firstWindow();
@@ -140,9 +137,13 @@ const errors = [];
 /** Emulated iPhone: touch screen with multi-finger input over CDP. The real keyboard and Safari need a real device. */
 async function touchSteps() {
   const web = page;
-  const ctx = await web.context().browser().newContext({ viewport: { width: 402, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true, locale: 'vi-VN',
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0.0.0 Mobile/15E148 Safari/604.1' });
-  page = await ctx.newPage();
+  const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0.0.0 Mobile/15E148 Safari/604.1';
+  let ctx;
+  if (electron) page = (ctx = await electronPhone(join(tmp, 'phone'), sandbox, userAgent)).page;
+  else {
+    ctx = await web.context().browser().newContext({ viewport: { width: 402, height: 760 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true, locale: 'vi-VN', userAgent });
+    page = await ctx.newPage();
+  }
   page.setDefaultTimeout(8000);
   watch(page, errors);
   // Safari may refuse wss to a self-signed certificate, so all touch steps run over the HTTPS fallback channel.
@@ -1059,7 +1060,7 @@ try {
     });
   }
 
-  if (!electron) await touchSteps();
+  if (engine === 'chromium') await touchSteps();
 
   const modes = [['denied', 'Máy kia đã từ chối.'], ['timeout', 'không ai bấm đồng ý'], ['no-permission', 'chưa cấp quyền ghi màn hình']];
   await Promise.all(modes.map(async ([m]) => (sims[m] = await launchSim(`Host ${m}`, [`--consent=${m}`, ...(m === 'no-permission' ? ['--platform=mac'] : []), '--approve=off']))));

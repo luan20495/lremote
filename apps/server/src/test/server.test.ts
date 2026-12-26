@@ -3,7 +3,7 @@ import { ApiError, MemoryStore, PROTOCOL_VERSION, LRemoteClient, approvalMessage
 import assert from 'node:assert/strict';
 import { argon2id } from 'hash-wasm';
 import { generateKeyPairSync, randomBytes, randomUUID, sign as rsaSign } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1617,6 +1617,16 @@ test('behind Cloudflare Access a browser and a new device need its code, an app 
   rmSync(web, { recursive: true, force: true });
 });
 
+test('a server whose port is taken leaves the database alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lremote-port-'));
+  const other = createServer();
+  await new Promise<void>((ok) => other.listen(0, '127.0.0.1', ok));
+  const { port } = other.address() as { port: number };
+  await assert.rejects(start({ ...loadConfig({ PORT: String(port), HOST: '127.0.0.1' }), dataDir: dir }), { code: 'EADDRINUSE' });
+  assert.deepEqual(readdirSync(dir), []);
+  other.close();
+  rmSync(dir, { recursive: true });
+});
 test('a mistake in the settings for Access keeps browsers out, and the server running', () => {
   assert.equal(loadConfig({}).access, null);
   assert.deepEqual(loadConfig({ ACCESS_TEAM: 'https://My-Team.cloudflareaccess.com/', ACCESS_AUD: 'A'.repeat(64) }).access, { issuer: 'https://my-team.cloudflareaccess.com', audience: 'a'.repeat(64) });

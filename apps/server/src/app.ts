@@ -5,6 +5,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
@@ -89,7 +90,16 @@ function tunnelListener(handler: (req: Request, res: Response) => void, port: nu
   });
 }
 
+/** Throws when another program has the port. */
+const mustBeFree = (port: number, host: string) => new Promise<void>((resolve, reject) => {
+  const probe = createNetServer();
+  probe.once('error', reject);
+  probe.listen(port, host, () => probe.close(() => resolve()));
+});
+
 export async function start(config: Config): Promise<Running> {
+  // Before the database is opened: whoever has the port may be a server that is still closing, and two of them would write to the same files.
+  if (config.port) await mustBeFree(config.port, config.host);
   const db = await openDb(config.databaseUrl, config.dataDir);
   const secret = config.dataDir === ':memory:' ? 'test-secret' : serverSecret(config.dataDir);
   const tls = config.tls ? await selfSigned(config) : null;

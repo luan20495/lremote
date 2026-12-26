@@ -40,7 +40,7 @@ npm run selftest -w @lremote/desktop             # tự kiểm tra phần điề
 
 Đặt sẵn địa chỉ máy chủ vào app: `LREMOTE_SERVER=https://lremote.congty.vn npm run build`.
 
-**Mac:** mỗi lần cài bản chưa ký mới, macOS có thể coi là app khác và đòi cấp lại quyền Ghi màn hình và Trợ năng. Từ macOS 15, hệ thống còn hỏi lại quyền ghi màn hình khoảng mỗi tháng. Ký bằng Developer ID thì hết phần cấp lại sau mỗi bản cài.
+**Mac:** mỗi lần cài bản chưa ký mới, macOS có thể coi là app khác và đòi cấp lại quyền ghi màn hình và quyền điều khiển. Từ macOS 15, hệ thống còn hỏi lại quyền ghi màn hình khoảng mỗi tháng. Ký bằng Developer ID thì hết phần cấp lại sau mỗi bản cài.
 
 **Phát cho người khác** nên ký app trước; chi phí ở mục 8 của [DESIGN.md](../DESIGN.md).
 

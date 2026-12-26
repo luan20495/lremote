@@ -87,6 +87,9 @@ try {
       assert.equal(await view('last.route'), route);
       assert.ok(await view('document.getElementById("video").videoWidth > 0'), 'no picture');
       // Everything the account keeps secret crosses the edge once: the second step, its codes, recovery codes, a new password.
+      // Three codes from one half minute, so not at its end.
+      const left = 30_000 - (Date.now() % 30_000);
+      if (left < 15_000) await sleep(left + 200);
       const step = stepAt(Date.now());
       const { secret } = await view(`c.offerSecondStep(${JSON.stringify(PASSWORD)})`);
       const code = (by) => JSON.stringify(codeAt(secret, step + by));

@@ -382,6 +382,8 @@ try {
     await until('reconnected', () => page.evaluate(() => session.state === 'connected'));
   });
   await step('backgrounding releases all keys; reopening reconnects', async () => {
+    // The way for keys opens a moment after the connection.
+    await until('ready for keys', () => page.evaluate(() => !!session.info));
     await page.evaluate(() => session.key('ShiftLeft', true));
     await until('key held', async () => (await st()).keys.includes('ShiftLeft'));
     await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });

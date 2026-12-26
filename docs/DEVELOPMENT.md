@@ -35,10 +35,13 @@ Server settings are environment variables, listed in `apps/server/src/config.ts`
 | `E2E_LOCAL=1 npm run e2e:desktop` | The same with the server inside the app | Same |
 | `npm run bench:net` | fps and latency on simulated networks. `BENCH_ROUTES=1`: whether TURN traffic is counted right, and a direct route over IPv6 (skipped where the kernel has no IPv6) | Linux, root, gcc, iproute2, coturn, Xvfb |
 | `npm run bench:rest` | What a session through TURN sends in use, at rest and hidden, and how fast it is back. `BENCH_MOTION=still` is a nearly still page | Same |
-| `npm run e2e:routers` | Which pairs of home routers let two machines connect directly, and whether the viewer names the reason when they do not | Same, and iptables |
+| `npm run e2e:routers` | Which pairs of home routers let two machines connect directly, also when one of them opens a port on request, and whether the viewer names the reason when they do not | Same, and iptables |
 | `npm run e2e:listen` | Listens in on whole sessions, direct and relayed: every packet, and everything in front of the server where the encryption of the web ends. Fails if a password, typed or copied text, a file or the picture can be read. `E2E_ONLY=direct\|relay` | Same |
-| `npm run e2e:access` | The server behind an imitation of Cloudflare Access: a new desktop app gets its code in a window of its own, a browser needs one every day, known apps none |
+| `npm run e2e:access` | The server behind an imitation of Cloudflare Access (`E2E_BROWSER=electron` where there is no Chromium): a new desktop app gets its code in a window of its own, a browser needs one every day, known apps none |
+| `npm run e2e:update` | The whole round of an update with two real versions, see [UPDATES.md](UPDATES.md) | Linux with Xvfb |
+| `npm run e2e:tunnel` | The app runs a stand-in for Cloudflare's program by itself | Same |
 | `npm run bench:weak` | How old each picture is on arrival, fps and sharpness while the network turns weak and strong again. `BENCH_ONLY=<pattern>` picks steps, `BENCH_TRACE=1` prints every second, `BENCH_MOTION=video` shows a film instead of text, `terminal` a terminal over a picture | Same |
+| `npm run bench:window` | How long a window that opens takes to reach the viewer through the relay | Same |
 | `npm run bench:files` | What a file costs the picture and the pointer, and how fast it goes, directly and through a relay. `BENCH_RELAY=1` skips the direct part | Same |
 | `npm run bench:viewers` | Processor time and upload of the controlled machine with one to three devices. `E2E_TURN_URLS` and `E2E_TURN_SECRET` send everything through a relay | Linux, Xvfb |
 | `npm run bench:desktop` | fps, latency, pointer and processor use of two real desktop apps. `BENCH_ROOT=<built checkout>` measures another version | Linux with Xvfb and openbox |

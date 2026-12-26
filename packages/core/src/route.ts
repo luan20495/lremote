@@ -12,6 +12,18 @@ export function isRelayed(all: StatsReport, pair: StatsEntry, told: boolean | nu
   return theirs === 'prflx' ? told : false;
 }
 
+/** The route in use, if there is one. */
+export function chosenPair(all: StatsReport): StatsEntry | null {
+  for (const s of all.values()) if (s.type === 'transport' && s.selectedCandidatePairId) return all.get(s.selectedCandidatePairId) ?? null;
+  return null;
+}
+/** false: through a relay, or no route at all. A route that nobody can name counts as direct. */
+export async function goesDirectly(pc: RTCPeerConnection, told: boolean | null): Promise<boolean> {
+  const all = await pc.getStats() as unknown as StatsReport;
+  const pair = pc.connectionState === 'connected' ? chosenPair(all) : null;
+  return !!pair && isRelayed(all, pair, told) !== true;
+}
+
 export const hasRelay = (servers: RTCIceServer[] | undefined): boolean => !!servers?.some((s) => [s.urls].flat().some((u) => /^turns?:/.test(u)));
 
 /** How a machine looks from the internet, as far as its candidates tell. */

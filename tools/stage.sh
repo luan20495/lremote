@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 T=$1; K=$2; D=$3
 rm -rf "${D:?}"; mkdir -p "$D/node_modules/@koromix" "$D/node_modules/@electric-sql/pglite/dist" "$D/dist"
-(cd apps/desktop/dist && tar -c --exclude='*.map' --exclude='selftest.mjs*' --exclude='*.test.mjs' --exclude='wincheck.mjs*' .) | tar -x -C "$D/dist"
+(cd apps/desktop/dist && tar -c --exclude='*.map' --exclude='selftest.mjs*' --exclude='*.test.mjs' --exclude='wincheck.mjs*' --exclude='*-tools.mjs*' .) | tar -x -C "$D/dist"
 cp apps/desktop/dist/selftest.mjs "$D/dist/"
 (cd node_modules/koffi && tar -c --exclude=doc --exclude=vendor --exclude='*.cc' --exclude='*.hh' --exclude='*.S' --exclude='*.asm' .) | (mkdir -p "$D/node_modules/koffi"; tar -x -C "$D/node_modules/koffi")
 cp -r "$K" "$D/node_modules/@koromix/koffi-$T"

@@ -1,3 +1,4 @@
+import { doorOf, type DoorCalls } from './door.js';
 import { chosenFile, saveFile, type FileCalls } from './files.js';
 import { SecureScreen, type Picture } from './secure-screen.js';
 import { alertText, ApiError, HostAgent, IndexedDbStore, LRemoteClient, SharedCapture, vouchFor, type Consent, type DisplayInfo, type Grant, type GuardNews, type HostBridge, type HostSeat, type InputEvent } from '@lremote/core';
@@ -6,8 +7,10 @@ type CursorReport = Parameters<Exclude<Parameters<NonNullable<HostSeat['watchCur
 /** See cursor-process.ts. */
 type NativeCursor = { id: null } | { id: string; x: number; y: number; scale: number; png: string } | { id: string; x: number; y: number; scale: number; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
 
-interface Bridge {
+interface Bridge extends DoorCalls {
   displays(): Promise<(DisplayInfo & { sourceId: string })[]>;
+  /** The next getDisplayMedia() of this window gets this display. False: not on this system. */
+  allowSecond(displayId: string): Promise<boolean>;
   consent(p: { deviceId: string; publicKey: string; name: string; code: string }): Promise<Consent>;
   /** The id of the session comes first wherever only one controlling device is meant. */
   begin(id: string, p: { name: string; displayId: string }, onGuard: (m: GuardNews | { picture: Picture }) => void): Promise<void>;
@@ -72,6 +75,20 @@ const screens = new SharedCapture(async (displayId, fps) => {
   });
 });
 
+/**
+ * getUserMedia() would give the same capture once more, but getDisplayMedia() starts one of its own, on another thread.
+ * One request at a time, because the main process says which display the next one is for.
+ */
+let asking: Promise<unknown> = Promise.resolve();
+const seconds = new SharedCapture((displayId, fps) => {
+  const next = asking.catch(() => undefined).then(async () => {
+    if (!(await native.allowSecond(displayId))) throw new Error('no second capture here');
+    return navigator.mediaDevices.getDisplayMedia({ audio: false, video: { frameRate: fps, width: { max: 7680 }, height: { max: 4320 }, cursor: 'always' } as MediaTrackConstraints });
+  });
+  asking = next;
+  return next;
+});
+
 /** The approvals that let a device in which is not on the helper's list. */
 async function vouch(deviceKey: string): Promise<string | null> {
   const [listed, all] = await Promise.all([native.adminDevices(), client.devices()]);
@@ -104,6 +121,11 @@ class Seat implements HostSeat {
         await new Promise((ok) => setTimeout(ok, 300));
       }
     }
+  }
+  async second(displayId: string, fps: number): Promise<MediaStream | null> {
+    // A Mac hands out pictures by itself, without a thread that has to rest.
+    if (this.secure || /Mac/.test(navigator.platform)) return null;
+    return seconds.get(displayId, fps);
   }
   begin(displayId: string): Promise<void> {
     return native.begin(this.id, { name: this.name, displayId }, (m) => {
@@ -166,7 +188,7 @@ const bridge: HostBridge = {
 };
 
 const client = new LRemoteClient({ store: new IndexedDbStore('lremote', 'noidesk'), role: 'host' });
-const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux' });
+const agent = new HostAgent(client, bridge, { platform: /Mac/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : 'linux', door: doorOf(native) });
 // For the tests.
 (window as unknown as { agent: HostAgent }).agent = agent;
 native.onStop((id) => agent.stop('host-stopped', id));

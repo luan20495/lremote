@@ -1,7 +1,8 @@
+import type { DoorCalls } from './door.js';
 import type { FileCalls } from './files.js';
 
 export interface Status {
-  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; askWho: boolean; answers: string[]; clipboard: boolean; files: boolean; keepAwake: boolean; onboarded: boolean };
+  settings: { hosting: boolean; access?: 'direct' | 'ask'; unattended: Record<string, string>; askWho: boolean; answers: string[]; clipboard: boolean; files: boolean; keepAwake: boolean; onboarded: boolean; lookForUpdates: boolean; tunnel: boolean; door: boolean };
   permissions: { needed: boolean; screen: boolean; input: boolean };
   controlledBy: string | null;
   agent: { signedIn: boolean; link: string };
@@ -10,6 +11,17 @@ export interface Status {
   service: { supported: boolean; on: boolean; busy: boolean; outdated: boolean };
   /** Windows: control of administrator windows. `devices`: the keys allowed in. */
   admin: { supported: boolean; on: boolean; busy: boolean; outdated: boolean; host: string | null; devices: string[] };
+  /** off: this app has no key to check updates with. by-hand: the whole app has to be installed again. */
+  update:
+    | { is: 'off' | 'none' | 'looking' | 'installing' }
+    | { is: 'ready' | 'by-hand'; version: string; notes: string; error?: string }
+    | { is: 'saved'; version: string; name: string }
+    | { is: 'fetching'; version: string; part: number }
+    | { is: 'unknown'; error: string };
+  /** Cloudflare's program for the way in from the internet; see tunnel.ts in the main process. */
+  tunnel: { is: 'off' | 'no-program' | 'no-config' | 'wrong-config' | 'asleep' | 'starting' | 'up' | 'retrying'; name: string | null; config: string; why?: 'port' | 'key' | 'unread' | 'more' };
+  /** What this machine's router says about opening a port; see door/door.ts in the main process. */
+  door: { is: 'off' | 'looking' | 'no-router' | 'silent' | 'shared' } | { is: 'ready'; by: string };
 }
 export interface LocalServer {
   port: number;
@@ -21,8 +33,8 @@ export interface LocalServer {
   /** The version Windows runs as a service, if it does. */
   service?: string;
 }
-export interface DesktopApi {
-  info(): Promise<{ platform: 'mac' | 'windows' | 'linux'; name: string; version: string }>;
+export interface DesktopApi extends DoorCalls {
+  info(): Promise<{ platform: 'mac' | 'windows' | 'linux'; name: string; version: string; /** What this macOS calls the permissions. */ macNames?: { screen: { title: string; how?: string }; input: { title: string; how?: string } } }>;
   status(): Promise<Status>;
   onStatus(fn: (s: Status) => void): void;
   setSettings(p: Partial<Status['settings']>): Promise<Status>;
@@ -46,6 +58,16 @@ export interface DesktopApi {
   resetPassword(email: string, next: string): Promise<boolean>;
   stopServer(): Promise<void>;
   identityChanged(): Promise<void>;
+  lookForUpdate(): Promise<void>;
+  /** Fetches and installs the version in `status.update`. The app closes and opens again. */
+  update(): Promise<void>;
+  /** Opens the page with all versions. */
+  releases(): Promise<void>;
+  tunnel(on: boolean): Promise<void>;
+  /** Lets the person choose the settings file of the tunnel. */
+  tunnelConfig(): Promise<void>;
+  /** Lets sessions ask the router for a port, or no longer. */
+  door(on: boolean): Promise<void>;
   /** Starts the receiving side again, unless a session is on. */
   reachAgain(): Promise<void>;
   stopSession(): Promise<void>;

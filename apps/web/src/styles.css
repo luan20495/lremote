@@ -200,7 +200,7 @@ dialog { --bg: light-dark(#f2f2f7, #1c1c1e); --card: light-dark(#fff, #2c2c2e); 
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .stage { flex: 1; min-height: 0; position: relative; }
 .stage.actual { overflow: auto; }
-.surface { width: 100%; height: 100%; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+.surface { width: 100%; height: 100%; outline: none; cursor: var(--pointer, default); touch-action: none; user-select: none; -webkit-user-select: none; }
 .stage.actual .surface { margin: auto; }
 .surface video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .cover { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .75rem; text-align: center; padding: 1rem; background: #000; }
@@ -214,11 +214,14 @@ dialog { --bg: light-dark(#f2f2f7, #1c1c1e); --card: light-dark(#fff, #2c2c2e); 
 .touch { bottom: auto; height: 100dvh; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .touch .stage { overflow: hidden; }
 .touch .surface { position: absolute; inset: 0; overflow: hidden; }
-.touch .surface video { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; object-fit: fill; pointer-events: none; }
-.arrow { position: absolute; top: 0; left: 0; pointer-events: none; }
+.touch .surface video { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; object-fit: fill; pointer-events: none; will-change: transform; }
+/* Layers of their own, so that moving them paints nothing again. */
+.arrow { position: absolute; top: 0; left: 0; pointer-events: none; will-change: transform; }
 .arrow svg { display: block; height: 100%; width: auto; overflow: visible; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .45)); }
 .arrow path { transition: fill .25s; }
 .arrow.down path { fill: #ffd15c; transition: none; }
+/* The shape from the other machine is a picture, which takes no colour. */
+.arrow.down svg:has(image) { filter: drop-shadow(0 0 1px #ffb300) drop-shadow(0 0 3px #ffd15c) drop-shadow(0 0 5px #ffd15c); }
 .touch .bar { order: 3; position: static; gap: 0; padding: .25rem .25rem max(.25rem, env(safe-area-inset-bottom)); }
 .touch .bar .name { padding-left: .75rem; }
 .touch .bar button { flex: 1 1 0; min-width: 0; min-height: 3.125rem; flex-direction: column; justify-content: center; gap: .125rem; padding: 0; font-size: .6875rem; line-height: 1.2; }

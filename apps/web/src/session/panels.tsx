@@ -1,5 +1,5 @@
-import { APP_NAME, MAX_LONG_TEXT, SHORTCUTS, type LinkStats } from '@lremote/core';
-import { useState } from 'react';
+import { APP_NAME, MAX_LONG_TEXT, SHORTCUTS, type LinkStats, type ViewerSession } from '@lremote/core';
+import { useEffect, useState } from 'react';
 import { shortcuts } from '../touch/shortcuts.js';
 
 /** Shortcuts the local browser always keeps for itself, added to the shared list in the core. */
@@ -28,7 +28,10 @@ export function KeysPanel({ touch, mac, swap, onTouchKeys, onKeys, onSwap }: {
   );
 }
 
-export function Stats({ stats }: { stats: LinkStats | null }) {
+/** Listens for itself: new figures come every second, and drawing the whole session for them cost a phone several frames. */
+export function Stats({ session }: { session: ViewerSession }) {
+  const [stats, setStats] = useState<LinkStats | null>(session.lastStats);
+  useEffect(() => session.on('stats', setStats), [session]);
   if (!stats) return <span className="stats" />;
   const parts = [stats.shrunk > 1 && 'Đang giảm nét vì mạng yếu', stats.pace !== 'full' && 'Đang nghỉ, chạm vào là chạy lại', stats.rttMs !== null && `${stats.rttMs} ms`, stats.fps !== null && `${Math.round(stats.fps)} hình/giây`, stats.network && { lan: 'cùng mạng', internet: 'nối thẳng qua internet', relay: 'qua máy chủ' }[stats.network]].filter(Boolean);
   const more = [stats.width && `${stats.width}×${stats.height}`, stats.codec, stats.kbps !== null && `${stats.kbps} kbps`, stats.latencyMs !== null && `trễ hình khoảng ${stats.latencyMs} ms`].filter(Boolean);

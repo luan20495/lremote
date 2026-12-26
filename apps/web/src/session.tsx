@@ -1,6 +1,6 @@
 import {
   attachKeyboardMouse, MAX_LONG_TEXT, REST_CHOICES, restMs, restText, savedRest, saveRest, ViewerSession,
-  type DeviceView, type HostInfo, type LinkStats, type LRemoteClient, type QualityMode, type ViewerState,
+  type DeviceView, type HostInfo, type LRemoteClient, type QualityMode, type ViewerState,
 } from '@lremote/core';
 import type { Mode } from '@lremote/core/touch';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import { errorText, isTablet, needsHomeScreen, touchFirst, viewerIsMac } from '.
 import { Bolt, Close, Computer, Expand, FileIcon, Finger, Keys, More, Mouse, Shrink, Sliders, Text, Up } from './icons.js';
 import { attachPaste } from './paste.js';
 import { FilesPanel, takeFile, useFiles } from './session/files.js';
-import { useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
+import { useRefreshRate, useSideways, useSlow, useToast, useVisibleHeight, useWakeLock } from './session/hooks.js';
 import { HOME_TEXT, KeysPanel, Stats, TextPanel } from './session/panels.js';
 import { HINTS, LINK_MS, RETRY, WAIT_MS, why } from './session/reasons.js';
 import { WhoIsThere, type Question } from './session/who.js';
@@ -43,11 +43,10 @@ export function SessionScreen({ client, host, onClose }: { client: LRemoteClient
 
 function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteClient; host: DeviceView; blocked: number; onClose: () => void; onRetry: () => void }) {
   const [who, setWho] = useState<Question | null>(null);
-  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac, takeFile, whoIsThere: (s, challenge) => new Promise((answer) => setWho({ session: s, challenge, answer: (a) => { setWho(null); answer(a); } })) }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
+  const [session] = useState(() => Object.assign(new ViewerSession(client, host, { viewerIsMac, drawCursor: true, takeFile, whoIsThere: (s, challenge) => new Promise((answer) => setWho({ session: s, challenge, answer: (a) => { setWho(null); answer(a); } })) }), { swapModifiers: savedSwap(), restAfter: restMs(savedRest()) }));
   const [state, setState] = useState<ViewerState>('waiting');
   const [ended, setEnded] = useState('');
   const [info, setInfo] = useState<HostInfo | null>(null);
-  const [stats, setStats] = useState<LinkStats | null>(null);
   const [picture, setPicture] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [quality, setQuality] = useState<QualityMode>('auto');
@@ -95,6 +94,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
   const running = state === 'connected' || state === 'unstable';
   useVisibleHeight(root, touch);
   useWakeLock(running && touch);
+  useRefreshRate(session, running && picture);
   useSideways(touch, useCallback((flat: boolean) => {
     setWide(flat);
     setPeek(false);
@@ -123,7 +123,8 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
         void play();
       }),
       session.on('info', setInfo),
-      session.on('stats', setStats),
+      // With a mouse, the pointer here takes the shape of the one over there, and moves without waiting for the picture.
+      session.on('cursor', (c) => surface.current?.style.setProperty('--pointer', c ? `image-set(url("${c.url}") ${c.scale}x) ${Math.round(c.x / c.scale)} ${Math.round(c.y / c.scale)}, default` : 'default')),
       session.on('clipboard', (text) => {
         if (!sync.current) return;
         // Firefox and Safari allow writing only right after a click, so when refused, offer a button to copy.
@@ -291,7 +292,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
       {full && !touch && !barOpen && <button className="handle" aria-label="Mở thanh công cụ" onClick={() => setBarOpen(true)}><span aria-hidden="true" /></button>}
       {showBar && !(touch && typing) && (
         <div className="bar" role="toolbar" aria-label="Phiên điều khiển">
-          {!(touch && live) && <span className="name"><strong title={host.name}>{host.name}</strong>{live && <Stats stats={stats} />}</span>}
+          {!(touch && live) && <span className="name"><strong title={host.name}>{host.name}</strong>{live && <Stats session={session} />}</span>}
           {live && touch && (
             <>
               <button disabled={mute} onClick={() => { setPanel(null); api.openKeyboard(); }}><Keys /><span>Bàn phím</span></button>
@@ -354,7 +355,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
               <li><button className="row" onClick={() => setPanel('guide')}>Xem cách điều khiển</button></li>
             </Group>
           )}
-          {touch && <Stats stats={stats} />}
+          {touch && <Stats session={session} />}
           {needsHomeScreen && <p className="note">{HOME_TEXT}</p>}
         </div>
       )}
@@ -377,7 +378,7 @@ function Session({ client, host, blocked, onClose, onRetry }: { client: LRemoteC
           <video ref={video} autoPlay muted playsInline disablePictureInPicture
             onPlaying={() => setPicture(true)} onLoadedMetadata={measure} onResize={measure} />
           {touch && mode === 'pointer' && live && picture && info?.canInput !== false && (
-            <div className="arrow" ref={arrow}><Arrow /></div>
+            <div className="arrow" ref={arrow}><Arrow session={session} /></div>
           )}
         </div>
         {who && state === 'waiting' && <div className="cover"><WhoIsThere client={client} name={host.name} question={who} say={say} /></div>}

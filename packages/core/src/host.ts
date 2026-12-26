@@ -1,5 +1,6 @@
 import type { DisplayInfo, Grant, HostControl, InputEvent, ServerMessage } from '@lremote/protocol';
 import type { LRemoteClient } from './client.js';
+import type { AskDoor } from './door.js';
 import { Emitter } from './emitter.js';
 import type { FileSink, FileSource } from './file-link.js';
 import { HostSession } from './host-session.js';
@@ -36,6 +37,8 @@ export interface HostBridge {
 export interface HostSeat {
   /** Throws if screen recording is not permitted yet. */
   capture(displayId: string, fps: number): Promise<MediaStream>;
+  /** A second capture of the same screen on a thread of its own, for screens that one alone cannot follow. null or missing: not here. */
+  second?(displayId: string, fps: number): Promise<MediaStream | null>;
   /** Puts the name on the "being controlled" sign. Only from here on may input() have any effect. */
   begin(displayId: string): Promise<void>;
   /** The display that input() refers to. Releases every key this device holds. */
@@ -86,7 +89,7 @@ export class HostAgent extends Emitter<Events> {
   constructor(
     readonly client: LRemoteClient,
     readonly bridge: HostBridge,
-    readonly opts: { platform: string; rtc?: RTCConfiguration },
+    readonly opts: { platform: string; rtc?: RTCConfiguration; /** See door.ts. */ door?: AskDoor },
   ) {
     super();
     client.on('message', (m) => void this.onMessage(m).catch((e: unknown) => console.error('host:', e)));

@@ -1,3 +1,4 @@
+import type { ViewerSession } from '@lremote/core';
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 /** A short message that goes away by itself. */
@@ -28,16 +29,22 @@ export function useVisibleHeight(root: RefObject<HTMLElement | null>, on: boolea
   useEffect(() => {
     const vv = window.visualViewport;
     if (!on || !vv) return;
-    const fit = () => {
+    let frame = 0;
+    // While the keyboard slides in, the browser reports many sizes a frame, and each one written lays the page out again.
+    const now = () => {
+      frame = 0;
       const el = root.current;
       if (!el) return;
-      el.style.height = `${vv.height}px`;
-      el.style.top = `${vv.offsetTop}px`;
+      const [height, top] = [`${vv.height}px`, `${vv.offsetTop}px`];
+      if (el.style.height !== height) el.style.height = height;
+      if (el.style.top !== top) el.style.top = top;
     };
-    fit();
+    const fit = () => void (frame ||= requestAnimationFrame(now));
+    now();
     vv.addEventListener('resize', fit);
     vv.addEventListener('scroll', fit);
     return () => {
+      cancelAnimationFrame(frame);
       vv.removeEventListener('resize', fit);
       vv.removeEventListener('scroll', fit);
     };
@@ -74,4 +81,23 @@ export function useWakeLock(on: boolean): void {
       void lock?.release();
     };
   }, [on]);
+}
+
+/** Tells the other machine how many pictures a second this display shows, where that is more than the usual 60. */
+export function useRefreshRate(session: ViewerSession, on: boolean): void {
+  useEffect(() => {
+    if (!on) return;
+    let frame = 0;
+    const at: number[] = [];
+    const tick = (now: number) => {
+      at.push(now);
+      if (at.length < 40) return void (frame = requestAnimationFrame(tick));
+      // The middle one: the first frames after something heavy come late.
+      const gap = at.slice(1).map((t, i) => t - at[i]!).sort((a, b) => a - b)[19]!;
+      const hz = [72, 75, 90, 100, 120, 144, 165, 240].find((x) => Math.abs(1000 / gap - x) < x * 0.02);
+      if (hz) session.setRefreshRate(hz);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [session, on]);
 }

@@ -387,6 +387,29 @@ try {
     assert.equal((await simState()).controlled, null);
   });
 
+  await step('stopping while the way is still being prepared leaves nothing behind, and a server that does not answer then is no wrong signature', async () => {
+    await viewer.evaluate(() => {
+      window.made = 0;
+      window.Real = RTCPeerConnection;
+      window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); window.made++; } };
+      window.ice = c.ice;
+      c.ice = () => new Promise((ok) => (window.goOn = () => ok(ice.call(c))));
+    });
+    await open();
+    await until('asked', () => viewer.evaluate(() => !!window.goOn));
+    await viewer.evaluate(() => { s.end(); goOn(); });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await viewer.evaluate(() => made), 0);
+    await viewer.evaluate(() => (c.ice = () => Promise.reject(new Error('offline'))));
+    await open();
+    const end = await until('ended', () => viewer.evaluate(() => states.find((x) => x.state === 'ended')));
+    assert.equal(end.reason, 'disconnected');
+    await viewer.evaluate(() => { c.ice = ice; window.RTCPeerConnection = Real; });
+    await until('free again', async () => !(await simState()).controlled);
+    await open();
+    await until('picture', () => viewer.evaluate(() => s.state === 'connected'));
+  });
+
   await step('ending after the server link dropped: the other side still knows at once', async () => {
     await open();
     await until('connected', () => viewer.evaluate(() => s.state === 'connected' && s.info));

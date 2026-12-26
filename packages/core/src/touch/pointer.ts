@@ -54,32 +54,61 @@ export class TouchPointer {
       scroll: (dx, dy) => {
         // Content follows the finger: swiping up scrolls down. The smaller the picture, the further it scrolls.
         const k = Math.max(1, Math.min(3, 1 / view.scale));
-        parts.session().wheel(-dx * k, -dy * k);
+        // Each finger reports for itself, so one frame brings two halves of the same movement. They go out as one.
+        this.scrolled.x -= dx * k;
+        this.scrolled.y -= dy * k;
+        this.soon();
       },
       zoom: (x, y, f) => {
         view.zoomAt(x, y, f);
-        this.paint();
+        this.soon();
       },
       pan: (dx, dy) => {
         view.pan(dx, dy);
-        this.paint();
+        this.soon();
       },
       held: () => parts.buzz(),
     });
   }
 
+  /**
+   * Fingers move several times between two pictures of the display, and more so with two of them. Only the last position
+   * is ever seen, so everything that touches the page waits for the next frame, and goes out once.
+   */
+  private soon(): void {
+    this.frame ??= requestAnimationFrame(() => {
+      this.frame = undefined;
+      this.flushScroll();
+      this.paint();
+    });
+  }
+  private frame: number | undefined;
+  private readonly scrolled = { x: 0, y: 0 };
+  /** Before anything that must not overtake the scrolling, such as a click. */
+  private flushScroll(): void {
+    const { x, y } = this.scrolled;
+    this.scrolled.x = this.scrolled.y = 0;
+    if (x || y) this.parts.session().wheel(x, y);
+  }
+
+  /** Right now. The movements of fingers go through soon(). */
   paint(): void {
     const { view, cursor } = this;
     const v = this.parts.video();
     if (!v) return;
-    v.style.width = `${view.video.w}px`;
-    v.style.height = `${view.video.h}px`;
-    v.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+    const set = (el: HTMLElement, k: 'width' | 'height', px: number) => {
+      // Writing a size makes the browser lay the page out again, even when nothing changes.
+      const to = `${px}px`;
+      if (el.style[k] !== to) el.style[k] = to;
+    };
+    set(v, 'width', view.video.w);
+    set(v, 'height', view.video.h);
+    v.style.transform = `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`;
     const p = view.toBox(cursor.x, cursor.y);
     const a = this.parts.arrow();
     if (!a) return;
-    a.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    a.style.height = `${arrowHeight(view.video.h * view.scale)}px`;
+    a.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
+    set(a, 'height', Math.round(arrowHeight(view.video.h * view.scale) * 2) / 2);
   }
 
   /** The room for the picture changed. With a keyboard open the picture keeps its zoom and the pointer stays in sight. */
@@ -105,6 +134,7 @@ export class TouchPointer {
   }
   /** Lets go of whatever the fingers hold. */
   cancel(): void {
+    this.scrolled.x = this.scrolled.y = 0;
     this.gestures.cancel();
   }
 
@@ -112,8 +142,9 @@ export class TouchPointer {
   attach(el: HTMLElement): () => void {
     const abort = new AbortController();
     const opts = { signal: abort.signal, passive: false };
+    // Read once for each finger that lands: asking for it after every change to the page makes the browser lay it out each time.
+    let r = el.getBoundingClientRect();
     const at = (e: PointerEvent): [number, number, number] => {
-      const r = el.getBoundingClientRect();
       return [e.pointerId, e.clientX - r.left, e.clientY - r.top];
     };
     const finger = (t: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void) =>
@@ -124,6 +155,7 @@ export class TouchPointer {
       }, opts);
     finger('pointerdown', (e) => {
       el.setPointerCapture(e.pointerId);
+      r = el.getBoundingClientRect();
       this.gestures.down(...at(e));
     });
     finger('pointermove', (e) => this.gestures.move(...at(e)));
@@ -139,10 +171,12 @@ export class TouchPointer {
       const p = toVideoPoint(v, e.clientX, e.clientY);
       if (!p) return;
       Object.assign(this.cursor, p);
-      this.paint();
+      this.soon();
     }, opts);
     return () => {
       abort.abort();
+      if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+      this.frame = undefined;
       this.gestures.cancel();
     };
   }
@@ -153,9 +187,10 @@ export class TouchPointer {
   }
   private send(): void {
     this.parts.session().move(this.cursor.x, this.cursor.y);
-    this.paint();
+    this.soon();
   }
   private press(b: Button): void {
+    this.flushScroll();
     this.keysDown = this.parts.heldKeys();
     asNamed(this.parts.session(), (s) => {
       for (const c of this.keysDown) s.key(c, true);

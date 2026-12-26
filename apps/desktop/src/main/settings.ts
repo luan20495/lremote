@@ -30,11 +30,19 @@ export interface Settings {
   keepAwake: boolean;
   /** This machine runs the server for the local network. */
   runServer: boolean;
+  /** Ask the release page a few times a day whether there is a newer version. Nothing is fetched or installed without a press. */
+  lookForUpdates: boolean;
+  /** Run Cloudflare's program for the way in from the internet, see tunnel.ts. */
+  tunnel: boolean;
+  /** Its settings file, where that is not in the usual place. */
+  tunnelConfig?: string;
+  /** Ask this machine's router for a port when a session finds no direct route, see door/door.ts. */
+  door: boolean;
   /** Windows runs that server as a service, so it works before anyone signs in. */
   service?: boolean;
 }
 
-const DEFAULTS: Settings = { hosting: false, unattended: {}, askWho: true, answers: [], clipboard: true, files: true, onboarded: false, pins: {}, runServer: false, keepAwake: false };
+const DEFAULTS: Settings = { hosting: false, unattended: {}, askWho: true, answers: [], clipboard: true, files: true, onboarded: false, pins: {}, runServer: false, keepAwake: false, lookForUpdates: true, tunnel: false, door: false };
 const file = () => join(app.getPath('userData'), 'settings.json');
 let cache: Settings | null = null;
 
@@ -66,6 +74,7 @@ export function cleanPatch(v: unknown): Partial<Settings> {
     ...(typeof p['askWho'] === 'boolean' ? { askWho: p['askWho'] } : {}),
     ...(typeof p['files'] === 'boolean' ? { files: p['files'] } : {}),
     ...(typeof p['keepAwake'] === 'boolean' ? { keepAwake: p['keepAwake'] } : {}),
+    ...(typeof p['lookForUpdates'] === 'boolean' ? { lookForUpdates: p['lookForUpdates'] } : {}),
     ...(typeof p['onboarded'] === 'boolean' ? { onboarded: p['onboarded'] } : {}),
   };
 }

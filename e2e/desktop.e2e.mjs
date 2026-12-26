@@ -776,6 +776,8 @@ try {
       await until(`reconnect ${i}`, () => remote.evaluate(() => session.state === 'connected'));
     }
     await remote.evaluate(() => session.end());
+    // While a session is on, A refuses to have its rights changed, and it hears of the end a moment later.
+    await until('A knows', () => A.ui.evaluate(async () => (await desktop.status()).controlledBy === null));
     await A.ui.evaluate(() => desktop.setSettings({ access: 'ask' }));
     return `connected in ${ms} ms`;
   });
@@ -907,11 +909,26 @@ try {
     let st;
     await until('stats', async () => /Cùng mạng.*trễ/.test(st = await remote.locator('.stats').textContent())).catch((e) => { throw new Error(`${e.message}, the last ones: ${st}`); });
     console.log('     ', st);
+    // A press on the numbers shows all of them, and one more copies them without anything that says who this is.
+    await remote.locator('.bar .stats').click();
+    const panel = remote.getByRole('dialog', { name: 'Chi tiết kết nối' });
+    await panel.getByText('Cùng mạng').waitFor();
+    await panel.getByText('Phiên này').waitFor();
+    await shot(remote, '10a-numbers');
+    await panel.getByRole('button', { name: 'Chép' }).click();
+    await panel.getByRole('button', { name: 'Đã chép' }).waitFor();
+    const copied = await B.app.evaluate(({ clipboard }) => clipboard.readText());
+    assert.match(copied, /^LRemote \d+\.\d+\.\d+, /);
+    assert.match(copied, /- Đường: Cùng mạng/);
+    for (const secret of [EMAIL, 'Máy văn phòng', 'Laptop ở nhà', 'localhost', '127.0.0.1']) assert.ok(!copied.includes(secret), secret);
+    await remote.keyboard.press('Escape');
+    await until('panel closed', async () => !(await panel.count()));
+    assert.ok(await remote.evaluate(() => document.activeElement.classList.contains('stage')), 'keys go to the other machine again');
     // The toolbar stays one line high in a narrow window, with the way out in sight.
     const size = (width) => B.app.evaluate(({ BrowserWindow }, w) => { const r = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('/remote.html')); const old = r.getSize(); r.setSize(w, old[1]); return old[0]; }, width);
     const wide = await size(560);
     await until('narrow', () => remote.evaluate(() => innerWidth <= 600));
-    const bar = await remote.evaluate(() => { const b = document.querySelector('.bar').getBoundingClientRect(); const end = [...document.querySelectorAll('.bar button')].at(-1).getBoundingClientRect(); return { h: b.height, out: end.right > innerWidth }; });
+    const bar = await remote.evaluate(() => { const b = document.querySelector('.bar').getBoundingClientRect(); const end = document.querySelector('.bar .danger').getBoundingClientRect(); return { h: b.height, out: end.right > innerWidth }; });
     await shot(remote, '10-narrow');
     assert.ok(bar.h < 50 && !bar.out, JSON.stringify(bar));
     await size(wide);
@@ -923,6 +940,7 @@ try {
       await until('list', () => A.ui.evaluate(() => !!document.querySelector('[aria-label="Tuỳ chọn cho Laptop ở nhà"]')));
     }
     // A remote session cannot widen its own rights.
+    for (const what of ['door', 'tunnel']) assert.match(await A.ui.evaluate((w) => desktop[w](true).then(() => 'allowed', (e) => e.message), what), /đang bị điều khiển/);
     assert.match(await A.ui.evaluate(() => desktop.setSettings({ access: 'direct' }).then(() => 'allowed', (e) => e.message)), /đang bị điều khiển/);
     await menu();
     await A.ui.getByRole('button', { name: 'Thu hồi thiết bị…' }).evaluate((b) => b.click());

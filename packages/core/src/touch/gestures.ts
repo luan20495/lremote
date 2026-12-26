@@ -26,12 +26,15 @@ export interface Actions {
 export interface Clock {
   now(): number;
   after(ms: number, fn: () => void): unknown;
+  /** Before the next picture of this display. */
+  frame(fn: () => void): unknown;
   cancel(id: unknown): void;
 }
 const realClock: Clock = {
   now: () => performance.now(),
   after: (ms, fn) => setTimeout(fn, ms),
-  cancel: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  frame: (fn) => ({ frame: requestAnimationFrame(fn) }),
+  cancel: (id) => (typeof id === 'object' && id !== null && 'frame' in id ? cancelAnimationFrame(id.frame as number) : clearTimeout(id as ReturnType<typeof setTimeout>)),
 };
 
 const SLOP = 9;
@@ -231,14 +234,21 @@ export class Gestures {
 
   private startGlide(): void {
     if (Math.hypot(this.speed.x, this.speed.y) < 0.15) return;
+    // In step with the display. A timer of 16 ms drifts against it, and a phone delays timers further when it saves power,
+    // so the distance follows the time that has really passed.
+    let last = this.clock.now();
     const step = () => {
       this.glide = null;
-      this.speed = { x: this.speed.x * 0.94, y: this.speed.y * 0.94 };
+      const now = this.clock.now();
+      const ms = Math.min(100, now - last);
+      last = now;
+      const slower = 0.94 ** (ms / 16);
+      this.speed = { x: this.speed.x * slower, y: this.speed.y * slower };
       if (Math.hypot(this.speed.x, this.speed.y) < 0.03) return;
-      this.out.scroll(this.speed.x * 16, this.speed.y * 16);
-      this.glide = this.clock.after(16, step);
+      this.out.scroll(this.speed.x * ms, this.speed.y * ms);
+      this.glide = this.clock.frame(step);
     };
-    step();
+    this.glide = this.clock.frame(step);
   }
   private stopGlide(): void {
     if (this.glide !== null) this.clock.cancel(this.glide);

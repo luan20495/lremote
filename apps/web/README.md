@@ -76,6 +76,13 @@ There is one keyboard for Windows and one for macOS. The page picks it from the 
 - **iPhone keyboard:** the phone key switches to it for dictation, emoji and accents. It uses a text field, so the browser's strip comes back while it is open.
 - **Handled in the page:** macOS ignores Caps Lock and fn from programs. Caps Lock adds Shift to letters. fn turns the arrows into Home, End, Page Up and Page Down, and delete into forward delete.
 
+## Smooth on a phone
+
+- **One drawing per frame:** fingers report up to 120 times a second and in bursts. `TouchPointer` notes where things are and draws once per frame; do not write a style in a touch handler.
+- **Real time:** a scroll that glides on after the fingers leave goes by the clock, so it is as long on a 60 Hz phone as on a 120 Hz one.
+- **Small parts redraw alone:** the figures, the pressed keys and the pointer keep their own state. Nothing that changes every second belongs in `session.tsx`.
+- **Picture rate:** the page measures how often this display draws and asks for more than 60 pictures a second only where the display can show them.
+
 Gestures, zoom, typing with the phone's keyboard and the key names live in `@lremote/core/touch`, which the phone app uses too. `src/touch/layer.tsx` connects them to the page, and `src/touch/shortcuts.ts` lists this app's shortcuts.
 
 ## New devices from the internet
@@ -90,13 +97,14 @@ A new device signs in from anywhere and waits for approval. Only after strangers
 npm test -w @lremote/web                                   # keyboard logic, no browser
 npm run e2e -w @lremote/web                                # installed Chrome
 E2E_BROWSER=/path/to/chromium npm run e2e -w @lremote/web
-E2E_BROWSER=electron npm run e2e -w @lremote/web           # Electron's Chromium, no touch steps
+E2E_BROWSER=electron npm run e2e -w @lremote/web           # Electron's Chromium
 E2E_ENGINE=firefox npm run e2e -w @lremote/web             # needs Playwright's Firefox; same for webkit
+npm run bench -w @lremote/web                              # what fingers cost the page, on an emulated iPhone in Electron
 ```
 
 The test starts its own server and simulated host. `E2E_SHOTS=<folder>` saves screenshots. The touch steps measure timing, so run nothing heavy beside them.
 
-All of these passed on Linux on 25 December 2026 in headless Chromium 158 and Electron (Chromium 156). Touch ran on an emulated iPhone and iPad in Chromium, with WebSocket blocked so that the HTTPS channel was used. Not tested: the on-screen keyboard on a real iPhone or iPad, or against a real Windows or macOS input method; Home Screen, safe areas, Safari, Firefox, Edge, and system keys in full screen.
+On 25 December 2026 (0.1.20) all of these passed on Linux in headless Chromium 158 and Electron (Chromium 156). On 26 December (0.1.21) they passed in Electron, touch steps included, on an emulated iPhone and iPad with WebSocket blocked so that the HTTPS channel was used. Not tested: the on-screen keyboard on a real iPhone or iPad, or against a real Windows or macOS input method; Home Screen, safe areas, Safari, Firefox, Edge, and system keys in full screen.
 
 ## Browser limits
 

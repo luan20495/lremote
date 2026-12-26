@@ -246,6 +246,7 @@ The receiver never uses a name as a path: `safeFileName()` first, then a new fil
 ## 9. Change log
 
 - v1: first version.
+- v1, desktop 0.1.21, backward compatible: either side may send one more `ice` message in the middle of a session, with a port that its router has opened for it (`packages/core/src/door.ts`). It is an ordinary candidate, so older versions use it as well. No new messages. ▸ Nothing to do; without `door` in the options an app never asks a router.
 - v1, desktop 0.1.20: `access_needed` where the server stands behind Cloudflare Access. ▸ Listen to `accessNeeded` and load the page again; in an app set `client.pass`.
 - v1, desktop 0.1.20: the host asks who is there at the start of a session, see section 6. It is on by default. Apps from before go on working until their device has once come with a newer one; web pages from before do not. Update the server first, because the page comes from there: **a browser with the page of an older server is turned away** by a machine that has 0.1.20 already. ▸ Give `ViewerSession` the option `whoIsThere`.
 - v1, desktop 0.1.19: the password is proved, not sent, see section 4. Update the server first: **an app of 0.1.19 cannot sign in or change the account on an older server** (`old_server`), but goes on working with it otherwise. Older apps work with a new server as before.

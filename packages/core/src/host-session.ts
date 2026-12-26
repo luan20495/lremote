@@ -4,8 +4,9 @@ import {
 } from '@lremote/protocol';
 import type { GuardNews, HostAgent, HostCursor, HostSeat } from './host.js';
 import { HostVideo, startFast } from './host-video.js';
+import { Door } from './door.js';
 import { RelayCount } from './relay-count.js';
-import { hasRelay } from './route.js';
+import { goesDirectly, hasRelay } from './route.js';
 import type { StatsReport } from './rtc-stats.js';
 import { FileLink } from './file-link.js';
 import { fitsOneMessage } from './viewer.js';
@@ -31,6 +32,7 @@ export class HostSession {
   /** @internal */
   readonly video: HostVideo;
   private seat: HostSeat | null = null;
+  private readonly door: Door;
   private readonly inbox: ServerMessage[] = [];
   private chain: Promise<void> = Promise.resolve();
   private ready = false;
@@ -50,8 +52,10 @@ export class HostSession {
 
   constructor(private readonly agent: HostAgent, readonly id: string, readonly peerId: string) {
     this.relay = new RelayCount(agent.relay);
+    this.door = new Door(agent.opts.door, (candidate) => void this.signal({ kind: 'ice', candidate }));
     this.video = new HostVideo({
       capture: (display, fps) => this.seat!.capture(display, fps),
+      second: async (display, fps) => (await this.seat?.second?.(display, fps)) ?? null,
       lost: () => this.end('no-permission'),
       like: () => agent.sessions.find((s) => s !== this && s.active && s.video.displayId === this.video.displayId && s.secure === this.secure)?.video ?? null,
       relayUse: () => agent.shareRelay(),
@@ -176,13 +180,22 @@ export class HostSession {
     if (this.ended) return void seat.end();
     this.agent.changed();
 
-    const { iceServers, relayLeft } = await client.ice();
+    const ice = await client.ice().catch((e: unknown) => console.warn('ice:', e));
     if (this.ended) return;
+    // The server was out of reach for a moment, which has nothing to do with the rights of this app.
+    if (!ice) return this.end('disconnected');
+    const { iceServers, relayLeft } = ice;
     if (relayLeft !== undefined) this.agent.relay.left = relayLeft;
     this.agent.shareRelay();
     if (!hasRelay(iceServers)) this.video.toldRelayed = false;
     const pc = (this.pc = new RTCPeerConnection({ iceServers, ...this.agent.opts.rtc }));
-    pc.onicecandidate = (e) => void (e.candidate && this.signal({ kind: 'ice', candidate: e.candidate.toJSON() }));
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      this.door.add(e.candidate.toJSON());
+      void this.signal({ kind: 'ice', candidate: e.candidate.toJSON() });
+    };
+    // Also while no route works at all, which is how it stays without a relay.
+    if (this.agent.opts.door) this.doorTimer = setInterval(() => void goesDirectly(pc, this.video.toldRelayed).then((yes) => this.door.look(yes), () => undefined), 1000);
     pc.onconnectionstatechange = () => this.onConnection(pc.connectionState);
     this.video.send(pc);
     const input = pc.createDataChannel('input');
@@ -253,6 +266,8 @@ export class HostSession {
   private async signal(p: SignalPayload): Promise<void> {
     if (!this.ended) this.agent.client.send({ t: 'signal', sessionId: this.id, ...(await this.signer.seal(p)) });
   }
+
+  private doorTimer?: ReturnType<typeof setInterval>;
 
   private onConnection(s: RTCPeerConnectionState): void {
     if (s === 'connected') {
@@ -433,6 +448,8 @@ export class HostSession {
     clearInterval(this.statsTimer);
     clearInterval(this.restartTimer);
     clearInterval(this.beat);
+    clearInterval(this.doorTimer);
+    this.door.close();
     this.video.close();
     this.files?.close();
     this.pc?.close();

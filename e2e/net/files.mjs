@@ -56,7 +56,8 @@ try {
     rows.push({ network: name, 'files Mb/s': Math.round(files * 10) / 10, 'picture Mb/s': Math.round(log.reduce((n, l) => n + l.kbps, 0) / log.length / 100) / 10, fps: Math.round((seen.length / (now - t0)) * 1000), 'age, median': q(age, 0.5), 'age, 95 %': q(age, 0.95), 'click, median': q(waits, 0.5), 'click, 95 %': q(waits, 0.95), lines: log.at(-1)?.height });
     console.log(Object.values(rows.at(-1)).join(' | '));
   };
-  const down = () => host(`sim.agent.sessions[0].files.answer(1), sim.agent.sessions[0].files.send({ name: 'down', size: 4e9, read: async (at, n) => new Uint8Array(n) })`);
+  // The viewer takes only what it asked for.
+  const down = async () => (await view('s.wanted.asked()'), host(`sim.agent.sessions[0].files.answer(1), sim.agent.sessions[0].files.send({ name: 'down', size: 4e9, read: async (at, n) => new Uint8Array(n) })`));
   const up = () => view(`s.files.send({ name: 'up', size: 4e9, read: async (at, n) => new Uint8Array(n) })`);
   const stop = async () => {
     await view('for (const t of [...s.files.transfers]) s.files.cancel(t.key)');

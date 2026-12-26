@@ -1,6 +1,7 @@
 /**
  * Upgrades a real setup made by an older version, one machine at a time: PC A (which is also the server), PC B and a
- * signed-in browser. Nobody may have to sign in or be approved again, and old and new must control each other.
+ * signed-in browser. Nobody may have to sign in or be approved again, and old and new must control each other. From 0.1.5 on both keep
+ * their data in one folder, and then A also goes back to the old version and forward again, as someone does whose update went wrong.
  * Run on Linux with Xvfb and openbox: OLD=<built checkout of the older version> node e2e/upgrade.e2e.mjs
  */
 import assert from 'node:assert/strict';
@@ -15,6 +16,8 @@ import { approveIn, openDoorIn } from './viewer.mjs';
 const NEW = resolve(import.meta.dirname, '..');
 const OLD = resolve(process.env.OLD ?? '');
 assert.ok(process.env.OLD && existsSync(join(OLD, 'apps/desktop/dist/main.mjs')), 'OLD must point to a built checkout');
+const AGE = Number(JSON.parse(readFileSync(join(OLD, 'apps/desktop/package.json'), 'utf8')).version.split('.')[2]);
+const SAME = AGE >= 5;
 const BASE = Number(process.env.E2E_DISPLAY ?? 85);
 const PORT = String(20000 + (process.pid % 20000));
 const TUNNEL = String(Number(PORT) + 20000);
@@ -63,8 +66,8 @@ const quit = async (app) => {
 };
 /** version: which checkout to run. The new one is told where the old one kept its data. */
 const desktop = async (name, display, version) => {
-  const dir = (v) => `${join(tmp, `${name}-${v === OLD ? 'old' : 'new'}`)}`;
-  const app = await start(display, [join(version, 'apps/desktop'), `--data=${dir(version)}`, ...(version === NEW ? [`--old-data=${dir(OLD)}`] : [])]);
+  const dir = (v) => `${join(tmp, `${name}-${v === OLD || SAME ? 'old' : 'new'}`)}`;
+  const app = await start(display, [join(version, 'apps/desktop'), `--data=${dir(version)}`, ...(version === NEW && !SAME ? [`--old-data=${dir(OLD)}`] : [])]);
   const win = (part) => until(`window ${part}`, () => app.windows().find((w) => !w.isClosed() && w.url().includes(`/${part}.html`)));
   const ui = await win('ui');
   ui.setDefaultTimeout(10_000);
@@ -109,6 +112,9 @@ const letIn = async (by) => {
   if (await door.isVisible()) await openDoorIn(by.ui, PASS);
 };
 
+/** From 0.1.20 on every session starts with the question who is there. */
+const OLD_ASKS = AGE >= 20 ? PASS : undefined;
+
 let failed = false;
 try {
   let A = await desktop('A', 0, OLD);
@@ -141,8 +147,8 @@ try {
     await A.ui.getByRole('button', { name: 'Cho phép', exact: true }).click();
     await online(A.ui);
     await joinB(B, A, 'PC B');
-    await control(B, 'PC A');
-    await control(A, 'PC B');
+    await control(B, 'PC A', OLD_ASKS);
+    await control(A, 'PC B', OLD_ASKS);
   });
 
   // A browser profile that stays on disk, like the person's phone or laptop.
@@ -176,7 +182,7 @@ try {
     await W.page.locator('button.primary').click();
     await until('request on A', () => A.ui.locator('.card.warn b.code').first().isVisible());
     await approveIn(A.ui, PASS, 'Duyệt');
-    await webControls(W.page, 'PC A');
+    await webControls(W.page, 'PC A', OLD_ASKS);
     return databases(W.page);
   });
   await quit(W.app);
@@ -189,14 +195,14 @@ try {
     assert.equal(await A.ui.evaluate(async () => (await desktop.status()).server.code), before);
     await row(A.ui, 'PC A').getByText('Máy này').waitFor();
     assert.equal(await A.ui.locator('.card.warn b.code').count(), 0);
-    assert.ok(existsSync(join(tmp, 'A-old', 'settings.json')) && existsSync(join(tmp, 'A-old', 'MOVED.txt')), 'the old folder stays');
+    if (!SAME) assert.ok(existsSync(join(tmp, 'A-old', 'settings.json')) && existsSync(join(tmp, 'A-old', 'MOVED.txt')), 'the old folder stays');
     return databases(A.ui);
   });
   await step('B, still old, controls the updated A and the other way round', async () => {
     await online(B.ui);
     assert.equal(await A.ui.evaluate(async () => (await desktop.status()).settings.askWho), true);
-    await control(B, 'PC A');
-    await control(A, 'PC B');
+    await control(B, 'PC A', OLD_ASKS);
+    await control(A, 'PC B', OLD_ASKS);
   });
   W = await browser();
   await step('the browser opens the updated page: still signed in, and it controls A once its person has shown who they are', async () => {
@@ -207,8 +213,8 @@ try {
   const C = await desktop('C', 2, OLD);
   await step('a new device, approved by the updated A, is trusted by B, which is still old', async () => {
     await joinB(C, A, 'PC C');
-    await control(C, 'PC B');
-    await control(C, 'PC A');
+    await control(C, 'PC B', OLD_ASKS);
+    await control(C, 'PC A', OLD_ASKS);
   });
   await quit(C.app);
   await quit(B.app);
@@ -218,14 +224,14 @@ try {
     await control(B, 'PC A', PASS);
     await control(A, 'PC B', PASS);
   });
-  await step('A names who still comes in without a question', async () => {
+  if (AGE < 20) await step('A names who still comes in without a question', async () => {
     await A.ui.getByRole('button', { name: 'Cài đặt' }).click();
     const said = await A.ui.getByText('nên còn vào được mà không bị hỏi').textContent();
     assert.ok(said.includes('PC C') && !said.includes('PC B'), said);
     await A.ui.getByRole('button', { name: 'Thiết bị', exact: true }).click();
   });
   // Since 0.1.19 the old version never sent the one it had.
-  const sent = Number(JSON.parse(readFileSync(join(OLD, 'apps/desktop/package.json'), 'utf8')).version.split('.')[2]) < 19;
+  const sent = AGE < 19;
   if (sent) await step('the apps advise a new password in place of the old one, and stop once it is changed', async () => {
     await A.ui.getByText('Nên đổi mật khẩu một lần').waitFor();
     await A.ui.locator('.card.warn').getByRole('button', { name: 'Đổi mật khẩu' }).click();
@@ -244,6 +250,21 @@ try {
     A = await desktop('A', 0, NEW);
     await online(A.ui);
     await control(B, 'PC A', sent ? NEXT : PASS);
+  });
+  if (SAME) await step('A goes back to the old version, with the same account, devices and choices, and forward again', async () => {
+    const choices = () => A.ui.evaluate(async () => { const { hosting, access, askWho, clipboard, files, keepAwake, unattended, runServer } = (await desktop.status()).settings; return JSON.stringify({ hosting, access, askWho, clipboard, files, keepAwake, unattended, runServer }); });
+    await A.ui.evaluate(() => desktop.setSettings({ clipboard: false, keepAwake: true }));
+    const were = await choices();
+    for (const version of [OLD, NEW]) {
+      await quit(A.app);
+      A = await desktop('A', 0, version);
+      await online(A.ui);
+      assert.equal(await A.ui.evaluate(async () => (await desktop.status()).server.code), before);
+      assert.equal(await choices(), were);
+      assert.equal(await A.ui.locator('.card.warn b.code').count(), 0);
+      await control(B, 'PC A', PASS);
+      await control(A, 'PC B', PASS);
+    }
   });
 } catch (e) {
   failed = true;

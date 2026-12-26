@@ -57,6 +57,8 @@ phone, tablet ───┘   (accounts, handshake)      └──────┐
 - **A controlled machine cannot push files.** The controlling app takes only what its person asked for: one answer to each question, 200 files at most, one after the other, and nothing more once a minute has passed since the last one ended (0.1.18, 0.1.19). Files that arrive carry the system's own mark for downloads, and kinds that act when a folder is merely opened, such as shortcuts, are refused.
 - **Relay credentials belong to one device** and are cancelled at Cloudflare when it is revoked (0.1.18). The server asks again every minute until Cloudflare confirms it, also after a restart (0.1.19).
 - **The Mac app does not run foreign code** (0.1.18): the switches that start Electron as plain Node, take options from the environment or open a debugger are off, so another program cannot borrow LRemote's rights that way. An unsigned app cannot close every such way; that needs a signed build with the hardened runtime.
+- **An update has to be signed** (0.1.21), by a key that is neither in this repository nor at GitHub, and nothing is fetched or installed without a press. A Mac app never runs code from a folder that other programs can write to. [UPDATES.md](UPDATES.md) has the details.
+- **Three switches need someone at the machine** (0.1.21): asking the router for a port, running the Cloudflare tunnel, and choosing its file. A session from afar can switch them off, not on. The router's answers count as a stranger's: only from the router itself, cut to 64 KB and four seconds. A tunnel file that opens anything but web pages, or writes files, is not started, because others with an account on the PC may be able to change it.
 - **What a stranger sees through the tunnel:** the sign-in page and the protocol version. Nothing else.
 - **Forgotten password:** it can be reset only on the machine that runs the server, with a confirmation, and not while that machine is being controlled.
 
@@ -194,7 +196,31 @@ A window per file link grows only while the way back shows no queue (LEDBAT's id
 
 **Why a real session showed 276 ms.** One session on 2026-12-25 went from 20 fps and 276 ms to 42 fps and 73 ms within minutes on the same route, while both sides were less than 45 ms from Cloudflare. In the simulation the number jumps the same way, to 230 to 450 ms, for a few seconds after the bandwidth drops, while a steady session never fills the queue by itself. So a short shortage on the PC's upload is the likely cause; it is not proven, because the app kept no record of that moment. The number itself is up to 3 seconds old, and the delay shown counts half of it, one way.
 
-**Why two machines use the relay.** `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. Asking the router to open a port (UPnP) could help in some of these cases, but it changes someone's router, so it is their decision, and it does nothing behind a provider's shared address.
+**Why two machines use the relay.** `npm run e2e:routers` shows that two machines connect directly when both routers keep one outside port for UDP, and need the relay as soon as one of them uses another port for every address it calls, as mobile networks and providers that share addresses do. Since 0.1.15 the tooltip on the numbers says which kind each side has, and whether both have IPv6. 
+
+**0.1.21 compared with 0.1.20**, on the same virtual machine, software encoding, runs of both versions in turn.
+
+| | 0.1.20 | 0.1.21 |
+|---|---|---|
+| A new window through the relay at 50 Mb/s, 57 ms ping (`bench:window`) | 325 to 328 ms | 234 ms |
+| Two apps, 1920×1080, fps shown (`bench:desktop`, 2 runs) | 49, 54 | 56, 57 |
+| Longest gap between two pictures | 150, 367 ms | 33, 34 ms |
+| Click to picture, median | 70, 75 ms | 65, 87 ms |
+| Relay, 50 Mb/s: fps, 95% of the pictures younger than (`bench:weak`, 2 runs) | 31 to 41, 97 to 134 ms | 51 to 56, 70 to 79 ms |
+| Relay, a router with little memory, 3 Mb/s: pictures over 300 ms old | 32%, 39% | 0%, 1% |
+| Relay, gone for 0.3 s every 2 s: over 300 ms old | 6%, 4% | 0%, 3% |
+
+The other weak networks, resting, and files beside a session gave the same within the spread of the runs. Two notes:
+
+- **A network that suddenly drops to 2.5 Mb/s** gives very different numbers from run to run with both versions: 95% of the pictures of the first five seconds are younger than 100 to 730 ms. With the new version's code and only the pacing changed, 8 runs each in turn, the mean was 592 ms at the old factor and 400 ms at the new one. A single run says nothing here.
+- **At a steady 2.5 Mb/s** one picture took about 400 ms in two runs of 0.1.21, against 150 to 180 ms in 0.1.20, which had fallen to half the size there. In four more runs of each they were alike.
+
+**Asking the router (0.1.21).** With **Nhờ router mở đường** switched on, a machine whose session has found no direct route for three seconds asks its own router for one port, by NAT-PMP or UPnP, and tells the other side about it as one more address. In `npm run e2e:routers` one such machine is enough for a direct route where both routers use another port for every address, about five seconds after the session has started through the relay. It is off until someone at the machine switches it on, because it changes their router.
+
+- **What is open:** one port per session, only to the socket this session uses, and it is closed with the session. WebRTC answers there only to whoever knows the session's secret. The lease ends after an hour if the app dies; a router that knows no lease is cleaned up when the app closes or at its next start.
+- **Who is believed:** only the router this machine goes out through, at a home address. Answers from other devices in the house and addresses that lead elsewhere are ignored.
+- **When it cannot help:** the router has it switched off, which many do, or the provider shares one address among many homes. Settings says which it is.
+- **Not tested:** real routers. The tests use stand-ins for both ways, and Windows Firewall may still keep strangers' packets out until the app has its yes.
 
 **Why a real session showed 135 ms** with 0.1.14 on both sides: 42 fps, 9.9 Mb/s, through the relay. 9.9 is more than the 8 the picture may take, so it included spare packets, or the relay was not recognised; 0.1.15 closes both gaps. In the simulation a steady session adds about 5 ms of waiting; 30 to 95 ms came for some seconds after the bandwidth dropped. Holding the bitrate 15 % below the last level that had filled a queue was tried for this and showed no gain, so it is not in the code.
 
@@ -232,13 +258,13 @@ Ctrl+Alt+Del needs a Windows service, or a signed uiAccess app plus a policy on 
 
 1. Fix whatever the first tests on real Mac and Windows machines show.
 2. Unattended access: controlling a PC after a restart, before anyone signs in. See [WINDOWS-SERVICE.md](WINDOWS-SERVICE.md).
-3. A direct route where both routers are difficult: a fixed UDP port on either machine that a person can open in a router, asked of the router only after someone switched it on, and a check that says when a provider's shared address makes it pointless.
+3. A direct route where both routers are difficult and neither opens a port when asked: a fixed UDP port on either machine that a person can open in a router by hand.
 4. Full colour (4:4:4) for coloured text, as an option, if Chromium's encoders allow it.
 5. Covering the controlled PC's screen. It must never outlive a session: an ordinary window only, no change to displays, drivers or power.
 6. A virtual display in the size of the viewing device. Needs a display driver on Windows, so its licence and signature decide.
 7. Files: folders, carrying on after a broken session, and the phone app. Pictures on the clipboard.
 8. Sound, chat, session recording.
-9. Automatic updates.
+9. Updates that install themselves on a Mac too, once there is a Developer ID. See [UPDATES.md](UPDATES.md).
 
 Selling needs more: separating customers' data, payments, signed apps, terms and a security audit. Data already hangs off accounts, so the main step is an organisation layer above the `accounts` table.
 

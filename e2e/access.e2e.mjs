@@ -12,6 +12,7 @@ import { createServer as createSecure, request as ask } from 'node:https';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { shell } from '../apps/web/e2e/electron-phone.mjs';
 import electronPath from 'electron';
 import { _electron, chromium } from 'playwright-core';
 import { generate } from 'selfsigned';
@@ -162,8 +163,14 @@ try {
     await back();
   });
 
-  browser = await chromium.launch({ executablePath: process.env.E2E_BROWSER ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
-  const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
+  let page;
+  if (process.env.E2E_BROWSER === 'electron') {
+    browser = await _electron.launch({ executablePath: electronPath, args: ['--no-sandbox', '--ignore-certificate-errors', shell(join(tmp, 'browser'))], env: { ...process.env, DISPLAY } });
+    page = await browser.firstWindow();
+  } else {
+    browser = await chromium.launch({ executablePath: process.env.E2E_BROWSER ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
+    page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
+  }
   page.setDefaultTimeout(10_000);
   const typeCode = async () => {
     await page.locator('input[name=code]').fill(CODE);

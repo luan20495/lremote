@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { homeServerEnv, readSettings } from './server-env.js';
 import { askService, configureService, installService, readStatus, removeService, serviceSupported, takeBack, updateService } from './service.js';
 import { saveSettings, settings } from './settings.js';
+import { VERSION } from './update/place.js';
 import { DIST } from './windows.js';
 
 export interface LocalServer {
@@ -22,6 +23,8 @@ export interface LocalServer {
 }
 
 let proc: UtilityProcess | null = null;
+/** What the process that is there now was started for. */
+let starting: Promise<LocalServer> | null = null;
 let stopping = false;
 /** Waits longer after each failure in a row, up to a minute. */
 let failures = 0;
@@ -60,8 +63,10 @@ export function serverSettings(): { access: boolean; unread: ReturnType<typeof r
 export function startLocalServer(changed: () => void): Promise<LocalServer> {
   if (settings().service) return followService(changed);
   if (running) return Promise.resolve(running);
+  // A second one next to it would open the same database.
+  if (proc && starting) return starting;
   stopping = false;
-  return new Promise((resolve, reject) => {
+  return (starting = new Promise((resolve, reject) => {
     const p = (proc = utilityProcess.fork(join(DIST, 'server.mjs'), [], {
       serviceName: `${APP_NAME} Server`, stdio: 'pipe',
       env: { ...process.env, ...homeServerEnv({ settings: join(app.getPath('userData'), 'server.env.txt'), data: join(app.getPath('userData'), 'server'), web: join(DIST, 'web') }) },
@@ -77,17 +82,19 @@ export function startLocalServer(changed: () => void): Promise<LocalServer> {
       resolve(running);
     });
     p.once('exit', (code) => {
-      if (proc === p) proc = null;
+      if (proc !== p) return reject(new Error('Máy chủ đã dừng.'));
+      proc = starting = null;
       const wasUp = !!running;
       running = null;
       changed();
-      // Other machines depend on this server, so bring it back if it dies. A first start that fails is reported instead.
-      if (!stopping && (wasUp || failures)) {
+      // Other machines depend on this server, so bring it back if it dies, and try again if it cannot start: after an accident or an
+      // update, the one before may still hold the port. Only the very first start is reported instead.
+      if (!stopping && (wasUp || failures || settings().runServer)) {
         setTimeout(() => !stopping && !proc && settings().runServer && void startLocalServer(changed).catch((e: Error) => console.error(e.message)), Math.min(60_000, 1000 * 2 ** failures++));
       }
       reject(new Error(`Máy chủ đã dừng (mã ${code}).`));
     });
-  });
+  }));
 }
 
 /** Resolves once the process is gone, because its data must not be copied while it writes. */
@@ -135,7 +142,7 @@ function unfollow(): void {
 }
 
 let changing = false;
-export const serviceStatus = () => ({ supported: serviceSupported(), on: !!settings().service, busy: changing, outdated: !!running?.service && running.service !== app.getVersion() });
+export const serviceStatus = () => ({ supported: serviceSupported(), on: !!settings().service, busy: changing, outdated: !!running?.service && running.service !== VERSION });
 
 /** The person has said yes in the app; Windows then asks for administrator rights itself. */
 export async function changeService(what: 'on' | 'off' | 'update' | 'config', changed: () => void): Promise<void> {

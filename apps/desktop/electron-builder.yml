@@ -4,7 +4,7 @@ directories: { output: release, buildResources: build }
 files:
   - dist/**/*
   - '!dist/**/*.map'
-  - '!dist/{selftest,input.test,file-store.test,wincheck}.mjs'
+  - '!dist/{selftest,input.test,file-store.test,server-env.test,update.test,small.test,door.test,update-tools,door-tools,wincheck}.mjs'
   - package.json
   # koffi: keep only the prebuilt library of the platform being packaged.
   - '!**/node_modules/koffi/{doc,src/**/*.cc,vendor}/**'

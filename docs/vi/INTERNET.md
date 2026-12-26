@@ -100,7 +100,15 @@ ingress:
 cloudflared tunnel --config C:\LRemoteTunnel\config.yml run
 ```
 
-Thấy các dòng **Registered tunnel connection** là được. Đường hầm chỉ chạy khi cửa sổ này còn mở, nên sau đó cần cho nó tự chạy cùng Windows.
+Thấy các dòng **Registered tunnel connection** là được. Đường hầm chỉ chạy khi cửa sổ này còn mở, nên làm tiếp bước 6.
+
+6. **Cho LRemote tự chạy đường hầm** (từ bản 0.1.21). Đóng cửa sổ lệnh ở bước 5. Ngồi tại PC, mở LRemote > **Cài đặt** > **Máy chủ**, ở mục **Đường vào từ internet** bấm **Để LRemote tự chạy**. Thấy **đang chạy** kèm tên miền là xong.
+
+LRemote dùng đúng công cụ và tệp `config.yml` vừa tạo, không sửa gì trong đó. Đường hầm mở khi app chạy ở khay và tắt khi thoát app. Rớt mạng hay công cụ bị tắt thì app tự chạy lại. Tệp cấu hình để chỗ khác thì app cho chọn. Tệp có mục khác ngoài các trang web, ví dụ SSH hoặc ghi nhật ký ra tệp, thì app không tự chạy.
+
+PC có nhiều người dùng chung thì để tệp cấu hình và tệp `.json` trong `C:\Users\tên bạn\.cloudflared` rồi chọn tệp đó, vì người dùng khác trên PC thường sửa được thư mục tạo ngay trong ổ `C:`.
+
+Muốn đường hầm chạy cả khi chưa ai đăng nhập Windows (dùng cùng **Bật tự chạy** ở mục 2) thì vẫn phải cài công cụ của Cloudflare thành dịch vụ Windows. Khi đó đừng bật mục này, vì chạy hai nơi là thừa.
 
 Tệp `.json` và tệp `cert.pem` là chìa khoá của đường hầm, đừng gửi cho ai.
 

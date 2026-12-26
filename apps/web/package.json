@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "test": "node --test 'test/*.test.ts'",
-    "e2e": "node e2e/web.e2e.mjs"
+    "e2e": "node e2e/web.e2e.mjs",
+    "bench": "node e2e/touch.bench.mjs"
   },
   "dependencies": {
     "@lremote/core": "0.1.0",

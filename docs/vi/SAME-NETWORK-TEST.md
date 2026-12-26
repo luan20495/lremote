@@ -45,7 +45,7 @@ xattr -cr /Applications/LRemote.app && open /Applications/LRemote.app
 3. Máy này hiện mã thiết bị. Sang máy làm máy chủ, so mã rồi bấm **Duyệt**.
 4. Quay lại máy này, bấm **Cho phép**.
 
-**Riêng trên Mac**, cấp hai quyền trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật: **Ghi màn hình** và **Trợ năng**. macOS bảo mở lại app thì mở lại.
+**Riêng trên Mac**, cấp hai quyền trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật: **quyền ghi màn hình** và **quyền điều khiển**. Tên mục khác nhau theo bản macOS, app ghi đúng tên trên máy bạn: ghi màn hình là **Ghi màn hình** (macOS 14 trở về trước) hoặc **Screen & System Audio Recording** (từ macOS 15); điều khiển là **Trợ năng** (tới macOS 26), **Device Control and Data Access** (macOS 27.0 tới 27.2) hoặc **System & App Protection Override** (từ macOS 27.3). macOS bảo mở lại app thì mở lại.
 
 ## 4. Danh sách kiểm tra
 
@@ -84,6 +84,6 @@ Trên máy khác trong mạng, mở `https://...:8787` của máy chủ, chấp 
 - **Báo sai mật khẩu:** bấm **Hiện** để xem chữ đã gõ. Quên thì vào **Cài đặt > Quên mật khẩu hiện tại** trên máy đang làm máy chủ, hoặc **Quên mật khẩu?** ở màn hình đăng nhập của máy đó. Thiết bị đã duyệt không bị ảnh hưởng.
 
 - **Máy kia không nối được tới máy chủ:** hai máy phải cùng mạng, không phải mạng khách; tắt VPN. Windows làm máy chủ thì mở Tường lửa Windows > Cho phép ứng dụng, đánh dấu LRemote ở cả hai cột.
-- **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền Trợ năng. Đã bật mà vẫn vậy thì xoá LRemote khỏi danh sách rồi thêm lại.
+- **Thấy hình nhưng không bấm được trên Mac:** thiếu quyền điều khiển (tên mục ở bước cấp quyền cho Mac bên trên). Đã bật mà vẫn vậy thì xoá LRemote khỏi danh sách rồi thêm lại.
 - **Đen màn hình trên Mac:** thiếu quyền Ghi màn hình.
 - **Windows: không bấm được khi có cửa sổ quản trị ở trước:** tại PC, vào **Cài đặt**, bấm **Bật** ở mục **Điều khiển đầy đủ**, rồi bấm **Có** khi Windows hỏi (từ bản 0.1.17 app tự hỏi một lần). Sau khi khởi động lại PC, vẫn phải có người đăng nhập Windows một lần thì mới điều khiển được.

@@ -46,6 +46,8 @@ test('word deletion, suggestions, line breaks and emoji', () => {
 });
 
 // --- Gestures ---
+/** Milliseconds between two pictures of the display. */
+const frameMs = { now: 16 };
 function rig(mode: Mode) {
   const log: string[] = [];
   let t = 1000;
@@ -53,6 +55,7 @@ function rig(mode: Mode) {
   const clock: Clock = {
     now: () => t,
     after: (ms, fn) => { const x = { at: t + ms, fn }; timers.push(x); return x; },
+    frame: (fn) => clock.after(frameMs.now, fn),
     cancel: (id) => { timers = timers.filter((x) => x !== id); },
   };
   const wait = (ms: number) => {
@@ -129,6 +132,21 @@ test('two fingers: tap right-clicks, swipe scrolls, pinch zooms; three fingers p
   for (let y = 60; y <= 90; y += 10) for (const [id, px] of [[1, 50], [2, 100], [3, 150]] as const) x.g.move(id, px, y);
   x.g.up(1); x.g.up(2); x.g.up(3);
   assert.match(x.take(), /^(pan 0,\d+ ?)+$/);
+});
+test('inertia covers the same distance on a slow and on a fast display', () => {
+  const far = [8, 16, 33].map((ms) => {
+    frameMs.now = ms;
+    const x = rig('pointer');
+    x.g.down(1, 100, 100); x.g.down(2, 140, 100);
+    for (let y = 110; y <= 220; y += 10) { x.wait(16); x.g.move(1, 100, y); x.g.move(2, 140, y); }
+    x.take();
+    x.g.up(1); x.g.up(2);
+    x.wait(3000);
+    return x.take().split(' ').filter((l) => l.includes(',')).reduce((n, l) => n + Number(l.split(',')[1]), 0);
+  });
+  frameMs.now = 16;
+  assert.ok(far[0]! > 100, `${far}`);
+  assert.ok(Math.max(...far) < Math.min(...far) * 1.2, `${far}`);
 });
 test('scrolling has inertia and stops on touch', () => {
   const x = rig('pointer');
